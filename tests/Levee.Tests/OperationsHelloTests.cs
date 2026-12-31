@@ -135,6 +135,24 @@ public sealed class OperationsHelloTests : IAsyncDisposable
         Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost", "/api/ops"), await ProofAsync(client, "/api/ops"));
     }
 
+    [Fact]
+    public async Task Their_catalog_is_beside_them_wherever_they_are()
+    {
+        var client = await HostAsync(handed: false, app =>
+        {
+            app.UsePathBase("/base");
+            app.UseRouting();
+            app.MapLeveeOperations(Anyone);
+        }, o => o.Paths.Operations = "/api/ops");
+
+        var listed = JsonNode.Parse(await client.GetStringAsync("/base/api/ops", Ct))!.AsArray().Select(o => o!["name"]!.GetValue<string>()).Order(StringComparer.Ordinal);
+        var catalog = JsonNode.Parse(await client.GetStringAsync("/base/api/ops/catalog", Ct))!.AsArray().Select(o => o!["name"]!.GetValue<string>());
+
+        Assert.NotEmpty(listed);
+        Assert.Equal(listed, catalog);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/ops/catalog", Ct)).StatusCode);
+    }
+
     private static async Task<(HttpStatusCode Status, string[]? Paths, string? Proof)> PathsAsync(HttpClient client, string challenge = "ch4llenge")
     {
         using var answer = await client.SendAsync(new HttpRequestMessage(new HttpMethod(DevReplay.PathsMethod), $"/?c={challenge}"), Ct);

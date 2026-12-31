@@ -342,7 +342,7 @@ public sealed class ConnectTests : IDisposable
     [InlineData("Billing", "There's no catalog at", "--url", "https://billing.example.com/ops", "--catalog", "gone.json")]
     [InlineData("Billing", "has no operation invoices.gone", "--url", "https://billing.example.com/ops", "--catalog", "billing.json", "--operation", "invoices.gone")]
     [InlineData("Billing", "among those asked for", "--url", "https://billing.example.com/ops", "--catalog", "billing.json", "--access", "nobody")]
-    [InlineData("Billing", "1 of them left out", "--url", "https://billing.example.com/ops", "--catalog", "billing.json", "--operation", "invoices.void")]
+    [InlineData("Billing", "invoices.void is left out (destructive, so a person approves each call of it). Nothing was written. Fix: name others", "--url", "https://billing.example.com/ops", "--catalog", "billing.json", "--operation", "invoices.void")]
     [InlineData("Billing", "isn't connected", "--check")]
     public async Task What_it_cant_connect_is_refused_before_anything_is_written(string name, string why, params string[] args)
     {
@@ -371,6 +371,90 @@ public sealed class ConnectTests : IDisposable
         Assert.NotEqual(0, code);
         Assert.Contains("Acme.Contracts.A.B.C and Acme.Contracts.A.BC would each be ABC in the client. Fix:", output, StringComparison.Ordinal);
         Assert.Equal(0, (await FromFile("--operation", "a.one", "--operation", "three")).Code);
+    }
+
+    /// <summary>A class has no member of its own name, so one its client writes gives way.</summary>
+    [Fact]
+    public async Task A_code_or_a_value_named_as_what_holds_it_still_compiles()
+    {
+        Publish("""
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            using Levee;
+            namespace Acme.Contracts
+            {
+                [JsonConverter(typeof(Converter))]
+                [ValueObject(typeof(string))]
+                public readonly record struct Json(string Text)
+                {
+                    private sealed class Converter : JsonConverter<Json>
+                    {
+                        public override Json Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => new(reader.GetString()!);
+                        public override void Write(Utf8JsonWriter writer, Json value, JsonSerializerOptions options) => writer.WriteStringValue(value.Text);
+                    }
+                }
+
+                [JsonConverter(typeof(Converter))]
+                [ValueObject(typeof(long))]
+                public readonly record struct Value(long Cents)
+                {
+                    private sealed class Converter : JsonConverter<Value>
+                    {
+                        public override Value Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => new(reader.GetInt64());
+                        public override void Write(Utf8JsonWriter writer, Value value, JsonSerializerOptions options) => writer.WriteNumberValue(value.Cents);
+                    }
+                }
+
+                [Operation("prices.find", "member", Platform = true, Errors = ["billing.errors", "equals"])]
+                public sealed record FindPrice(Json Said) : IOperation<Value>;
+            }
+            """);
+
+        var (code, output) = await FromFile();
+
+        Assert.True(code == 0, output);
+        using var build = new Generated();
+        await CompiledAsync(build, """
+            namespace App.Adapters;
+            internal static class Caller
+            {
+                public static string Codes => Billing.BillingErrors.BillingErrors_ + Billing.BillingErrors.Equals_;
+                public static long Cents(Billing.Value price) => price.Value_;
+                public static string Said(Billing.Json said) => said.Value;
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task An_address_changed_says_the_settings_that_still_name_the_old_one()
+    {
+        Publish(Shapes);
+        await FromFile();
+        var settings = Read("src/App.Host/appsettings.json");
+
+        var (_, same) = await Run("Billing");
+        var (code, moved) = await Run("Billing", "--url", "https://billing.example.org/ops", "--catalog", "billing.json");
+
+        Assert.True(code == 0, moved);
+        Assert.DoesNotContain("Left for you", same, StringComparison.Ordinal);
+        Assert.Contains("Billing:Url to https://billing.example.org/ops/", moved, StringComparison.Ordinal);
+        Assert.Contains("Billing:TokenUrl to https://billing.example.org/connect/token", moved, StringComparison.Ordinal);
+        Assert.Equal(settings, Read("src/App.Host/appsettings.json"));
+    }
+
+    [Fact]
+    public async Task A_client_shown_only_what_a_person_approves_isnt_sent_for_more_access()
+    {
+        Publish("""
+            using Levee;
+            namespace Acme.Contracts { [Operation("invoices.void", "admin", Platform = true, Destructive = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] public sealed record VoidInvoice(Guid Id) : IOperation<Unit>; }
+            """);
+
+        var (code, output) = await FromFile();
+
+        Assert.NotEqual(0, code);
+        Assert.Contains("invoices.void is left out (destructive", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("grant", output, StringComparison.Ordinal);
     }
 
     /// <summary>The guide's client, committed in docs/Examples: what the tool writes from the catalog beside it.</summary>

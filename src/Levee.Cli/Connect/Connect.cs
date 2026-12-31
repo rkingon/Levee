@@ -101,6 +101,15 @@ internal static class Connect
         {
             await output.WriteLineAsync($"  left out  {operation}: {why}");
         }
+        if (before is not null && (before.Url != connection.Url || before.TokenUrl != connection.TokenUrl))
+        {
+            await output.WriteLineAsync($"""
+
+                Left for you: where {name}'s calls go is each Host's configuration, which this didn't change. Set:
+                  - {name}:Url to {connection.Url}
+                  - {name}:TokenUrl to {connection.TokenUrl}
+                """);
+        }
         if (first)
         {
             await output.WriteLineAsync($"""
@@ -188,12 +197,17 @@ internal static class Connect
         }
         var asked = seen.Where(o => (connection.Access.Count == 0 || connection.Access.Contains(o.Access, StringComparer.Ordinal))
             && (connection.Operations.Count == 0 || connection.Operations.Contains(o.Name, StringComparer.Ordinal))).ToList();
-        var left = asked.Select(o => (o.Name, Why: Unattended(o))).Where(o => o.Why is not null).Select(o => (o.Name, o.Why!)).ToList();
+        var left = asked.Select(o => (o.Name, Why: Unattended(o))).Where(o => o.Why is not null).Select(o => (Operation: o.Name, Why: o.Why!)).ToList();
         var taken = asked.Where(o => Unattended(o) is null).ToList();
-        return taken.Count > 0
-            ? (new CatalogView(taken), left)
-            : throw new CliException($"{name} has no operation to connect to{(connection.Access.Count + connection.Operations.Count > 0 ? " among those asked for" : "")}: it shows this client {Operations(seen.Count)}"
-                + $"{(left.Count == 0 ? "" : $", {left.Count} of them left out")}; nothing was written. Fix: have the platform grant the client the access words it needs, or name others with --access.");
+        if (taken.Count > 0)
+        {
+            return (new CatalogView(taken), left);
+        }
+        var none = $"{name} has no operation to connect to{(connection.Access.Count + connection.Operations.Count > 0 ? " among those asked for" : "")}";
+        throw new CliException(left.Count == 0
+            ? $"{none}: it shows this client {Operations(seen.Count)}; nothing was written. Fix: have the platform grant the client the access words it needs, or name others with --access."
+            : $"{none}: {string.Join("; ", left.Select(l => $"{l.Operation} is left out ({l.Why})"))}. Nothing was written. Fix: "
+                + (seen.Any(o => Unattended(o) is null) ? "name others with --operation or --access." : "none needed here: each is left out for what it is, whatever the client may call, so there's no client of these to write."));
 
         static string? Unattended(OperationView o) =>
             o.Destructive ? "destructive, so a person approves each call of it"

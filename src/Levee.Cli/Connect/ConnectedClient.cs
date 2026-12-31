@@ -138,12 +138,13 @@ internal sealed class ConnectedClient
     {
         var codes = _operations.SelectMany(o => o.Errors.Concat(o.Refusals)).Except(LeveeErrors.All, StringComparer.Ordinal).Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal).ToList();
-        Once(codes.Select(c => (c, ConnectedNames.Of(c))), "codes", "--operation or --access to leave one out");
+        var named = codes.Select(c => (Published: c, Name: Free(ConnectedNames.Of(c), $"{_name}Errors"))).ToList();
+        Once(named, "codes", "--operation or --access to leave one out");
         Doc(source, "", "summary", $"The codes {_name}'s operations fail with, besides Levee's own.");
         source.Append(CultureInfo.InvariantCulture, $"internal static class {_name}Errors\n{{\n");
-        foreach (var code in codes)
+        foreach (var (code, constant) in named)
         {
-            source.Append(CultureInfo.InvariantCulture, $"    public const string {ConnectedNames.Of(code)} = {Literal(code)};\n");
+            source.Append(CultureInfo.InvariantCulture, $"    public const string {constant} = {Literal(code)};\n");
         }
         source.Append("}\n");
     }
@@ -184,15 +185,16 @@ internal sealed class ConnectedClient
                 break;
             case ValueShape value:
                 var wire = Name(value.Wire);
+                var (held, converter) = (Free("Value", name), Free("Json", name));
                 var promised = string.Concat(new[] { ("Format", value.Format), ("Pattern", value.Pattern) }.Where(p => p.Item2 is not null).Select(p => $", {p.Item1} = {Literal(p.Item2!)}"));
                 source.Append(CultureInfo.InvariantCulture, $$"""
                     [global::Levee.ValueObject(typeof({{wire}}){{promised}})]
-                    [{{Json}}JsonConverter(typeof(Json))]
-                    internal readonly record struct {{name}}({{wire}} Value)
+                    [{{Json}}JsonConverter(typeof({{converter}}))]
+                    internal readonly record struct {{name}}({{wire}} {{held}})
                     {
-                        public override string ToString() => $"{Value}";
+                        public override string ToString() => $"{{{held}}}";
 
-                        private sealed class Json() : {{_name}}Wire<{{name}}, {{wire}}>(static wire => new(wire), static value => value.Value);
+                        private sealed class {{converter}}() : {{_name}}Wire<{{name}}, {{wire}}>(static wire => new(wire), static value => value.{{held}});
                     }
 
                     """);
@@ -200,10 +202,16 @@ internal sealed class ConnectedClient
         }
     }
 
+    // What a class or a record declares itself, or its members can't be named.
+    private static readonly string[] Declares =
+        ["Equals", "GetHashCode", "GetType", "ToString", "PrintMembers", "EqualityContract", "Deconstruct", "MemberwiseClone", "Finalize", "ReferenceEquals", "Clone"];
+
+    /// <summary>A member's name in <paramref name="type"/>, whose own name none of its members may have.</summary>
+    private static string Free(string member, string type) => member == type || Declares.Contains(member, StringComparer.Ordinal) ? member + "_" : member;
+
     private static List<(MemberShape Member, string Property)> Members(RecordShape record, string type)
     {
-        // What the record itself declares, or its members can't be named: its own name among them.
-        var taken = new HashSet<string>(StringComparer.Ordinal) { type, "Equals", "GetHashCode", "GetType", "ToString", "PrintMembers", "EqualityContract", "Deconstruct", "MemberwiseClone", "Finalize", "ReferenceEquals", "Clone" };
+        var taken = new HashSet<string>(Declares, StringComparer.Ordinal) { type };
         List<(MemberShape, string)> members = [];
         foreach (var member in record.Members)
         {

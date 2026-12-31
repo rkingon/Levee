@@ -828,6 +828,15 @@ internal sealed class Beacon(ProviderClient<Beacon> beacon)
             (ProviderReply reply) => reply.Status == HttpStatusCode.NoContent ? Result<Unit>.Success(Unit.Value) : reply.Unexpected(), ct);
 }
 
+/// <summary>Another platform's subscription, dropped in Development.</summary>
+[Provider("sister_beacon", Platform = true, Dev = DevUses.Drop)]
+internal sealed class SisterBeacon(ProviderClient<SisterBeacon> platform)
+{
+    [ProviderAction("notes.watch", Acts.Reads)]
+    public Task<Result<ProviderStream<int>>> WatchAsync(string id, CancellationToken ct) =>
+        platform.StreamAsync(ProviderRequest.Watch("notes.watch", new FindSisterNote(id)), static reply => reply.Items<int>(), ct);
+}
+
 internal sealed record BeaconVisit(string Page, [property: Secret] string Visitor);
 
 /// <summary>A sealed body holding a pass its converter writes whole, from a getter a derived pass's override marks personal.</summary>
@@ -991,6 +1000,26 @@ public sealed class DroppedProviderTests
         var dropped = Assert.Single(logs.Written, w => w.Contains("dropped in Development", StringComparison.Ordinal));
         Assert.Contains("home", dropped, StringComparison.Ordinal);
         Assert.DoesNotContain("visitor-42", dropped, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_dropped_platforms_subscription_is_logged_without_its_input()
+    {
+        var logs = new Logs();
+        var services = new ServiceCollection().AddLogging(l => l.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        services.AddSingleton<IHostEnvironment>(new Development());
+        services.AddLeveeProvider<SisterBeacon>(http => http.BaseAddress = new Uri("https://sister.test/ops/")).ConfigurePrimaryHttpMessageHandler(() => new Transport());
+        using var built = services.BuildServiceProvider();
+
+        var watched = await built.GetRequiredService<SisterBeacon>().WatchAsync("ada@personal.example", Ct);
+        if (watched.IsSuccess)
+        {
+            await watched.Value.DisposeAsync();
+        }
+
+        var dropped = Assert.Single(logs.Written, w => w.Contains("dropped in Development", StringComparison.Ordinal));
+        Assert.Contains("notes.watch/events with", dropped, StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Written, w => w.Contains("personal.example", StringComparison.Ordinal));
     }
 
     internal sealed class Development : IHostEnvironment
