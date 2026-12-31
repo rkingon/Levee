@@ -17,9 +17,10 @@ answers it is the app's. The read it's to start from, the organization's project
 How it holds:
 - **A key the client names is judged as it came**, never overwritten as a bound input is: another organization's is refused
   (`scope.parent`), not run at the connection's own, and a client holding an earlier listing goes on working.
-- **Only an input that alone carries the key**, by its getter's own code: `ParentKey => Organization`. Where the getter reads
-  any other input (`Override ?? Organization`, a key joined from two), or its code can't be read, filling one could outrank what
-  the client named and move a write, so the tool asks as before.
+- **Only an input that alone carries the key**, by its getter's own code: `ParentKey => Organization`, or `OrganizationId.ToString()`
+  for an id type of the app's, whose value is made as the wire makes it and must read back as exactly the connection's key. Where
+  the getter reads any other input (`Override ?? Organization`, a key joined from two), or its code can't be read, filling one
+  could outrank what the client named and move a write, so the tool asks as before.
 - **`BoundInputs` first:** an input the app binds is the app's to fill, for every caller.
 
 Not taken:

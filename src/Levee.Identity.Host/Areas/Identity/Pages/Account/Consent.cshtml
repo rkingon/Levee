@@ -89,13 +89,13 @@ else
         {
             @if (Model.Changed)
             {
-                <p role="alert" class="consent-changed">What it would be allowed there changed since the page was shown, so nothing was allowed. Here it is as it is now.</p>
+                <p role="alert" class="consent-changed">Nothing was allowed yet: the page hadn't shown what it gets there now. Here it is.</p>
             }
             <fieldset class="consent-group consent-where">
                 <legend>Where</legend>
                 @foreach (var (heading, choices) in new[] {
                     ((string?)null, Model.Choices.Where(c => c.Level == ScopeLevel.Partition && c.Direct).ToList()),
-                    ("Through an organization", Model.Choices.Where(c => c.Level == ScopeLevel.Partition && !c.Direct).ToList()),
+                    ("One project, through an organization", Model.Choices.Where(c => c.Level == ScopeLevel.Partition && !c.Direct).ToList()),
                     ("All of an organization, every project in it, those made later too", Model.Choices.Where(c => c.Level == ScopeLevel.Parent).ToList()) })
                 {
                     if (choices.Count == 0)

@@ -145,22 +145,21 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private bool Takes(string input) => _inputs.Contains(input);
 
-    /// <summary>The input that names the parent the operation runs at, where one alone does and the app doesn't bind it; none otherwise.</summary>
-    private readonly string? _parent = ScopeInputs.NamesParent(descriptor) && ScopeInputs.ParentAlone(descriptor) is { } carrier
-        && !mcp.BoundInputs.Contains(carrier, StringComparer.OrdinalIgnoreCase) ? carrier : null;
+    /// <summary>The input that alone names the parent the operation runs at, where the app doesn't bind it; none otherwise.</summary>
+    private readonly ParentInput? _parent = ParentInput.Of(descriptor) is { } input && !mcp.BoundInputs.Contains(input.Name, StringComparer.OrdinalIgnoreCase) ? input : null;
 
     /// <summary>
-    /// <paramref name="listed"/>, this tool, as a client a member connected to a whole parent is shown it: never asked for the
-    /// parent, whose key it's never told. A copy: the one served is every session's.
+    /// <paramref name="listed"/>, this tool, as a client a member connected to the whole of <paramref name="parent"/> is shown it: not
+    /// asked for the parent, whose key it may not know. A copy: the one served is every session's.
     /// </summary>
-    internal Tool Connected(Tool listed)
+    internal Tool Connected(Tool listed, string parent)
     {
-        if (_parent is null)
+        if (_parent?.For(parent) is null)
         {
             return listed;
         }
         var copy = JsonSerializer.SerializeToNode(listed, McpJsonUtilities.DefaultOptions).Deserialize<Tool>(McpJsonUtilities.DefaultOptions)!;
-        copy.InputSchema = JsonSerializer.SerializeToElement(OperationTools.Less(JsonSerializer.SerializeToNode(listed.InputSchema)!, [_parent]));
+        copy.InputSchema = JsonSerializer.SerializeToElement(OperationTools.Less(JsonSerializer.SerializeToNode(listed.InputSchema)!, [_parent.Name]));
         return copy;
     }
 
@@ -171,12 +170,13 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     internal JsonElement Filled(JsonElement input, Principal? caller)
     {
         if (_parent is null || caller is not IParentDelegatePrincipal { ParentKey: var parent }
-            || input.EnumerateObject().Any(p => p.Name.Equals(_parent, StringComparison.OrdinalIgnoreCase)))
+            || input.EnumerateObject().Any(p => p.Name.Equals(_parent.Name, StringComparison.OrdinalIgnoreCase))
+            || _parent.For(parent) is not { } value)
         {
             return input;
         }
         var filled = JsonObject.Create(input)!;
-        filled[_parent] = parent;
+        filled[_parent.Name] = value;
         return JsonSerializer.SerializeToElement(filled);
     }
 
@@ -347,7 +347,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             shown = [.. ours];
         }
         listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))
-            .Select(t => caller is IParentDelegatePrincipal && tools.TryGetValue(t.Name, out var tool) ? tool.Connected(t) : t)];
+            .Select(t => caller is IParentDelegatePrincipal { ParentKey: var parent } && tools.TryGetValue(t.Name, out var tool) ? tool.Connected(t, parent) : t)];
         // Absent, a scope reads as public, which a shared gateway may answer to every caller.
         listed.CacheScope = CacheScope.Private;
         return listed;

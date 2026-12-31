@@ -17,7 +17,7 @@ else
                 @string.Join(", ", consent.Access). Allowed @consent.GrantedAt.ToString("u", System.Globalization.CultureInfo.InvariantCulture).
                 <form method="post" asp-page-handler="Revoke">
                     <input type="hidden" name="Id" value="@consent.Id" />
-                    <button type="submit" aria-label="Revoke @consent.ClientName">Revoke</button>
+                    <button type="submit" aria-label="Revoke @consent.ClientName, @Model.Where(consent)">Revoke</button>
                 </form>
             </li>
         }

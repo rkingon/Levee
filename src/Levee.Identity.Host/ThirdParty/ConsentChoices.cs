@@ -28,8 +28,8 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
     /// </summary>
     public const int PageSize = 50;
 
-    /// <summary>How many of the partitions named a page offers wherever they fall, the first of them: the choice in hand, then the latest connected.</summary>
-    public const int Pinned = 11;
+    /// <summary>How many of the partitions a client is connected at a page offers wherever they fall, the latest of them, beside the choice in hand.</summary>
+    public const int Pinned = 10;
 
     private int warned;
 
@@ -37,7 +37,7 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
     public async Task<ConsentReach> ReadAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, SubscopeOffer offer, CancellationToken ct,
         bool parents = false)
     {
-        var reached = await PartitionsAsync(subject, [.. named.Where(k => ThirdParty.ChosenParent(k) is null).Take(Pinned)], after, offer, ct);
+        var reached = await PartitionsAsync(subject, [.. named.Where(k => ThirdParty.ChosenParent(k) is null).Take(Pinned + 1)], after, offer, ct);
         if (!parents)
         {
             return reached;

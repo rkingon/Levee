@@ -21,7 +21,6 @@ public sealed class McpConnectedTests
     [Theory]
     [InlineData("here_org", """{}""", """{"organization":"acme-org"}""")]
     [InlineData("here_org", """{"extra":"x"}""", """{"extra":"x","organization":"acme-org"}""")]
-    [InlineData("mcp_probe_guid_org", """{}""", """{"id":"acme-org"}""")]
     [InlineData("mcp_probe_own_org", """{}""", """{"parentKey":"acme-org"}""")]
     // Omitted, its default is no one's choice.
     [InlineData("mcp_probe_default_org", """{}""", """{"organization":"acme-org"}""")]
@@ -44,6 +43,22 @@ public sealed class McpConnectedTests
     [InlineData("mcp_probe_joined_org", """{}""")]
     public void One_the_client_named_goes_on_as_it_came(string tool, string sent) => Assert.Equal(sent, Sent(Tool(tool), sent, Claudia));
 
+    [Theory]
+    [InlineData("mcp_probe_guid_org", "0b2f7a52-3c0e-4c43-9d0c-5a6b8f1f2f10", """{"id":"0b2f7a52-3c0e-4c43-9d0c-5a6b8f1f2f10"}""")]
+    [InlineData("mcp_probe_typed_org", "0b2f7a52-3c0e-4c43-9d0c-5a6b8f1f2f10", """{"organizationId":"0b2f7a52-3c0e-4c43-9d0c-5a6b8f1f2f10"}""")]
+    [InlineData("mcp_probe_numbered_org", "42", """{"organization":42}""")]
+    [InlineData("mcp_probe_unescaped_org", "acme-org", """{"organization":"acme-org"}""")]
+    // A key the input can't hold as it is: asked for, and filled nothing.
+    [InlineData("mcp_probe_typed_org", "acme-org", null)]
+    [InlineData("mcp_probe_unescaped_org", "A%20B", null)]
+    public void An_id_of_any_type_is_filled_as_its_wire_carries_it_where_it_reads_back_as_the_connections(string name, string parent, string? filled)
+    {
+        var tool = Tool(name);
+
+        Assert.Equal(filled ?? "{}", Sent(tool, "{}", Claudia with { ParentKey = parent }));
+        Assert.Equal(filled is null, ReferenceEquals(tool.ProtocolTool, tool.Connected(tool.ProtocolTool, parent)));
+    }
+
     [Fact]
     public void Anyone_else_and_any_other_tool_is_filled_nothing()
     {
@@ -60,7 +75,7 @@ public sealed class McpConnectedTests
         var org = Tool("here_org");
         var joined = Tool("mcp_probe_joined_org");
 
-        var shown = org.Connected(org.ProtocolTool);
+        var shown = org.Connected(org.ProtocolTool, "acme-org");
 
         Assert.False(shown.InputSchema.GetProperty("properties").TryGetProperty("organization", out _));
         Assert.DoesNotContain("organization", shown.InputSchema.GetRawText(), StringComparison.Ordinal);
@@ -68,9 +83,61 @@ public sealed class McpConnectedTests
         Assert.True(org.ProtocolTool.InputSchema.GetProperty("properties").TryGetProperty("organization", out _));
         foreach (var asked in new[] { joined, Tool("mcp_probe_either_org"), Tool("mcp_probe_required_org"), Tool("mcp_probe_fallback_org"), Tool("mcp_probe_helped_org") })
         {
-            Assert.Same(asked.ProtocolTool, asked.Connected(asked.ProtocolTool));
+            Assert.Same(asked.ProtocolTool, asked.Connected(asked.ProtocolTool, "acme-org"));
         }
     }
+}
+
+/// <summary>An id type of an app's own, as a value-object generator writes one: made by its converter alone.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(Json))]
+[ValueObject(typeof(Guid))]
+public readonly record struct TypedOrgId
+{
+    private readonly Guid _value;
+
+    private TypedOrgId(Guid value) => _value = value;
+
+    public override string ToString() => _value.ToString();
+
+    public sealed class Json : System.Text.Json.Serialization.JsonConverter<TypedOrgId>
+    {
+        public override TypedOrgId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => new(reader.GetGuid());
+
+        public override void Write(Utf8JsonWriter writer, TypedOrgId value, JsonSerializerOptions options) => writer.WriteStringValue(value._value);
+    }
+}
+
+[Operation("mcp_probe.typed_org", "assistant.read", Level = ScopeLevel.Parent)]
+public sealed record McpTypedOrg(TypedOrgId OrganizationId) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => OrganizationId.ToString();
+}
+
+internal sealed class McpTypedOrgHandler : IOperationHandler<McpTypedOrg, int>
+{
+    public Task<Result<int>> HandleAsync(McpTypedOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
+}
+
+[Operation("mcp_probe.numbered_org", "here.org", Level = ScopeLevel.Parent)]
+public sealed record McpNumberedOrg(long Organization) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization.ToString(System.Globalization.CultureInfo.InvariantCulture);
+}
+
+internal sealed class McpNumberedOrgHandler : IOperationHandler<McpNumberedOrg, int>
+{
+    public Task<Result<int>> HandleAsync(McpNumberedOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
+}
+
+[Operation("mcp_probe.unescaped_org", "here.org", Level = ScopeLevel.Parent)]
+public sealed record McpUnescapedOrg(string Organization) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Uri.UnescapeDataString(Organization);
+}
+
+internal sealed class McpUnescapedOrgHandler : IOperationHandler<McpUnescapedOrg, int>
+{
+    public Task<Result<int>> HandleAsync(McpUnescapedOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
 }
 
 [Operation("mcp_probe.own_org", "here.org", Level = ScopeLevel.Parent)]

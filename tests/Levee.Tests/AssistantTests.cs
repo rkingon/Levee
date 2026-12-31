@@ -244,6 +244,19 @@ public sealed class AssistantTests
     }
 
     [Fact]
+    public async Task An_id_type_of_the_apps_own_that_carries_the_place_is_out_of_the_schema_and_filled()
+    {
+        using var services = Build(o => o.Include = d => d.Name == "mcp_probe.typed_org");
+        var organization = Guid.NewGuid().ToString();
+        var typed = Tool(await ToolsAsync(services, AssistantPlace.Organization(organization)), "mcp_probe_typed_org");
+
+        var answered = await CallAsync(typed, new { });
+
+        Assert.Empty(typed.JsonSchema.GetProperty("properties").EnumerateObject());
+        Assert.Equal(1, Json(answered).GetInt32());
+    }
+
+    [Fact]
     public async Task The_member_its_key_reads_first_is_filled_with_the_place_and_another_can_not_move_it()
     {
         using var services = Build();
