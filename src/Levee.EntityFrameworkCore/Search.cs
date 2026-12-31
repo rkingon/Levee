@@ -15,7 +15,7 @@ public enum SearchTypos
     /// <summary>None up to four letters, one in five to eight, two beyond.</summary>
     Fewer,
 
-    /// <summary>None: a word matches as written, as a prefix (the last) or inside another.</summary>
+    /// <summary>None: a word matches as written, as a prefix (the last), inside another, or typed together or apart.</summary>
     None,
 }
 

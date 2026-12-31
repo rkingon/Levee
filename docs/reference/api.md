@@ -2186,7 +2186,7 @@ there to write it with.
 
 - `Fewer = 1 -> Levee.EntityFrameworkCore.SearchTypos`: None up to four letters, one in five to eight, two beyond.
 - `Forgiven = 0 -> Levee.EntityFrameworkCore.SearchTypos`: None in a word of one or two letters, one in three to five, two beyond.
-- `None = 2 -> Levee.EntityFrameworkCore.SearchTypos`: None: a word matches as written, as a prefix (the last) or inside another.
+- `None = 2 -> Levee.EntityFrameworkCore.SearchTypos`: None: a word matches as written, as a prefix (the last), inside another, or typed together or apart.
 
 **`Levee.EntityFrameworkCore.SeparateContextAttribute`**: A DbContext of a separate bounded context: a generic subdomain the app doesn't model (identity: OpenIddict's stores), its tables apart from the app's, used by the library it serves and never by the app's own code (LEVEE018). Levee's unit of work, guard and row-level security check are the app's context's alone; this one is outside every operation. It names the library it serves, and maps that library's entities alone (or the app's subclasses of them): startup refuses it if it maps anything else, or a table the app's context maps, since the app's own data is the app's context's.
 

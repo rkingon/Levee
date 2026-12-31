@@ -494,7 +494,7 @@ internal static class SearchProof
             return false;
         }
         var joined = first + second;
-        return words.Contains(joined) || (secondLast && second.Length >= 2 && words.Any(w => w.StartsWith(joined, StringComparison.Ordinal)));
+        return words.Contains(joined) || (secondLast && second.EnumerateRunes().Count() >= 2 && words.Any(w => w.StartsWith(joined, StringComparison.Ordinal)));
     }
 
     /// <summary>The part of an address before its last <c>@</c>, cut at its first <c>+</c>; null without an <c>@</c>.</summary>
