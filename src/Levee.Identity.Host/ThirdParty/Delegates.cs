@@ -62,12 +62,12 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         {
             return IdentityEndpoints.Refused(Errors.TemporarilyUnavailable, "Your memberships couldn't be read; try again.");
         }
-        if (!reach.All.Any())
+        if (!reach.Choices.Any())
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "You're a member of no partition a client could act in.");
         }
         original[ThirdParty.ReachField] = "1";
-        var id = await store.AskAsync(subject, clientId, original, [.. reach.All.Select(c => c.Key)], ct);
+        var id = await store.AskAsync(subject, clientId, original, [.. reach.Choices.Select(c => c.Key)], ct);
         return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
     }
 

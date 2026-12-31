@@ -179,7 +179,7 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         {
             var connected = await delegates.ConnectedAsync(subject, application, resource.Id, ct);
             reach = await choices.ReadAsync(subject, chosen is null ? connected : [chosen, .. connected], start, Delegates.Subscopes(asked), ct);
-            Choices = [.. reach.All];
+            Choices = [.. reach.Choices];
             Chosen = Choices.FirstOrDefault(c => c.Key == chosen)?.Key ?? (Choices.Count > 0 ? Choices[0].Key : null);
             if (Chosen is not null)
             {
@@ -201,7 +201,7 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         Names = await names.OfAsync(subject, Partitions, ct);
         Show = ShowCommand + (start is null ? "" : ConsentShown.Seal(HttpContext, start));
         More = reach.Next is { } next ? MoreCommand + ConsentShown.Seal(HttpContext, next) : null;
-        Shown = ConsentShown.Seal(HttpContext, new MemberShown(Id, applicationId, Chosen, [.. Words.Select(w => w.Word)],
+        Shown = ConsentShown.Seal(HttpContext, new MemberShown(Id, applicationId, [.. Words.Select(w => w.Word)],
             [.. Words.Where(w => w.Mutates).Select(w => w.Word)], [.. Partitions]));
     }
 

@@ -44,7 +44,7 @@ internal static class ConsentShown
     }
 
     /// <summary>
-    /// What a member's consent page showed, sealed to that consent and client: the key chosen, the words it would grant there and the
+    /// What a member's consent page showed, sealed to that consent and client: the words it would grant at the partition chosen and the
     /// writes among them, and the partitions it listed. The answer is read against it, so nothing is granted that the page didn't
     /// show, and a choice the page listed that's gone since is shown again rather than refused.
     /// </summary>
@@ -103,7 +103,7 @@ internal static class ConsentShown
 }
 
 /// <summary>What a member's consent page showed: <see cref="ConsentShown.Seal(HttpContext, MemberShown)"/>.</summary>
-internal sealed record MemberShown(Guid Consent, string Application, string Key, string[] Granted, string[] Writes, string[] Listed)
+internal sealed record MemberShown(Guid Consent, string Application, string[] Granted, string[] Writes, string[] Listed)
 {
     /// <summary>Whether <paramref name="granted"/>, with <paramref name="writes"/> among it, is what the page showed.</summary>
     public bool Shows(IReadOnlyCollection<string> granted, IReadOnlyCollection<string> writes) =>

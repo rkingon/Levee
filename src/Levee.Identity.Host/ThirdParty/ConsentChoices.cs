@@ -3,16 +3,13 @@ using Microsoft.Extensions.Logging;
 namespace Levee.Identity;
 
 /// <summary>A key a member's consent may act at: a partition they reach, or one of its sub-scopes.</summary>
-internal sealed record ConsentChoice(string Key, string Partition, string? Parent, bool Direct);
+internal sealed record ConsentChoice(string Key, string? Parent, bool Direct);
 
 /// <summary>
-/// The keys a consent page offers: <paramref name="Named"/> (the client's connection, the choice in hand) wherever they fall,
-/// then a page of the rest; <paramref name="Next"/> where there's more after it.
+/// The keys a consent page offers: those named (the client's connection, the choice in hand) wherever they fall, then a page of
+/// the rest; <paramref name="Next"/> where there's more after it.
 /// </summary>
-internal sealed record ConsentReach(IReadOnlyList<ConsentChoice> Named, IReadOnlyList<ConsentChoice> Page, ReachCursor? Next)
-{
-    public IEnumerable<ConsentChoice> All => Named.Concat(Page);
-}
+internal sealed record ConsentReach(IReadOnlyList<ConsentChoice> Choices, ReachCursor? Next);
 
 /// <summary>
 /// The partitions a member's consent may act in, read in their own unscoped unit: those they're a member of and those under a
@@ -46,7 +43,7 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
             .Where(k => reached.ContainsKey(k.Scope.Partition!) && (k.Scope.Subscope is null || subscopes.Contains(k.Scope.Subscope)))
             .Select(k => Choice(k.Key, reached[k.Scope.Partition!]))];
         var shown = first.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
-        return new(first, [.. page.Where(Representable).SelectMany(r => Keys(r, subscopes)).Where(c => !shown.Contains(c.Key))], next);
+        return new([.. first, .. page.Where(Representable).SelectMany(r => Keys(r, subscopes)).Where(c => !shown.Contains(c.Key))], next);
     }
 
     /// <summary>Of <paramref name="partitions"/>, those <paramref name="subject"/> reaches now: what a partition's name is read for.</summary>
@@ -76,7 +73,7 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
     private static IEnumerable<ConsentChoice> Keys(Reached reached, IReadOnlyCollection<string> subscopes) =>
         subscopes.Select(s => WorkScope.Partitioned(reached.Partition, s)).Prepend(reached.Partition).Select(k => Choice(k, reached));
 
-    private static ConsentChoice Choice(string key, Reached reached) => new(key, reached.Partition, reached.Parent, reached.Direct);
+    private static ConsentChoice Choice(string key, Reached reached) => new(key, reached.Parent, reached.Direct);
 
     [LoggerMessage(LogLevel.Warning, "The consent page offers members only the partitions they hold a membership of their own in: this database can't read the "
         + "partitions a parent's membership reaches (levee_membership_reach, Levee 0.33.0), or the runtime role can't run it. Fix: a migration whose Up is "
