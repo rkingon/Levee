@@ -69,7 +69,7 @@ public sealed record ProductEvent
     public string? Credential { get; init; }
 
     /// <summary>
-    /// What dispatched it: <c>http</c>, <c>mcp</c>, <c>job</c>, <c>process</c>, <c>operation</c> (another's handler),
+    /// What dispatched it: <c>http</c>, <c>mcp</c>, <c>assistant</c> (Levee.Assistant's tools in a Host), <c>job</c>, <c>process</c>, <c>operation</c> (another's handler),
     /// <c>subscription</c> (a stream's handler), <c>check</c> (an access policy or admission), or <c>app</c> (the app's own code).
     /// </summary>
     public string? Entry { get; init; }
@@ -102,7 +102,7 @@ public sealed record ProductEvent
 
     /// <summary>
     /// For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was
-    /// answered with. A request that never reached the dispatcher is no product event, only telemetry.
+    /// answered with, and what the caller says sent it. A request that never reached the dispatcher is no product event, only telemetry.
     /// </summary>
     public ProductEventHttp? Http { get; init; }
 
