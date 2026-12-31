@@ -138,7 +138,7 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
             return;
         }
         // A member delegate's stream asks after its consent too, which its token's hold doesn't carry.
-        var consent = LeveeClaims.Parse(principal.GetClaim(LeveeClaims.Caller)) == Caller.Delegate ? principal.GetAuthorizationId() : null;
+        var consent = LeveeClaims.Parse(principal.GetClaim(LeveeClaims.Caller)) is Caller.Delegate or Caller.ParentDelegate ? principal.GetAuthorizationId() : null;
         var recheck = held.Held || consent is not null ? new Rechecked(scopes, held, time, consent) : null;
         // Taken up by the scheme's answer that carries this very token, as the handler returns it, before any transformation.
         if (context.AccessToken is { Length: > 0 } token && Credential(principal, held, recheck) is { } validated)

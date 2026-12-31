@@ -112,6 +112,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(oxbow);
         oxbow.AddWorker<OperationJob, OperationJobWorker>();
+        oxbow.AddWorker<ParentOperationJob, ParentOperationJobWorker>();
         oxbow.AddWorker<ProcessJob, ProcessJobWorker>();
         oxbow.AddWorker<SweepProcessKeys, SweepProcessKeysWorker>();
         oxbow.AddWorker<SettleJobEnds, SettleJobEndsWorker>();
@@ -227,6 +228,25 @@ internal sealed record SealedOperationJob([property: UniqueKey] string Operation
     public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending, Kind, Member == true, Access, Guest == true, Bound, Holder);
 }
 
+/// <summary>
+/// An operation's job a client a member consented to at a parent enqueued: a kind of its own, which a worker of a release
+/// before it has no worker for and never runs, so nothing runs it unheld to that parent. Its parent and client are what it is,
+/// so equal work the member's own session enqueued is never answered as it. Never sealed: an operation with secret inputs isn't
+/// enqueued through such a client.
+/// </summary>
+[JobKind(OxbowSql.ParentKind)]
+internal sealed record ParentOperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string Parent, [property: UniqueKey] string Client, string? TraceParent = null,
+    CredentialKind? Credential = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? Deadline = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TimeSpan? Timeout = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SubjectKind? Kind = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Access = null) : IJobArgs
+{
+    // Its caller is a member, limited to the words they consented to, held to no scope key: the input names the partition.
+    public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope: null, TraceParent, Credential, Deadline, Ending: null, Kind, Member: true, Access,
+        Parent: Parent, Client: Client);
+}
+
 /// <summary>Whether a job's or a process's caller was a member: kept with it so it's restored as one.</summary>
 internal static class Members
 {
@@ -239,7 +259,7 @@ internal static class Members
 /// <summary>An operation's job as either kind carries it, sealed or not.</summary>
 internal sealed record OperationEnvelope(string Operation, JsonElement Input, string Subject, bool System, string? Scope, string? TraceParent,
     CredentialKind? Credential, DateTimeOffset? Deadline, JobEnding? Ending, SubjectKind? Kind = null, bool Member = false, string[]? Access = null, bool Guest = false,
-    DeliveryBound? Bound = null, string? Holder = null)
+    DeliveryBound? Bound = null, string? Holder = null, string? Parent = null, string? Client = null)
 {
     public JobEndCaller Caller => new(Subject, System, Scope, Credential, Kind, Member, Access, Guest, Bound, Holder);
 }
@@ -327,6 +347,11 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         if (context.Principal is IParentScopedPrincipal)
         {
             throw new InvalidOperationException(JobChecks.StartedByParent.Format(context.Descriptor.Name, context.Principal.GetType().Name));
+        }
+        if (ParentBound.Of(context.Principal) is not null)
+        {
+            throw new OperationFailedException(context.Refuse(Error.Forbidden(LeveeErrors.ParentElsewhere,
+                JobChecks.StartedByParentDelegate.Format(context.Descriptor.Name, context.Principal.GetType().Name))));
         }
         if (Dispatcher.IsHanded(context.Principal))
         {
@@ -562,6 +587,15 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var scope = descriptor.CallerScoped ? authorized.Value.Key
             : caller is IScopedPrincipal scoped && !string.IsNullOrWhiteSpace(scoped.ScopeKey) ? scoped.ScopeKey : null;
         var ending = Ending(descriptor, options, authorized.Value);
+        var parent = ParentBound.Of(caller);
+        // A discard runs later from its end's record, and a sealed job is another kind, neither keeping a parent: nothing would
+        // hold either to the consent's.
+        if (parent is not null && (ending is not null || secret is not null))
+        {
+            return Error.Forbidden(LeveeErrors.ParentElsewhere, ending is not null
+                ? JobChecks.DiscardUnderParent.Format(descriptor.Name, ending.Discard)
+                : JobChecks.SecretUnderParent.Format(descriptor.Name, secret));
+        }
         if (WritableUndeclared(enqueuing))
         {
             throw new InvalidOperationException(JobChecks.EnqueuedWithoutWrite.Format(enqueuing.Descriptor.Name, descriptor.Name));
@@ -579,7 +613,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         };
         var trace = EnqueuedBy.Current();
         var inserting = traced is null ? 0 : DevCapture.Mark();
-        var result = secret is null
+        var result = parent is not null
+            ? await client.InsertAsync(new ParentOperationJob(descriptor.Name, input, subject, system, parent, StaffDelegation.ClientOf(caller) ?? "", trace,
+                Dispatcher.CredentialOf(caller), options?.Deadline, options?.Timeout, Dispatcher.KeptKind(caller, system), CredentialLimits.Stored(caller)), insert, ct)
+            : secret is null
             ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline, ending,
                 options?.Timeout, Dispatcher.KeptKind(caller, system), Members.Of(caller), CredentialLimits.Stored(caller), Members.Guest(caller), DeliveryBound.Of(caller),
                 Dispatcher.HeldBy(caller)), insert, ct)
@@ -668,6 +705,18 @@ internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher
                 jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
     public TimeSpan? GetTimeout(Job<OperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
+}
+
+internal sealed class ParentOperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time, ILogger<ParentOperationJobWorker> log,
+    JobTable table, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
+    : IWorker<ParentOperationJob>
+{
+    public Task WorkAsync(Job<ParentOperationJob> job, CancellationToken cancellationToken) =>
+        Run.TracedAsync(dispatcher, jobs, job.Metadata, job.Id, job.Attempt, job.Args.Operation, process: false, scope: null, (dev, traced) =>
+            Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken, dev, traced),
+                jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
+
+    public TimeSpan? GetTimeout(Job<ParentOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time,
@@ -993,7 +1042,7 @@ internal static partial class Run
 
     /// <summary>The caller a job or a process runs as, restored: whoever enqueued or started it, never someone else.</summary>
     internal static async Task<Principal> RestoreAsync(IServiceProvider services, string subject, bool system, string? scope, string asked,
-        CancellationToken ct, bool member = false, string[]? access = null, bool guest = false, string? holder = null)
+        CancellationToken ct, bool member = false, string[]? access = null, bool guest = false, string? holder = null, string? parent = null, string? client = null)
     {
         // Queued before a blank subject was refused: it runs as no one, so it doesn't run.
         if (string.IsNullOrWhiteSpace(subject))
@@ -1019,6 +1068,15 @@ internal static partial class Run
         if (Dispatcher.HeldBy(principal) is var restored && restored != held)
         {
             throw new JobCancelException(JobChecks.HolderUnrestored.Format(asked, principal.GetType().Name, held ?? "none", restored ?? "none"));
+        }
+        // Work queued under a member's consent at a parent stays under that parent, whatever the restorer hands back.
+        // Restored as the member alone: an IParentScopedPrincipal reads a parent's level by its credential, which the member's consent
+        // never gave, and a delegate of another consent is held elsewhere or names another client.
+        if (parent is not null && (principal is IParentScopedPrincipal or IDelegatePrincipal or IStaffDelegatePrincipal
+            || principal is IParentDelegatePrincipal consented && (consented.ParentKey != parent || consented.Client != client)))
+        {
+            throw new JobCancelException(JobChecks.ParentUnrestored.Format(asked, principal.GetType().Name, parent,
+                (principal as IParentScopedPrincipal)?.ParentKey ?? (principal as IParentDelegatePrincipal)?.ParentKey ?? "another consent"));
         }
         // A member's work is held to their membership as it runs, so restored as anything else it would run unheld.
         return !member || principal is IMemberPrincipal
@@ -1175,8 +1233,12 @@ internal static partial class Run
     /// A job runs only as who its row says enqueued it, as the insert policy held that to the transaction's caller: one whose
     /// envelope names someone else (sealed, so Postgres couldn't read it) is refused, never run.
     /// </summary>
-    internal static JobCancelException? Forged(long id, JsonElement metadata, string subject, bool system, string? scope, bool unscoped, string? holder) =>
-        JobCaller.Refusal(metadata, subject, system, scope, unscoped, holder) is { } enqueuer
+    // Whether the row names who enqueued it: every job of a kind made since stamps were kept does.
+    private static bool Stamped(JsonElement metadata) => metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.EnqueuedBy, out var by)
+        && by.ValueKind == JsonValueKind.Object;
+
+    internal static JobCancelException? Forged(long id, JsonElement metadata, string subject, bool system, string? scope, bool unscoped, string? holder, string? parent = null) =>
+        JobCaller.Refusal(metadata, subject, system, scope, unscoped, holder, parent) is { } enqueuer
             ? new JobCancelException(JobsRoleChecks.ForgedEnqueuer.Format(id, $"{subject} (system: {system}, scope: {scope ?? "none"}{(holder is null ? "" : $", holder: {holder}")})", enqueuer))
             : null;
 
@@ -1185,7 +1247,7 @@ internal static partial class Run
     public static Task OperationAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time, ILogger log, JobAttempt attempt,
         OperationEnvelope job, CancellationToken ct, DevAttempt? dev = null, DevCapture? traced = null)
     {
-        if (Forged(attempt.Id, attempt.Metadata, job.Subject, job.System, job.Scope, unscoped: false, job.Holder) is { } forged)
+        if (Forged(attempt.Id, attempt.Metadata, job.Subject, job.System, job.Scope, unscoped: false, job.Holder, job.Parent) is { } forged)
         {
             return Task.FromException(forged);
         }
@@ -1223,9 +1285,16 @@ internal static partial class Run
             }
             // A copy of its own, established as whoever enqueued it was, whatever it's restored as: one IJobPrincipals hands
             // several runs alike can't carry another's.
-            var principal = await RestoreAsync(services, job.Subject, job.System, job.Scope, "enqueued", ct, job.Member, job.Access, job.Guest, job.Holder) with { };
+            // Queued under a member's consent at a parent: whole, or not run at all.
+            if (job.Parent is not null && (string.IsNullOrWhiteSpace(job.Parent) || string.IsNullOrWhiteSpace(job.Client) || job.Access is null || !job.Member
+                || job.System || job.Guest || job.Ending is not null || job.Scope is not null || job.Holder is not null || !Stamped(attempt.Metadata)))
+            {
+                return new JobCancelException(JobChecks.ParentIncomplete.Format(attempt.Id));
+            }
+            var principal = await RestoreAsync(services, job.Subject, job.System, job.Scope, "enqueued", ct, job.Member, job.Access, job.Guest, job.Holder, job.Parent, job.Client) with { };
             traced?.As(principal);
             CredentialLimits.Keep(principal, CredentialLimits.Read(job.Access), job.Scope);
+            ParentBound.Keep(principal, job.Parent, job.Client);
             Dispatcher.Credit(principal, job.Credential);
             Dispatcher.RecordAs(principal, job.Kind);
             // Enqueued by a delivery's handler: what its handler sends is held where the delivery was, as the handler's own sends were.

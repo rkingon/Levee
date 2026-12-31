@@ -290,6 +290,16 @@ public sealed partial class Dispatcher
             : null;
 
     /// <summary>
+    /// What a client a member consented to at a parent may not open: a stream, which holds no unit of work while it streams, so
+    /// nothing would hold it to the parent's membership and the partition's parent as each of its answers is read.
+    /// </summary>
+    internal static Error? StreamsUnderParent(OperationDescriptor descriptor, Principal principal) =>
+        ParentBound.Of(principal) is not null
+            ? Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} streams, and its caller acts under a member's consent at a parent, which no stream is held to as it runs. "
+                + "Send it from a connection consented in the partition, or from the member's own session.")
+            : null;
+
+    /// <summary>
     /// What a client staff connected may not ask for: queued work (a job, a process), which runs later, in a worker, where neither
     /// the consent the staff gave it nor the grant it was issued under is read. Refused for the call that asked too
     /// (<see cref="OperationContext.Refuse"/>), so its write rolls back whatever its handler makes of the refusal.
@@ -424,7 +434,7 @@ public sealed partial class Dispatcher
                     : Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} makes its caller a member, and only a person (IMemberPrincipal) becomes one.")
                 : principal is AnonymousPrincipal && (scoped is { IsSuccess: false, Error.Code: LeveeErrors.CallerUnscoped })
                 ? Error.Unauthenticated($"{descriptor.Name} runs in its caller's own scope: sign in first.")
-                : scoped.IsSuccess && CallerRefused(descriptor.Name, principal, scoped.Value) is { } refused
+                : scoped.IsSuccess && (CallerRefused(descriptor.Name, principal, scoped.Value) ?? (principal as ParentNamer)?.Refuses(descriptor, scoped.Value)) is { } refused
                     ? refused
                     : scoped;
         }
@@ -549,7 +559,7 @@ public sealed partial class Dispatcher
         {
             return Error.Forbidden(LeveeErrors.ScopeUndeclared, $"{descriptor.Name} must declare one scope: its input's, its caller's, its caller's parent's, none, or the platform's.");
         }
-        var held = (principal as IParentScopedPrincipal)?.ParentKey;
+        var held = (principal as IParentScopedPrincipal)?.ParentKey ?? ParentBound.Of(principal);
         if (operation is not IParentScopedOperation named)
         {
             return held is { } key && !string.IsNullOrWhiteSpace(key)
@@ -564,6 +574,11 @@ public sealed partial class Dispatcher
         if (principal is IScopedPrincipal { ScopeKey: var bound } && !string.IsNullOrWhiteSpace(bound))
         {
             return Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} runs at the parent its input names, and its caller is bound to one scope.");
+        }
+        // A member's consent at a parent reaches that parent's level alone, held to their membership there as any member's call.
+        if (ParentBound.Of(principal) is { } consented && consented != parent)
+        {
+            return Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} names a parent other than the one its caller's consent is at.");
         }
         if (principal is IParentScopedPrincipal)
         {

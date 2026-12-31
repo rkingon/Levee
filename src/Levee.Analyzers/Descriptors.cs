@@ -991,6 +991,24 @@ internal static class Descriptors
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor ParentDelegatesWithoutRecord = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "The Host's sign-in takes clients a member connects to a whole organization (t.ParentConnections()), and none of the app's [SignedIn] records is a parent's delegate's, so the mapping makes the token a member consents to at an organization no caller: a client is listed tools and refused every call. "
+        + "Fix: mark the parent's delegate's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.ParentDelegate)] {1} sealed record <YourConnectedOrganizationApp>(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ParentDelegateRecordUnmarked = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "The Host's sign-in takes clients a member connects to a whole organization (t.ParentConnections()), and {0}, the app's IParentDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.ParentDelegate)], so the mapping makes the token a member consents to at an organization no caller: a client is listed tools and refused every call. "
+        + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ParentDelegateRecordElsewhere = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "The Host's sign-in takes clients a member connects to a whole organization (t.ParentConnections()), and {0}, the app's IParentDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.ParentDelegate)], so the mapping makes the token a member consents to at an organization no caller: a client is listed tools and refused every call. "
+        + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor RegionRenderedWithContent = Rule(
         "LEVEE179", "A rendered region is its fragment alone",
         "{0} is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). "

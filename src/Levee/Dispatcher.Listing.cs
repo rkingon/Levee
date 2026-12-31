@@ -59,12 +59,22 @@ public sealed partial class Dispatcher
             return false;
         }
         var runsHere = descriptor.Level == ScopeLevel.Parent
-            ? at.Parent is not null && !descriptor.CallerScoped && typeof(IParentScopedOperation).IsAssignableFrom(descriptor.InputType)
+            ? at.Parent is not null && !descriptor.CallerScoped
+                && (typeof(IParentScopedOperation).IsAssignableFrom(descriptor.InputType) || ParentBound.Of(principal) == at.Parent)
             : at.Key is not null && (descriptor.CallerScoped
                 ? (principal as IScopedPrincipal)?.ScopeKey == at.Key
                 : typeof(IScopedOperation).IsAssignableFrom(descriptor.InputType));
         return runsHere && MembershipJudges(descriptor, principal, at);
     }
+
+    /// <summary>
+    /// Whether a client a member consented to at a parent could never run <paramref name="descriptor"/>, whatever its input: a
+    /// join, a stream, every scope's or no one's, or one in a caller's own scope key, which it has none of.
+    /// </summary>
+    private static bool BeyondParent(OperationDescriptor descriptor, Principal principal) =>
+        ParentBound.Of(principal) is not null
+        && (descriptor.Joins != Join.None || descriptor.Streams || descriptor.Platform || descriptor.Unscoped
+            || descriptor.CallerScoped && descriptor.Level != ScopeLevel.Parent);
 
     private static bool Lists(IAdmission admission) =>
         AdmissionLists.GetOrAdd(admission.GetType(), t => Answers(t, typeof(IAdmission), nameof(IAdmission.ListsAsync)));
@@ -158,7 +168,8 @@ public sealed partial class Dispatcher
                 {
                     return dispatcher.Unexpected(e, operation);
                 }
-                if (lists && StaffCallers.Pass(operation, principal, dispatcher.Options) && (CredentialLimits.Of(principal) is not { } limit || limit.Contains(operation.Access)))
+                if (lists && StaffCallers.Pass(operation, principal, dispatcher.Options) && (CredentialLimits.Of(principal) is not { } limit || limit.Contains(operation.Access))
+                    && !BeyondParent(operation, principal))
                 {
                     listed.Add(operation);
                 }
@@ -235,14 +246,17 @@ public sealed partial class Dispatcher
 
         /// <summary>
         /// Where a listing is: the place the request names, which only a member names, and a caller bound to a place by its
-        /// credential names only as its own; else the caller's own, its partition, else the parent it's held to, else none.
+        /// credential names only as its own; else the caller's own, its partition, else the parent it's held to or consented at,
+        /// else none.
         /// Never every scope's, and never where the caller alone is refused (a guest elsewhere).
         /// </summary>
         private static Result<WorkScope> ListingScope(Principal principal, ListingPlace? place)
         {
             var none = new WorkScope(null, ReadOnly: true) { Unscoped = true };
             var key = principal is IScopedPrincipal { ScopeKey: { } k } && !string.IsNullOrWhiteSpace(k) ? k : null;
-            var parent = principal is IParentScopedPrincipal { ParentKey: { } p } && !string.IsNullOrWhiteSpace(p) ? p : null;
+            var parent = principal is IParentScopedPrincipal { ParentKey: { } p } && !string.IsNullOrWhiteSpace(p) ? p
+                : ParentBound.Of(principal) is { } consented && !string.IsNullOrWhiteSpace(consented) ? consented
+                : null;
             var own = key is not null ? new WorkScope(key, ReadOnly: true) { Holder = HeldBy(principal) }
                 : parent is not null ? new WorkScope(null, ReadOnly: true) { Parent = parent }
                 : none;

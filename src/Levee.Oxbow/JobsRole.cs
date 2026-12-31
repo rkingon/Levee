@@ -372,19 +372,23 @@ internal sealed class LeveeEnqueue(IAmbientTransaction ambient, PlatformEnqueue 
         {
             // The queue's insert policy holds a job to the caller the transaction runs as: for this insert alone, that's the
             // platform it's enqueued as; the operation's own caller is back before anything else runs in the transaction.
-            var was = await SettingsAsync(connection, transaction, "select current_setting($1, true), current_setting($2, true), current_setting($3, true), current_setting($4, true)",
-                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting], context.CancellationToken);
-            await SettingsAsync(connection, transaction, "select set_config($1, $5, true), set_config($2, 'on', true), set_config($3, '', true), set_config($4, '', true)",
-                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting, caller.Subject], context.CancellationToken);
+            var was = await SettingsAsync(connection, transaction,
+                "select current_setting($1, true), current_setting($2, true), current_setting($3, true), current_setting($4, true), current_setting($5, true)",
+                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting, OxbowSql.CallerParentSetting], context.CancellationToken);
+            await SettingsAsync(connection, transaction,
+                "select set_config($1, $6, true), set_config($2, 'on', true), set_config($3, '', true), set_config($4, '', true), set_config($5, '', true)",
+                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting, OxbowSql.CallerParentSetting, caller.Subject],
+                context.CancellationToken);
             try
             {
                 return await InsertAsync(context, next);
             }
             finally
             {
-                await SettingsAsync(connection, transaction, "select set_config($1, $5, true), set_config($2, $6, true), set_config($3, $7, true), set_config($4, $8, true)",
-                    [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting, was[0] ?? "", was[1] ?? "", was[2] ?? "",
-                        was[3] ?? ""], CancellationToken.None);
+                await SettingsAsync(connection, transaction,
+                    "select set_config($1, $6, true), set_config($2, $7, true), set_config($3, $8, true), set_config($4, $9, true), set_config($5, $10, true)",
+                    [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting, OxbowSql.CallerParentSetting,
+                        was[0] ?? "", was[1] ?? "", was[2] ?? "", was[3] ?? "", was[4] ?? ""], CancellationToken.None);
             }
         }
         return await InsertAsync(context, next);
@@ -470,6 +474,7 @@ internal sealed class LeveeEnqueue(IAmbientTransaction ambient, PlatformEnqueue 
     private static JobCaller? Enqueuer(IJobArgs args) => args switch
     {
         OperationJob j => new(j.Subject, j.System, j.Scope, Unscoped: false, j.Holder),
+        ParentOperationJob j => new(j.Subject, j.System, Scope: null, Unscoped: false, Parent: j.Parent),
         SealedOperationJob j => new(j.Subject, j.System, j.Scope, Unscoped: false, j.Holder),
         ProcessJob j => new(j.Subject, j.System, j.Scope, j.Unscoped, j.Holder),
         SealedProcessJob j => new(j.Subject, j.System, j.Scope, j.Unscoped, j.Holder),
@@ -524,7 +529,7 @@ internal static class JobTarget
 /// operation's job's enqueuer's, a process's where it was started) is named only where there is one, so a stamp holding none is
 /// what it was before holders.
 /// </summary>
-internal sealed record JobCaller(string Subject, bool System, string? Scope, bool Unscoped, string? Holder = null)
+internal sealed record JobCaller(string Subject, bool System, string? Scope, bool Unscoped, string? Holder = null, string? Parent = null)
 {
     public JsonObject ToNode()
     {
@@ -532,6 +537,11 @@ internal sealed record JobCaller(string Subject, bool System, string? Scope, boo
         if (Holder is not null)
         {
             node["holder"] = Holder;
+        }
+        // The parent a member's consent queued it under (0.33.0): the queue's guard holds it to the enqueuing transaction's.
+        if (Parent is not null)
+        {
+            node["parent"] = Parent;
         }
         return node;
     }
@@ -557,7 +567,7 @@ internal sealed record JobCaller(string Subject, bool System, string? Scope, boo
     /// Null when the job runs as whoever its row says enqueued it, or a row the app's role didn't write (the jobs role's, a
     /// periodic run's), which no policy named; else who the row says did.
     /// </summary>
-    public static string? Refusal(JsonElement metadata, string subject, bool system, string? scope, bool unscoped, string? holder)
+    public static string? Refusal(JsonElement metadata, string subject, bool system, string? scope, bool unscoped, string? holder, string? parent = null)
     {
         if (metadata.ValueKind != JsonValueKind.Object || !metadata.TryGetProperty(OxbowSql.EnqueuedBy, out var by))
         {
@@ -566,9 +576,9 @@ internal sealed record JobCaller(string Subject, bool System, string? Scope, boo
         static string? Text(JsonElement by, string name) => by.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         static bool Flag(JsonElement by, string name) => by.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
         var stored = by.ValueKind == JsonValueKind.Object
-            ? new JobCaller(Text(by, "subject") ?? "", Flag(by, "system"), Text(by, "scope"), Flag(by, "unscoped"), Text(by, "holder"))
+            ? new JobCaller(Text(by, "subject") ?? "", Flag(by, "system"), Text(by, "scope"), Flag(by, "unscoped"), Text(by, "holder"), Text(by, "parent"))
             : new JobCaller("", false, null, false);
-        return stored == new JobCaller(subject, system, scope, unscoped, holder) ? null
-            : $"{stored.Subject} (system: {stored.System}, scope: {stored.Scope ?? "none"}{(stored.Holder is { } held ? $", holder: {held}" : "")})";
+        return stored == new JobCaller(subject, system, scope, unscoped, holder, parent) ? null
+            : $"{stored.Subject} (system: {stored.System}, scope: {stored.Scope ?? "none"}{(stored.Holder is { } held ? $", holder: {held}" : "")}{(stored.Parent is { } under ? $", parent: {under}" : "")})";
     }
 }

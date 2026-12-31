@@ -21,6 +21,7 @@ public sealed partial class OperationGenerator
     private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
     private const string Delegated = "Levee.IDelegatePrincipal";
     private const string StaffDelegated = "Levee.IStaffDelegatePrincipal";
+    private const string ParentDelegated = "Levee.IParentDelegatePrincipal";
 
     private const string SessionClaim = "sid";
 
@@ -39,19 +40,24 @@ public sealed partial class OperationGenerator
             "internal sealed record {0}(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;"),
         (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"], [], true,
             "{1} sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;"),
-        (4, "Delegate", "delegate", ["Subject", "ScopeKey", "Client", "Access"], [Delegated], [], false,
+        (4, "Delegate", "delegate", ["Subject", "ScopeKey", "Client", "Access"], [Delegated], [ParentDelegated], false,
             "{1} sealed record {0}(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;"),
         // Staff hold no membership and no credential's scope: what they reach is the access policy's alone.
-        (5, "Staff", "staff", ["Subject"], [], ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", AccessLimited, Delegated], true,
+        (5, "Staff", "staff", ["Subject"], [], ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", AccessLimited, Delegated, ParentDelegated], true,
             "{1} sealed record {0}(string Subject) : Principal(Subject) {{ public override SubjectKind Kind => SubjectKind.Operator; }}"),
         // Held to its parent's partitions by the database as each call's unit of work opens, never bound to one scope key.
         (6, "ParentClient", "parent_client", ["Subject", "ParentKey", "Access"], ["Levee.IParentScopedPrincipal", AccessLimited],
-            ["Levee.IScopedPrincipal", "Levee.IMemberPrincipal", Delegated], false,
+            ["Levee.IScopedPrincipal", "Levee.IMemberPrincipal", Delegated, ParentDelegated], false,
             "{1} sealed record {0}(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;"),
         // Staff's, through a client they connected: no membership and no scope, held to the words they selected and to its connection.
         (7, "StaffDelegate", "staff_delegate", ["Subject", "Client", "Access"], [StaffDelegated],
-            ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", Delegated], false,
+            ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", Delegated, ParentDelegated], false,
             "{1} sealed record {0}(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal {{ public override SubjectKind Kind => SubjectKind.Operator; }}"),
+        // A member's, through a client they consented to at a parent: every partition under it and its own level, each call held by
+        // the database to their membership of it, never one scope key and never read by its credential alone.
+        (8, "ParentDelegate", "parent_delegate", ["Subject", "ParentKey", "Client", "Access"], [ParentDelegated],
+            ["Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", Delegated, StaffDelegated], false,
+            "{1} sealed record {0}(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;"),
     ];
 
     /// <summary>A client's record taking the holder its key was issued for: an <c>IHeldPrincipal</c> too, as the dispatcher reads it.</summary>
@@ -191,7 +197,7 @@ public sealed partial class OperationGenerator
                 : caller.Parameters.Contains("ScopeKey")
                 ? $"scope is not null && !Several(user, \"{ScopeClaim}\")"
                 : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
-            // Only a parent's client's token names a parent, and it names one alone.
+            // Only a parent's client's or a parent's delegate's token names a parent, and it names one alone.
             held += caller.Parameters.Contains("ParentKey") ? $" && Single(user, \"{ParentClaim}\") is {{ }} parent" : $" && !user.HasClaim(c => c.Type == \"{ParentClaim}\")";
             // Only a delegate's token names a client: any other kind's naming one is no one's.
             held += caller.Parameters.Contains("Client") ? $" && Single(user, \"{ClientClaim}\") is {{ }} client" : $" && !user.HasClaim(c => c.Type == \"{ClientClaim}\")";
@@ -268,6 +274,10 @@ public sealed partial class OperationGenerator
                 ? $"it's an {never.Substring("Levee.".Length)}, and staff hold no membership and no credential's scope: the access policy grants them what they reach"
                 : caller.Name == "StaffDelegate"
                 ? $"it's an {never.Substring("Levee.".Length)}, and a client staff connected holds no membership and no scope: the access policy grants staff what they reach, within the words they selected"
+                : caller.Name == "ParentDelegate"
+                ? $"it's an {never.Substring("Levee.".Length)}, and a client a member consented to at a parent acts in each partition under it that a call names, held to their membership there, never one scope key or the parent's own credential"
+                : caller.Name == "Delegate"
+                ? $"it's an {never.Substring("Levee.".Length)}, and a client a member consented to in a partition is held to that one partition"
                 : $"it's an {never.Substring("Levee.".Length)}, and a parent's client is held to its parent's partitions, never one scope key, a membership or a member's consent";
         }
         var heldForm = Holds(caller) && Constructor(type, [.. caller.Parameters, "Holder"]);
@@ -369,15 +379,15 @@ public sealed partial class OperationGenerator
         foreach (var (name, contract, what) in new[]
         {
             ("Access", AccessLimited, "other words"), ("ScopeKey", "Levee.IScopedPrincipal", "another scope"), ("Client", Delegated, "another client"),
-            ("Client", StaffDelegated, "another client"),
-            ("ParentKey", "Levee.IParentScopedPrincipal", "another parent"), ("Holder", HeldContract, "another holder"),
+            ("Client", StaffDelegated, "another client"), ("Client", ParentDelegated, "another client"),
+            ("ParentKey", "Levee.IParentScopedPrincipal", "another parent"), ("ParentKey", ParentDelegated, "another parent"), ("Holder", HeldContract, "another holder"),
         })
         {
             // The database holds a parent's client to the parent its interface answers, so that's the token's, always; a held client's
             // scope is where its holder is, so that's the key's too.
             if (!parameters.Contains(name) || (name is not ("Access" or "ParentKey" or "Holder") && !parameters.Contains("Client") && !parameters.Contains("Holder"))
                 // A client is a member's delegate's or a staff delegate's, whichever the record's kind is (LEVEE044 holds it to that).
-                || (name == "Client" && !type.AllInterfaces.Any(i => i.ToDisplayString() == contract)))
+                || (name is "Client" or "ParentKey" && !type.AllInterfaces.Any(i => i.ToDisplayString() == contract)))
             {
                 continue;
             }

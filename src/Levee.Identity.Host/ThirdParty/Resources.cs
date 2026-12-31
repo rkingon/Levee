@@ -208,6 +208,34 @@ internal static class ResourceGate
             consent = staff.Connection?.Consent;
             grantable = resource.Staff.ToHashSet(StringComparer.Ordinal);
         }
+        else if (ThirdParty.AtParent(user))
+        {
+            // What a delegate at a parent can never run, whichever partition or parent level a call names: it has no scope of its own.
+            if (operation.Platform || operation.Unscoped || operation.StaffOnly || operation.Joins != Join.None || operation.Streams
+                || operation.CallerScoped && operation.Level != ScopeLevel.Parent
+                || http.RequestServices.GetService<LeveeIdentityOptions>()?.ThirdParty?.Parents != true
+                || user.FindFirst(LeveeClaims.Parent)?.Value is not { Length: > 0 } parent || user.FindFirst(Claims.Subject)?.Value is not { } subject)
+            {
+                return null;
+            }
+            // The consent is the whole parent's, so what it may still be granted is what the member's roles there grant: whether the call's
+            // own target is under it is the dispatcher's to judge once the call is made again.
+            IReadOnlySet<string>? held;
+            try
+            {
+                held = await http.RequestServices.GetRequiredService<Dispatcher>().ParentMemberGrantsAsync(subject, parent, http.RequestAborted);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return null;
+            }
+            if (held is null)
+            {
+                return null;
+            }
+            consent = user.GetAuthorizationId();
+            grantable = resource.Mark.Access.Where(held.Contains).ToHashSet(StringComparer.Ordinal);
+        }
         else
         {
             // What a member's delegate can never run, its token bound to one partition: no consent makes it runnable.

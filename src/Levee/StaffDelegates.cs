@@ -201,7 +201,7 @@ internal sealed class CredentialMapping(EvidenceSelection selection, ClaimsPrinc
 /// <summary>
 /// What a mapping may make of a credential Levee validated, whoever wrote the mapping: never wider than the credential. Its
 /// subject the credential's; every limit the credential's kind carries present on the record and the credential's own (a
-/// client's scope, words and holder, a delegate's scope, client and words, a parent client's parent, a guest's partition, a
+/// client's scope, words and holder, a delegate's scope, client and words, a parent's delegate's parent, client and words, a parent client's parent, a guest's partition, a
 /// staff delegate's connection); its sign-in the credential's where it takes one; staff's mark only on staff's own; never
 /// anonymous, the system or a job. A record narrower than the credential (a person placed in one tenant) is the app's to make.
 /// </summary>
@@ -211,14 +211,15 @@ internal static class CredentialCeiling
     // interface here, since a person's token carries no limit and apps map people to records of their own (the scaffold's).
     private static readonly Dictionary<Caller, (Type[] Required, Type[] Never)> Shapes = new()
     {
-        [Caller.Person] = ([], []),
-        [Caller.Client] = ([typeof(IScopedPrincipal), typeof(IAccessLimitedPrincipal)], []),
-        [Caller.Platform] = ([typeof(IAccessLimitedPrincipal)], []),
-        [Caller.Guest] = ([typeof(IGuestPrincipal)], []),
-        [Caller.Delegate] = ([typeof(IDelegatePrincipal)], []),
-        [Caller.Staff] = ([], [typeof(IMemberPrincipal), typeof(IScopedPrincipal), typeof(IParentScopedPrincipal), typeof(IAccessLimitedPrincipal), typeof(IDelegatePrincipal)]),
-        [Caller.ParentClient] = ([typeof(IParentScopedPrincipal), typeof(IAccessLimitedPrincipal)], [typeof(IScopedPrincipal), typeof(IMemberPrincipal), typeof(IDelegatePrincipal)]),
-        [Caller.StaffDelegate] = ([typeof(IStaffDelegatePrincipal)], [typeof(IMemberPrincipal), typeof(IScopedPrincipal), typeof(IParentScopedPrincipal), typeof(IDelegatePrincipal)]),
+        [Caller.Person] = ([], [typeof(IParentDelegatePrincipal)]),
+        [Caller.Client] = ([typeof(IScopedPrincipal), typeof(IAccessLimitedPrincipal)], [typeof(IParentDelegatePrincipal)]),
+        [Caller.Platform] = ([typeof(IAccessLimitedPrincipal)], [typeof(IParentDelegatePrincipal)]),
+        [Caller.Guest] = ([typeof(IGuestPrincipal)], [typeof(IParentDelegatePrincipal)]),
+        [Caller.Delegate] = ([typeof(IDelegatePrincipal)], [typeof(IParentDelegatePrincipal)]),
+        [Caller.Staff] = ([], [typeof(IMemberPrincipal), typeof(IScopedPrincipal), typeof(IParentScopedPrincipal), typeof(IAccessLimitedPrincipal), typeof(IDelegatePrincipal), typeof(IParentDelegatePrincipal)]),
+        [Caller.ParentClient] = ([typeof(IParentScopedPrincipal), typeof(IAccessLimitedPrincipal)], [typeof(IScopedPrincipal), typeof(IMemberPrincipal), typeof(IDelegatePrincipal), typeof(IParentDelegatePrincipal)]),
+        [Caller.StaffDelegate] = ([typeof(IStaffDelegatePrincipal)], [typeof(IMemberPrincipal), typeof(IScopedPrincipal), typeof(IParentScopedPrincipal), typeof(IDelegatePrincipal), typeof(IParentDelegatePrincipal)]),
+        [Caller.ParentDelegate] = ([typeof(IParentDelegatePrincipal)], [typeof(IScopedPrincipal), typeof(IParentScopedPrincipal), typeof(IDelegatePrincipal), typeof(IStaffDelegatePrincipal)]),
     };
 
     public static bool Holds(Principal made, EvidenceCapture capture)
@@ -248,8 +249,13 @@ internal static class CredentialCeiling
         var limits = Limits(kind);
         var granted = kind == Caller.StaffDelegate ? credential.Access : CredentialClaims.Access(claims);
         return (!limits.Scope || Same(((IScopedPrincipal)made).ScopeKey, claims, LeveeClaims.Scope))
-            && (!limits.Parent || Same(((IParentScopedPrincipal)made).ParentKey, claims, LeveeClaims.Parent))
-            && (!limits.Client || Same((made as IDelegatePrincipal)?.Client ?? (made as IStaffDelegatePrincipal)?.Client, claims, LeveeClaims.Client))
+            && (!limits.Parent || Same((made as IParentScopedPrincipal)?.ParentKey ?? ((IParentDelegatePrincipal)made).ParentKey, claims, LeveeClaims.Parent))
+            // A consent at a parent names its parent and its client, each once and not blank, and no partition: never one left empty.
+            && (kind != Caller.ParentDelegate || made is IParentDelegatePrincipal { ParentKey: { Length: > 0 } parent, Client: { Length: > 0 } client }
+                && !string.IsNullOrWhiteSpace(parent) && !string.IsNullOrWhiteSpace(client)
+                && CredentialClaims.Single(claims, LeveeClaims.Parent) == parent && CredentialClaims.Single(claims, LeveeClaims.Client) == client
+                && !claims.HasClaim(c => c.Type == LeveeClaims.Scope))
+            && (!limits.Client || Same(StaffDelegation.ClientOf(made), claims, LeveeClaims.Client))
             && (kind != Caller.Client || made is not IHeldPrincipal held || Same(held.Holder, claims, LeveeClaims.Holder))
             && (kind != Caller.Client || made is IHeldPrincipal || !claims.HasClaim(c => c.Type == LeveeClaims.Holder))
             && (!limits.Words || ((IAccessLimitedPrincipal)made).Access is { Count: > 0 } words && words.All(granted.Contains))
@@ -287,6 +293,7 @@ internal static class CredentialCeiling
         Caller.Delegate => (true, false, true, true),
         Caller.ParentClient => (false, true, false, true),
         Caller.StaffDelegate => (false, false, true, true),
+        Caller.ParentDelegate => (false, true, true, true),
         _ => (false, false, false, false),
     };
 
@@ -310,9 +317,10 @@ internal static class StaffDelegation
     /// <summary>What a stream <paramref name="principal"/>, a bound staff delegate, opens asks again as it runs; null for any other.</summary>
     public static IRecheckedCredential? RecheckOf(Principal principal) => Kept.TryGetValue(principal, out var bound) ? bound.Recheck : null;
 
-    /// <summary>The third-party client that acts for <paramref name="principal"/>: a member's delegate's, or a staff delegate's connection's.</summary>
+    /// <summary>The third-party client that acts for <paramref name="principal"/>: a member's delegate's (at a partition or a parent), or a staff delegate's connection's.</summary>
     public static string? ClientOf(Principal principal) =>
-        (principal as IDelegatePrincipal)?.Client ?? (principal as IStaffDelegatePrincipal)?.Client ?? Of(principal)?.Client;
+        ParentBound.ClientOf(principal) ?? (principal as IDelegatePrincipal)?.Client ?? (principal as IParentDelegatePrincipal)?.Client ?? (principal as IStaffDelegatePrincipal)?.Client
+        ?? Of(principal)?.Client;
 }
 
 /// <summary>

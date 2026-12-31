@@ -139,7 +139,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             // again, as its mapping bound it, and anything else asks nothing of Levee's.
             var staffBound = caller is IStaffDelegatePrincipal || StaffDelegation.Of(caller) is not null;
             var held = credential is null ? staffBound ? StaffDelegation.RecheckOf(caller) : http.Features.Get<IRecheckedCredential>() : credential.Recheck;
-            var delegated = credential is null ? staffBound : credential.Kind is Caller.Delegate or Caller.StaffDelegate;
+            var delegated = credential is null ? staffBound : credential.Kind is Caller.Delegate or Caller.ParentDelegate or Caller.StaffDelegate;
             if (delegated && held is null)
             {
                 return Fail(Error.Unauthenticated("The credential the stream would open with can't be asked again."), http, options);

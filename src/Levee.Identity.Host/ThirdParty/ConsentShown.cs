@@ -95,6 +95,50 @@ internal static class ConsentShown
         }
     }
 
+    /// <summary>
+    /// What a consent page's radio posts for <paramref name="key"/>, a choice as Levee keeps it: a partition's key as it is; a
+    /// parent's (<see cref="ThirdParty.ParentChoice"/>) sealed to <paramref name="consent"/>, so the page carries no parent's key.
+    /// </summary>
+    public static string Wire(HttpContext http, Guid consent, string key) =>
+        ThirdParty.ChosenParent(key) is { } parent
+            ? ThirdParty.ParentChoice(Base64UrlEncode(ParentProtector(http, consent).Protect(System.Text.Encoding.UTF8.GetBytes(parent))))
+            : key;
+
+    /// <summary>
+    /// The choice <paramref name="posted"/> makes, as Levee keeps it: a partition's key as posted, a parent's opened; null for
+    /// none, or a parent's sealed to another consent or that doesn't open.
+    /// </summary>
+    public static string? Kept(HttpContext http, Guid consent, string? posted)
+    {
+        if (string.IsNullOrEmpty(posted))
+        {
+            return null;
+        }
+        if (ThirdParty.ChosenParent(posted) is not { } wire)
+        {
+            return posted;
+        }
+        try
+        {
+            return ThirdParty.ParentChoice(System.Text.Encoding.UTF8.GetString(ParentProtector(http, consent).Unprotect(Base64UrlDecode(wire))));
+        }
+        catch (Exception e) when (e is CryptographicException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    private static string Base64UrlEncode(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static byte[] Base64UrlDecode(string text)
+    {
+        var padded = text.Replace('-', '+').Replace('_', '/');
+        return Convert.FromBase64String(padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '='));
+    }
+
+    private static IDataProtector ParentProtector(HttpContext http, Guid consent) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Identity.ConsentShown.Parent", consent.ToString("N"));
+
     private static IDataProtector CursorProtector(HttpContext http) =>
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Identity.ConsentShown.Cursor");
 
@@ -102,8 +146,11 @@ internal static class ConsentShown
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Identity.ConsentShown.Member");
 }
 
-/// <summary>What a member's consent page showed: <see cref="ConsentShown.Seal(HttpContext, MemberShown)"/>.</summary>
-internal sealed record MemberShown(Guid Consent, string Application, string[] Granted, string[] Writes, string[] Listed)
+/// <summary>
+/// What a member's consent page showed: <see cref="ConsentShown.Seal(HttpContext, MemberShown)"/>. <paramref name="Chosen"/> is the
+/// choice whose words it showed, as Levee keeps it: a parent is granted only from the page that showed it chosen.
+/// </summary>
+internal sealed record MemberShown(Guid Consent, string Application, string[] Granted, string[] Writes, string[] Listed, string? Chosen = null)
 {
     /// <summary>Whether <paramref name="granted"/>, with <paramref name="writes"/> among it, is what the page showed.</summary>
     public bool Shows(IReadOnlyCollection<string> granted, IReadOnlyCollection<string> writes) =>

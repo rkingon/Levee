@@ -87,6 +87,28 @@ internal static class JobChecks
         "{0} starts a process for a vendor's delivery its hook handed to a partition: its steps would run later, where nothing holds them to that partition. "
         + "Fix: do the partition's work in the writes the delivery sends there; work that follows it is started by an operation the partition's own caller, or the platform, sends.");
 
+    public static readonly RunTimeCheck DiscardUnderParent = new(Area,
+        "{0} declares a discard ({1}), and it's enqueued by a client a member consented to at a parent: the discard runs later from the job's end, "
+        + "which keeps nothing to hold it to that parent. Fix: enqueue it from a client consented in the partition, or from the member's own session; "
+        + "work through the parent's client enqueues only operations that declare no discard.");
+
+    public static readonly RunTimeCheck SecretUnderParent = new(Area,
+        "{0} carries a secret ({1}), and it's enqueued by a client a member consented to at a parent, whose jobs are never sealed. "
+        + "Fix: enqueue it from a client consented in the partition, or from the member's own session.");
+
+    public static readonly RunTimeCheck ParentIncomplete = new(Area,
+        "Job {0} was queued under a member's consent at a parent, and its row doesn't hold all of it (the parent, the client, the words, a member's, "
+        + "who enqueued it), so it isn't run. Fix: nothing to fix in the app: such a job is only ever enqueued whole by Levee; a row changed by hand is cancelled.");
+
+    public static readonly RunTimeCheck ParentUnrestored = new(Area,
+        "A job {0} under a member's consent at {2} was restored as {1}, held to {3}. Fix: in the app's IJobPrincipals, hand back the member's own "
+        + "principal (job.Subject, an IMemberPrincipal): Levee holds the run to the parent the job was queued under.");
+
+    public static readonly RunTimeCheck StartedByParentDelegate = new(Area,
+        "{0} starts a process as {1}, a client a member consented to at a parent: its steps would run later, where nothing holds them to that parent "
+        + "or the member's membership of it. Fix: do the partition's work in the write the client sends; work that follows it is started by an operation "
+        + "the member's own session, or the platform, sends.");
+
     public static readonly RunTimeCheck StartedByParent = new(Area,
         "{0} starts a process as {1}, a caller held to a parent (IParentScopedPrincipal): its steps would run later, as whoever started it, where nothing "
         + "holds them to that parent. Fix: do the partition's work in the write the parent's caller sends; work that follows it is started by an operation "
