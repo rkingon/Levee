@@ -2374,30 +2374,38 @@ there to write it with.
 
 **`Levee.Identity.ConsentPartition`**: A scope key a consent could be given at: a partition, or one of its sub-scopes the app offers.
 
+- `Chosen { get; } -> bool`: The partition whose words the page shows, and the radio checked.
+- `Direct { get; } -> bool`: The member holds a membership of their own in it.
 - `Key { get; } -> string!`: Its key, what's posted.
+- `Level { get; } -> Levee.ScopeLevel`: What a consent here acts at: a partition, or one of its sub-scopes (`ScopeLevel.Partition`). Kept for the choices a later release may offer beside it.
 - `Name { get; } -> string!`: What it's called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
+- `Parent { get; } -> string?`: The parent whose membership reaches it, its key, where the member is one of that parent's members (beside a membership of their own or without one); null otherwise. Data for the app's page; Levee's says "through an organization" and shows no key.
 
 **`Levee.Identity.ConsentState`**: A member's answer to a third-party client: the client by the name it gave and the host it's known by (neither verified), where it returns, what it would be allowed and where. `ConsentState.Refused` where the request isn't one waiting for them.
 
 - `const Allow = "allow" -> string!`: The decision that allows it.
-- `Answer { get; } -> Levee.Web.PostTarget?`: The answer: a radio per partition named `ConsentState.PartitionField`, and two buttons named `ConsentState.DecisionField`, valued `ConsentState.Allow` and `ConsentState.Deny`. Null where `ConsentState.Refused`.
+- `Answer { get; } -> Levee.Web.PostTarget?`: The answer: a radio per partition named `ConsentState.PartitionField`, and two buttons named `ConsentState.DecisionField`, valued `ConsentState.Allow` and `ConsentState.Deny`. Null where `ConsentState.Refused`. A member's Allow grants what the page showed: where the partition posted would grant other words than `ConsentState.Words`, nothing is granted and the page comes back with that partition chosen (`ConsentState.Changed`).
+- `Changed { get; } -> bool`: The member answered, and what the client would be granted at the partition they chose had changed since this page was shown (a role, a membership, a word that writes now), or wasn't the page's: nothing was granted, and this page shows it as it is now.
+- `Choose { get; } -> Levee.Web.PostTarget?`: A member choosing where without answering: a form posting a radio per partition named `ConsentState.PartitionField`, answered with this page again showing what the client would be granted at the one chosen, the consent still waiting. Null for staff, and where `ConsentState.Refused`.
 - `ClientHost { get; } -> string!`: The host its metadata document is at, or that it registered itself here.
 - `ClientName { get; } -> string!`: The name the client gave.
 - `Consents { get; } -> string!`: The member's consents, where one is revoked.
 - `const DecisionField = "levee_decision" -> string!`: The decision's field.
 - `const Deny = "deny" -> string!`: The decision that doesn't.
 - `Loopback { get; } -> bool`: It returns to this device alone: allowed only if the member started this from an app on it.
+- `More { get; } -> Levee.Web.PostTarget?`: The member's next page of the partitions they reach through a parent alone: a button alone, answering nothing. Null where there's no more, for staff, and where `ConsentState.Refused`. A page offers 50 of those, each with its sub-scopes; every partition of the member's own, the client's earlier connection and the partition chosen are on every page.
+- `Omitted { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: For a member, the words the client asked for that their roles at the chosen partition (`ConsentPartition.Chosen`) don't grant, there or through its parent: left out of what it's granted. `ConsentState.Words` holds the rest. Empty for staff.
 - `const PartitionField = "levee_partition" -> string!`: The partition's field.
-- `Partitions { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentPartition!>!`: Where it could act, one to choose: a radio named `ConsentState.PartitionField`, valued its key.
+- `Partitions { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentPartition!>!`: Where it could act, one to choose: a radio named `ConsentState.PartitionField`, valued its key. For a member, the partitions they reach, by a membership of their own or through their parent's, each with the sub-scopes the app offers; the chosen one first, whose words the page shows.
 - `RedirectHost { get; } -> string!`: Where it sends the member back to.
 - `Refused { get; } -> string?`: Why there's nothing to answer; null otherwise.
 - `Registered { get; } -> bool`: It registered itself here, rather than being known by its metadata document.
 - `ResourceName { get; } -> string!`: The resource it would act on.
-- `Select { get; } -> Levee.Web.PostTarget?`: Staff selecting without answering: a form posting the word boxes (`ConsentState.WordField`) and one `ConsentState.SelectField` valued `all`, `none`, `all:` or `none:` and a `ConsentWord.Group`, or `count`; answered with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a member, and where `ConsentState.Refused`.
+- `Select { get; } -> Levee.Web.PostTarget?`: Staff selecting without answering: a form posting the word boxes (`ConsentState.WordField`) and one `ConsentState.SelectField` valued `all`, `none`, `all:` or `none:` and a `ConsentWord.Group`, or `count`; answered with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a member (`ConsentState.Choose` is theirs), and where `ConsentState.Refused`.
 - `const SelectField = "levee_select" -> string!`: A selection's field.
 - `Staff { get; } -> bool`: Staff connect it, for themselves, in no partition: each word is a checkbox named `ConsentState.WordField`, valued the word, checked where `ConsentWord.Selected`; what's checked is all it's granted. `ConsentState.Partitions` is empty. A write is granted only from the page that showed it as one: `ConsentState.Answer` carries what this page shows.
 - `const WordField = "levee_word" -> string!`: A word's field, one per word staff select.
-- `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line.
+- `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line. For a member, those their roles at the chosen partition grant, there or through its parent (`ConsentState.Omitted` holds the rest): exactly what Allow grants. Empty where they grant none, which Allow refuses.
 
 **`Levee.Identity.ConsentWord`**: An access word a consent would allow, and what it lets the client do.
 

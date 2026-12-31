@@ -118,6 +118,7 @@ Levee.Dispatcher.Member
 Levee.Dispatcher.Member.Member(string)
 Levee.Dispatcher.MemberGrantsAsync(string, string, System.Threading.CancellationToken)
 Levee.Dispatcher.MemberPartitionsAsync(string, System.Threading.CancellationToken)
+Levee.Dispatcher.MemberReachAsync(string, System.Collections.Generic.IReadOnlyCollection<string>, Levee.ReachCursor, int, System.Threading.CancellationToken)
 Levee.Dispatcher.MemberStandingAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
 Levee.Dispatcher.SendOnceAsync(Levee.IOperation<Levee.Unit>, Levee.Principal, string, string, System.Threading.CancellationToken, bool)
 Levee.Dispatcher.SendScopedAsync<TResult>(Levee.IOperation<TResult>, Levee.Principal, System.Threading.CancellationToken, string, bool)
@@ -294,6 +295,11 @@ Levee.LeveeRoute
 Levee.LeveeRoute.LeveeRoute(System.Func<string, string, string>, System.Func<System.IServiceProvider, System.Collections.Generic.IEnumerable<System.Collections.Generic.IReadOnlyDictionary<string, string>>>)
 Levee.LeveeRoute.Refusal(string, string)
 Levee.LeveeRoute.Values(System.IServiceProvider)
+Levee.MemberReach
+Levee.MemberReach.Named
+Levee.MemberReach.Next
+Levee.MemberReach.Own
+Levee.MemberReach.Page
 Levee.MemberStanding
 Levee.MemberStanding.Invitations
 Levee.MemberStanding.Memberships
@@ -309,6 +315,13 @@ Levee.ParentClientAdmitter.ParentClientAdmitter(string)
 Levee.ProjectedTool
 Levee.ProjectedTool.Descriptor
 Levee.ProjectedTool.HandsOut
+Levee.ReachCursor
+Levee.ReachCursor.Partition
+Levee.Reached
+Levee.Reached.Direct
+Levee.Reached.Parent
+Levee.Reached.Partition
+Levee.Reached.Reached(string, string, bool)
 Levee.RequestEvidence
 Levee.RequestEvidence.Attempted(Levee.EvidenceAttempt)
 Levee.RequestEvidence.Attempts()

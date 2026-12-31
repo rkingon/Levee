@@ -122,6 +122,26 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.32 to 0.33
+
+0.33 adds to Levee's schema the read a member's consent page lists the partitions they reach through an organization's
+membership with (`levee_membership_reach`), beside what 0.32 reads, so a 0.32 Host runs beside 0.33 ones on the upgraded
+database and its image stays the rollback: roll back the Hosts only. In order:
+
+1. **The tool and the packages, to 0.33.0**, as for any release ([Upgrading](#upgrading)).
+2. **The release's migration:** a new migration of the app's (`dotnet ef migrations add Levee033`) whose `Up` is
+   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's; add
+   `using Levee.EntityFrameworkCore;` to the file `dotnet ef` writes).
+3. **The Tool, then the Hosts**, as for any release: the migrations, the modules and Levee's grants, which grant the runtime
+   role the read. Until both have run, a Host taking third-party clients starts, and its consent page offers a member only
+   the partitions they hold a membership of their own in, as 0.32 did, saying so once in a warning that names this fix; it
+   offers the rest from the next page after the grants run, with no restart. One taking none sees nothing.
+
+Through the rolling deploy, a consent page a 0.33 Host showed is answered by 0.33 Hosts alone: a 0.32 Host refuses its
+answer (`access_denied`, the request answered), and the client starts the connection again. A page a 0.32 Host showed,
+answered by a 0.33 one, comes back to the page, nothing granted. Consents given and tokens issued under 0.32 hold as they
+are, and refresh as before.
+
 ### From 0.26 to 0.27
 
 0.27 inserts, cancels and retries a job through Oxbow's own functions (`oxbow_job_insert`, `oxbow_job_cancel`,

@@ -31,6 +31,7 @@ internal static class ThirdPartyComposition
         services.AddScoped<Delegates>();
         services.AddScoped<ConsentList>();
         services.AddScoped<PartitionNames>();
+        services.AddSingleton<ConsentChoices>();
         services.AddScoped<IConsents, IdentityConsents>();
         if (options.ThirdParty?.StaffConnections is not null)
         {

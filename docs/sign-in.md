@@ -1882,7 +1882,13 @@ its method isn't declared. A passkey's form carries its ceremony's attributes an
 and `<PasskeyScript />` anywhere on the page runs the ceremony. A consent page of the app's own gets each word's `Group`,
 whether it `Mutates`, whether its box starts `Selected` (what a staff member granted the client last time, or the reads on a
 first connection) and whether it's `New`; its `Answer` carries what the page showed, so a write is granted from it too, and
-`Select` posts a selection (every word, none, a group's, or the count) that answers nothing.
+`Select` posts a selection (every word, none, a group's, or the count) that answers nothing. A member's gets `Omitted`, the
+words asked their roles at the chosen partition don't grant, beside `Words`, which hold what Allow grants; each of
+`Partitions` with whether it's `Chosen` (first in the list), whether it's `Direct` (a membership of their own), the `Parent`
+whose membership reaches it, and its `Level`; `Choose`, a form posting a partition to show its words, answering nothing;
+`More`, the next page; and `Changed`, an answer that came back because what it would grant had changed. A page written
+before these renders the chosen partition's words and posts as it did: another radio than the chosen one comes back to
+the page with that one chosen and first, unless it grants the same words.
 
 <!-- snippet: identity-pages -->
 ```csharp
@@ -2792,8 +2798,16 @@ internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperation
   own; [the decision](decisions/a-connector-asking-openid-and-profile.md)),
   each by its line ([below](#an-access-words-line)), how the client became known (its metadata document at its host, or
   registering itself) and that who runs it hasn't been verified, and the member's partitions to choose from, each by its
-  name ([below](#a-partitions-name)), its key where the app names none. It grants only words the member's role there grants
-  (`access.beyond_issuer` otherwise, as `invalid_scope`), and is answered once.
+  name ([below](#a-partitions-name)), its key where the app names none: those they hold a membership of their own in first,
+  every one, then those under an organization they're a member of ("through an organization", never its key), once each,
+  50 to a page, "Show more" continuing after the last. The client's earlier connection is offered on every page, chosen. For the
+  partition chosen, the page shows what the client would be granted, the words the member's roles there (their own and
+  their organization's together, as the dispatcher holds them) grant, and, apart, the words asked that they don't: left
+  out, never refused whole. "Show what it gets there" shows another's, answering nothing. Allow grants exactly what the
+  page showed, read again as it's posted: where the partition no longer grants those words (a role, a membership, a move,
+  a word that writes now), or the form isn't the page's, nothing is granted and the page comes back as it is now. A
+  partition granting none of them has no Allow, and an answer there is refused (`access.beyond_issuer`, as
+  `invalid_scope`). It's answered once ([the decision](decisions/a-consent-reaching-an-organizations-projects.md)).
 - **The token:** the app's `[SignedIn(Caller.Delegate)]` record, `(string Subject, string ScopeKey, string Client,
   IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal`: the member, in the one partition they chose,
   held to the consented words as a key is (`access.not_granted`), never in no scope or joining one (`scope.violation`),
@@ -2812,8 +2826,10 @@ internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperation
   handler makes of it: a credential manages no consents. A staff connection's consent a call in flight holds (spending
   under it) is waited on at most 5 seconds from a call, and not at all from a call another call's handler sent: then it's
   refused `conflict`, nothing revoked, for the call to send again once that one returns.
-  A member removed from the partition is refused there at once, and their consent goes as its refresh token is next
-  presented.
+  A member removed from the partition, or from the organization that reached it, or whose project moved to an
+  organization they're no member of, is refused there at once, and their consent goes as its code or refresh token is next
+  presented; one who still reaches it another way keeps it, each call held to the roles they hold there then. A refresh
+  never grants more than the consent did, however their roles grow.
 
 **In development**, a connector needs the https issuer it's told: the Host's launch profile names an https URL
 (`"applicationUrl": "https://localhost:5443"`, which `dotnet levee dev` serves, on ASP.NET Core's development certificate,
@@ -2828,7 +2844,8 @@ address the Host listens on loopback, refused at start anywhere else. A client w
 machine outside Development, a partition's name that isn't an internal read in it, and a resource marked for a word no
 operation declares or none are taken for don't start ([startup checks](reference/startup-checks.md#security)); the
 dispatcher holds a delegate to its one partition, the words consented and the member's membership there
-(`access.not_granted`, `scope.violation`), and a consent grants only words the member's role there grants.
+(`access.not_granted`, `scope.violation`), and a consent grants only words the member's roles there grant, as the page
+showed them.
 **You decide:** whether to take them, the resources marked and their words, dynamic registration, what a partition is
 called on the consent page, the sub-scopes consent offers, and their limits and lifetime.
 
@@ -2881,7 +2898,7 @@ public static LeveeIdentityOptions TakeConnectorsInModes(this LeveeIdentityOptio
 
 The page shows `acme`, `acme:live` and `acme:test`, a sub-scope by its partition's name where the app names partitions,
 `Acme Corporation (live)`; the partition itself stays offered, and is the one Levee's page has chosen until the member
-picks another (an app's own consent page may ask for an explicit choice). The member's role in the partition must grant the words asked, and the delegate is held to the
+picks another (an app's own consent page may ask for an explicit choice). A partition reached through an organization offers its sub-scopes as one of the member's own does. The page shows what the member's roles in the partition grant of the words asked, and the delegate is held to the
 one key chosen, compared exactly: a consent at `acme:live` reaches neither `acme` nor `acme:test`, and its consent's
 `Scope` (`IConsents`) is that key. The offer is kept with each request as it's asked: a name taken out later is offered by
 no request made from then on, a request already waiting still offers it until it expires (10 minutes), and a consent given
