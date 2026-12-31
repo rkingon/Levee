@@ -130,6 +130,11 @@ internal sealed record StaffConnection(string Subject, string Client, IReadOnlyS
     public override SubjectKind Kind => SubjectKind.Operator;
 }
 
+// A third-party client (an MCP connector) a member connected to a whole organization: every project under it and its own level,
+// each call held to their membership of it then, the words they consented to, and the client.
+[SignedIn(Caller.ParentDelegate)]
+internal sealed record ConnectedOrganizationApp(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;
+
 // An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
 [SignedIn(Caller.ParentClient)]
 internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
@@ -2917,6 +2922,13 @@ of it: `t.ParentConnections()` offers each organization they're a member of as a
 `t.ParentNames(...)` reads, beside their projects:
 
 <!-- snippet: third-party-clients-whole-organizations -->
+```csharp
+// As above, and a member connecting a client to a whole organization of theirs, every project in it and its own level:
+// offered by the organization's name, never its key, and never chosen for them over a project.
+public static LeveeIdentityOptions TakeWholeOrganizations(this LeveeIdentityOptions o) =>
+    o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant))
+        .ParentConnections().ParentNames(organization => new NameOrganization(organization)));
+```
 <!-- end-snippet -->
 
 Four pieces, beside the ones every third-party client takes:
@@ -2932,6 +2944,15 @@ Four pieces, beside the ones every third-party client takes:
   member of several unnamed organizations is offered none of them as a whole:
 
 <!-- snippet: organization-name-contract -->
+```csharp
+// What an organization is called where its member picks it as a whole (the consent page, Connected apps): sent by sign-in at the
+// organization's level, held to that one organization and this one read, for each organization the member belongs to.
+[Operation("organizations.name", "sign-in", Summary = "What an organization is called, as its profile names it.", Internal = true, Level = ScopeLevel.Parent)]
+public sealed record NameOrganization(string Organization) : IOperation<string>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
 <!-- end-snippet -->
 
 - **The projects, for the client to name one:** a call in a project names it in its input, as any call does, so a client
@@ -2939,6 +2960,16 @@ Four pieces, beside the ones every third-party client takes:
   organization's members read there:
 
 <!-- snippet: organization-projects-contract -->
+```csharp
+// The projects under the organization, at its level: what a client connected to all of it reads first, to name the project each
+// call is for. A member reads it by their role there, as any read at the organization's level.
+[Operation("organizations.projects", "member", Summary = "The projects in the organization: name one in each call that acts in a project.",
+    Level = ScopeLevel.Parent)]
+public sealed record OrganizationProjects(string Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
 <!-- end-snippet -->
 
 - **Rolled out:** every Host that validates, introspects, redeems or revokes tokens, and every queue worker, on 0.33 first

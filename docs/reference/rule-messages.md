@@ -1063,6 +1063,18 @@ The Host's sign-in takes clients staff connect (t.Staff()), and …, the app's I
 The Host's sign-in takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
 ```
 
+```text wrap
+The Host's sign-in takes clients a member connects to a whole organization (t.ParentConnections()), and none of the app's [SignedIn] records is a parent's delegate's, so the mapping makes the token a member consents to at an organization no caller: a client is listed tools and refused every call. Fix: mark the parent's delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.ParentDelegate)] … sealed record <YourConnectedOrganizationApp>(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;
+```
+
+```text wrap
+The Host's sign-in takes clients a member connects to a whole organization (t.ParentConnections()), and …, the app's IParentDelegatePrincipal in …, isn't marked [SignedIn(Caller.ParentDelegate)], so the mapping makes the token a member consents to at an organization no caller: a client is listed tools and refused every call. Fix: …
+```
+
+```text wrap
+The Host's sign-in takes clients a member connects to a whole organization (t.ParentConnections()), and …, the app's IParentDelegatePrincipal in …, isn't marked [SignedIn(Caller.ParentDelegate)], so the mapping makes the token a member consents to at an organization no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+```
+
 ## LEVEE185: A module's model is its Adapters' to declare
 
 ```text wrap
