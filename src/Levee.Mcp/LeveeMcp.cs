@@ -145,6 +145,34 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private bool Takes(string input) => _inputs.Contains(input);
 
+    /// <summary>The input that names the parent the operation runs at, where one alone carries it and the app doesn't bind it; none otherwise.</summary>
+    private readonly string? _parent = ScopeInputs.NamesParent(descriptor) && ScopeInputs.CarryingParentAlone(descriptor) is { } carrier
+        && !mcp.BoundInputs.Contains(carrier, StringComparer.OrdinalIgnoreCase) ? carrier : null;
+
+    /// <summary>
+    /// <paramref name="listed"/>, this tool, as a client a member connected to a whole parent is shown it: never asked for the
+    /// parent, whose key it's never told. A copy: the one served is every session's.
+    /// </summary>
+    internal Tool Connected(Tool listed)
+    {
+        if (_parent is null)
+        {
+            return listed;
+        }
+        var copy = JsonSerializer.SerializeToNode(listed, McpJsonUtilities.DefaultOptions).Deserialize<Tool>(McpJsonUtilities.DefaultOptions)!;
+        copy.InputSchema = JsonSerializer.SerializeToElement(OperationTools.Less(JsonSerializer.SerializeToNode(listed.InputSchema)!, [_parent]));
+        return copy;
+    }
+
+    /// <summary>
+    /// The arguments of <paramref name="caller"/>'s call: one connected to a whole parent has its parent filled where the client
+    /// named none. One it did name goes on as it came, refused where it's another: never moved to the caller's own.
+    /// </summary>
+    internal IDictionary<string, JsonElement>? Filled(IDictionary<string, JsonElement>? arguments, Principal? caller) =>
+        _parent is not null && caller is IParentDelegatePrincipal { ParentKey: var parent } && arguments?.Keys.Contains(_parent, StringComparer.OrdinalIgnoreCase) != true
+            ? new Dictionary<string, JsonElement>(arguments ?? new Dictionary<string, JsonElement>(), StringComparer.Ordinal) { [_parent] = JsonSerializer.SerializeToElement(parent, LeveeJson.Options) }
+            : arguments;
+
     /// <param name="serving">The catalog of the dispatcher this process sends through, where it has one.</param>
     public static List<OperationTool> For(OperationCatalog catalog, LeveeMcpOptions mcp, OperationCatalog? serving = null)
     {
@@ -187,6 +215,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         ArgumentNullException.ThrowIfNull(request);
         Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>> send;
         Projected projected;
+        Principal? caller = null;
         try
         {
             projected = await Projected.OfAsync(request);
@@ -194,9 +223,15 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             {
                 return Failed(Error.Unauthenticated(stopped.Why!));
             }
-            send = mcp.Send is { } remote
-                ? (name, input, ct) => remote(projected.View, name, input, ct)
-                : await InProcessAsync(projected);
+            if (mcp.Send is { } remote)
+            {
+                send = (name, input, ct) => remote(projected.View, name, input, ct);
+            }
+            else
+            {
+                caller = await projected.MapAsync(mcp.Principal!);
+                send = InProcess(projected, caller);
+            }
         }
         catch (BlankSubjectException e)
         {
@@ -221,7 +256,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         // Bind runs only for a tool that takes a bound input: an unrelated lookup can't fail the others.
         var bound = mcp.Bind is { } bind && mcp.BoundInputs.Any(Takes) ? await bind(projected.View, descriptor) : null;
         var log = request.Services?.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
-        return await CallAsync(send, request.Params?.Arguments, bound, cancellationToken, log);
+        return await CallAsync(send, Filled(request.Params?.Arguments, caller), bound, cancellationToken, log);
     }
 
     /// <summary>
@@ -304,7 +339,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         {
             shown = [.. ours];
         }
-        listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))];
+        listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))
+            .Select(t => caller is IParentDelegatePrincipal && tools.TryGetValue(t.Name, out var tool) ? tool.Connected(t) : t)];
         // Absent, a scope reads as public, which a shared gateway may answer to every caller.
         listed.CacheScope = CacheScope.Private;
         return listed;
@@ -346,9 +382,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private static void RenderFailed(Microsoft.Extensions.Logging.ILogger log, Exception e, string operation) => RenderFailedMessage(log, operation, e);
 
-    private async Task<Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>>> InProcessAsync(Projected projected)
+    private static Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>> InProcess(Projected projected, Principal? caller)
     {
-        var caller = await projected.MapAsync(mcp.Principal!);
         var dispatcher = projected.View.Services?.GetRequiredService<Dispatcher>()
             ?? throw new InvalidOperationException("The MCP server has no services to find Levee's dispatcher in.");
         return (name, input, ct) => caller is null

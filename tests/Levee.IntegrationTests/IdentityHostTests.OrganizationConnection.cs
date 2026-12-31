@@ -54,10 +54,10 @@ public sealed partial class IdentityHostTests
         var flow = Start(scope: "integration keys");
         var location = ConsentLocation(await SignedInAsync(http, flow.Authorize, "orla@example.test", "Correct-horse-71"));
         var page = await PageOfAsync(http, location);
-        // Offered by its name beside its projects, never its key, and never chosen for the member over a project.
+        // Offered by its name beside its projects, never its key, and nothing chosen for the member.
         Assert.Contains("Acme Organization", page, StringComparison.Ordinal);
         Assert.DoesNotContain("acme-org", page, StringComparison.Ordinal);
-        Assert.Equal("acme", Checked(page));
+        Assert.Null(Checked(page));
         var whole = await SelectAsync(http, location, page, "Show what it gets there", ParentRadio(page));
         Assert.StartsWith("::", Checked(whole), StringComparison.Ordinal);
         Assert.Contains("This covers Acme Organization as a whole", whole, StringComparison.Ordinal);
@@ -172,7 +172,7 @@ public sealed partial class IdentityHostTests
 
         var flow = Start();
         var location = ConsentLocation(await SignedInAsync(http, flow.Authorize, "xia@example.test", "Correct-horse-76"));
-        var page = await PageOfAsync(http, location);
+        var page = await SelectAsync(http, location, await PageOfAsync(http, location), "Show what it gets there", "rocket");
         Assert.Equal("rocket", Checked(page));
         // The organization grants the very words the project's page showed: allowed from that page, it's the page again, nothing granted.
         using var answered = await AllowAsync(http, page, ParentRadio(page));
@@ -217,7 +217,8 @@ public sealed partial class IdentityHostTests
         var location = ConsentLocation(await SignedInAsync(http, flow.Authorize, "vic@example.test", "Correct-horse-74"));
         var page = await PageOfAsync(http, location);
         var acme = Assert.Single(System.Text.RegularExpressions.Regex.Matches(page, "value=\"(::[^\"]+)\"[^>]*/> Acme Organization</label>")).Groups[1].Value;
-        var project = await ExchangeAsync(http, flow, Returned(await AllowAsync(http, page, "acme-org"))["code"]!);
+        var shown = await SelectAsync(http, location, page, "Show what it gets there", "acme-org");
+        var project = await ExchangeAsync(http, flow, Returned(await AllowAsync(http, shown, "acme-org"))["code"]!);
         var again = Start();
         var location2 = ConsentLocation(await http.GetAsync(again.Authorize, Ct));
         var page2 = await PageOfAsync(http, location2);

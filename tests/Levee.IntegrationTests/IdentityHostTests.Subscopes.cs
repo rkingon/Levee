@@ -180,5 +180,6 @@ public sealed partial class IdentityHostTests
         string[] named = names.Length == 0 ? [] : names.Split('|');
         var refused = Assert.Throws<ArgumentException>(() => new LeveeIdentityOptions().ThirdPartyClients(t => t.Subscopes(named)));
         Assert.Contains("Fix: t.Subscopes(\"live\", \"test\")", refused.Message, StringComparison.Ordinal);
+        Assert.Throws<ArgumentException>(() => new LeveeIdentityOptions().ThirdPartyClients(t => t.SubscopesOnly(named)));
     }
 }

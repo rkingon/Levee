@@ -689,6 +689,12 @@ var mcp = builder.Services.AddMcpServer().WithHttpTransport()
   the catalog a developer reads whole is the published `catalog.json`. A listing refused is a JSON-RPC error whose message
   is the problem body: coded as its HTTP status where the caller is refused (any under 500: `401` unauthenticated, `403`,
   `429 quota.exceeded`), `-32603` where the server failed (`caller.unconfirmed`, or a platform out of reach).
+- **A client connected to a whole organization isn't asked which**: it's never told the organization's key, so a tool at an
+  organization's level is listed to it without the input that names one, and a call that names none runs at its connection's. One
+  it does name is judged as it came: another organization's is `scope.parent`. Every other caller names it, as does this one where no
+  single input alone carries the key (joined from two, or one standing in for another), or `BoundInputs` binds it. In-process
+  only: a server sending over the wire (`Send`) lists the input
+  ([the decision](decisions/an-organizations-client-not-asked-which.md)).
 
 **Held:** every call goes through the dispatcher's client path, authorized, scoped and audited, never to an internal
 operation; two operations that would share a tool's name, or one over 64 characters, refuse the start. Every call is

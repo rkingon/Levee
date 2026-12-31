@@ -1891,7 +1891,9 @@ first connection) and whether it's `New`; its `Answer` carries what the page sho
 words asked their roles at the chosen partition don't grant, beside `Words`, which hold what Allow grants; each of
 `Partitions` with whether it's `Chosen` (first in the list), whether it's `Direct` (a membership of their own), the `Parent`
 whose membership reaches it, and its `Level`; `Choose`, a form posting a partition to show its words, answering nothing;
-`More`, the next page; and `Changed`, an answer that came back because what it would grant had changed. A page written
+`More`, the next page; and `Changed`, an answer that came back because what it would grant had changed. Where the Host takes
+whole organizations (`t.ParentConnections()`), none is `Chosen` until the member picks one, unless they connected the client
+before: `Words` and `Omitted` are empty, and an Allow comes back with its choice shown, nothing granted. A page written
 before these renders the chosen partition's words and posts as it did: another radio than the chosen one comes back to
 the page with that one chosen and first, unless it grants the same words.
 
@@ -2904,7 +2906,20 @@ public static LeveeIdentityOptions TakeConnectorsInModes(this LeveeIdentityOptio
 
 The page shows `acme`, `acme:live` and `acme:test`, a sub-scope by its partition's name where the app names partitions,
 `Acme Corporation (live)`; the partition itself stays offered, and is the one Levee's page has chosen until the member
-picks another (an app's own consent page may ask for an explicit choice). A partition reached through an organization offers its sub-scopes as one of the member's own does. The page shows what the member's roles in the partition grant of the words asked, and the delegate is held to the
+picks another (an app's own consent page may ask for an explicit choice). Where no work runs at the partition itself, a client
+connected there could do nothing, so `t.SubscopesOnly(...)`, in place of `t.Subscopes(...)`, offers its sub-scopes alone:
+
+<!-- snippet: third-party-clients-subscopes-only -->
+```csharp
+// As above, where a tenant's work runs in its modes alone: consent offers acme:live and acme:test, never acme.
+public static LeveeIdentityOptions TakeConnectorsInModesAlone(this LeveeIdentityOptions o) =>
+    o.ThirdPartyClients(t => t.SubscopesOnly("live", "test").PartitionNames(tenant => new NameTenant(tenant)));
+```
+<!-- end-snippet -->
+
+A client connected at the partition before that keeps its connection until it's revoked. Turn it on once every Host serving
+sign-in runs 0.33.1: an earlier one still offers the partition.
+ A partition reached through an organization offers its sub-scopes as one of the member's own does. The page shows what the member's roles in the partition grant of the words asked, and the delegate is held to the
 one key chosen, compared exactly: a consent at `acme:live` reaches neither `acme` nor `acme:test`, and its consent's
 `Scope` (`IConsents`) is that key. The offer is kept with each request as it's asked: a name taken out later is offered by
 no request made from then on, a request already waiting still offers it until it expires (10 minutes), and a consent given
@@ -2912,7 +2927,8 @@ at it holds as any consent does, until it's revoked or its member leaves.
 
 **Held:** the key is exact; a consent in `acme` reaching its sub-scopes
 ([held](decisions/a-consent-reaching-its-partitions-subscopes.md)). **You decide:** the sub-scopes offered, the same for every
-partition. Offering one says nothing of whether a tenant has that mode: at a key where it has none, now or later, the
+partition, and whether the partition is offered beside them
+([the decision](decisions/a-consent-offering-sub-scopes-alone.md)). Offering one says nothing of whether a tenant has that mode: at a key where it has none, now or later, the
 app's access policy decides, as it does for any caller there.
 
 ### A whole organization
@@ -2923,8 +2939,8 @@ of it: `t.ParentConnections()` offers each organization they're a member of as a
 
 <!-- snippet: third-party-clients-whole-organizations -->
 ```csharp
-// As above, and a member connecting a client to a whole organization of theirs, every project in it and its own level:
-// offered by the organization's name, never its key, and never chosen for them over a project.
+// A member connecting a client to a whole organization of theirs, every project in it and its own level: offered by the
+// organization's name, never its key, the member picking it or a project.
 public static LeveeIdentityOptions TakeWholeOrganizations(this LeveeIdentityOptions o) =>
     o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant))
         .ParentConnections().ParentNames(organization => new NameOrganization(organization)));
@@ -2957,12 +2973,14 @@ public sealed record NameOrganization(string Organization) : IOperation<string>,
 
 - **The projects, for the client to name one:** a call in a project names it in its input, as any call does, so a client
   reads first which projects it may use. That's the app's read at the organization's level, its projects from a table the
-  organization's members read there:
+  organization's members read there. The client is never told the organization's key, and needn't be: `Levee.Mcp` leaves that
+  input out of its tools and fills it from the connection ([MCP](clients.md#mcp)):
 
 <!-- snippet: organization-projects-contract -->
 ```csharp
 // The projects under the organization, at its level: what a client connected to all of it reads first, to name the project each
-// call is for. A member reads it by their role there, as any read at the organization's level.
+// call is for. Over MCP that client isn't asked for the organization: its connection's fills it. A member reads it by their
+// role there, as any read at the organization's level.
 [Operation("organizations.projects", "member", Summary = "The projects in the organization: name one in each call that acts in a project.",
     Level = ScopeLevel.Parent)]
 public sealed record OrganizationProjects(string Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation
@@ -2975,7 +2993,10 @@ public sealed record OrganizationProjects(string Organization) : IOperation<IRea
 - **Rolled out:** every Host that validates, introspects, redeems or revokes tokens, and every queue worker, on 0.33 first
   ([From 0.32 to 0.33](deploying.md#from-032-to-033)).
 
-On the consent page an organization is never chosen for the member over a project; chosen, the page says the client would
+With `t.ParentConnections()` on, the consent page chooses nothing for the member: they pick a project or an organization, and
+the page shows what the client gets there before it offers Allow. Only what they last connected this client to, a project or an
+organization, starts chosen when they connect it again ([the decision](decisions/a-consent-that-chooses-nothing.md)). An
+organization chosen, the page says the client would
 act in every project in it, those made later included, and in the organization itself, as far as their role there allows
 each time, with the words their roles at the organization grant of those asked and, apart, those left out. Allow grants
 exactly that, read again as it's posted, and only from the page that showed that organization chosen; its radio posts a
@@ -2989,7 +3010,7 @@ The client then acts as the member:
   of the project alone never stands in for it, `scope.member`), the project's organization then (`scope.parent` for a
   project moved away, another organization's, or one named as the organization is), their roles there, their own and the
   organization's together, and the words consented (`access.not_granted`);
-- **at the organization's level**, naming it: its own rows, its members, an invitation or a role changed through
+- **at the organization's level**: its own rows, its members, an invitation or a role changed through
   `IInvitations` and `IMemberships`, as the member's own call there, every guard included (`scope.last_owner`); a role or an
   invitation it grants holds no word the connection wasn't consented (`access.beyond_issuer`);
 - **never** joining anything, every scope at once, no one's, a stream, or a process started; a job it enqueues runs held to

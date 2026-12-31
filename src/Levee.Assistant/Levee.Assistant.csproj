@@ -11,6 +11,7 @@
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
     <!-- An operation as a model's tool, the same for MCP and the assistant. -->
     <Compile Include="../Shared/OperationTools.cs" Link="OperationTools.cs" />
+    <Compile Include="../Shared/ScopeInputs.cs" Link="ScopeInputs.cs" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <InternalsVisibleTo Include="Levee.Tests" />

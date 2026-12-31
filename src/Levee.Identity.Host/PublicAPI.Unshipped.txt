@@ -1,1 +1,2 @@
 #nullable enable
+Levee.Identity.LeveeThirdPartyClients.SubscopesOnly(params string![]! names) -> Levee.Identity.LeveeThirdPartyClients!

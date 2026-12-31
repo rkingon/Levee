@@ -53,7 +53,7 @@ internal sealed partial class ConsentModel(UserManager<IdentityUser> users, Thir
     /// <summary>For a member, where it could act on this page, in the reach's order: the client's connection and the choice first.</summary>
     public IReadOnlyList<ConsentChoice> Choices { get; private set; } = [];
 
-    /// <summary>The choice whose words the page shows.</summary>
+    /// <summary>The choice whose words the page shows; none until the member picks one, where a whole parent may be offered.</summary>
     public string? Chosen { get; private set; }
 
     /// <summary>The selection that shows the radio's choice on this same page; and the next page's, where there's more.</summary>
@@ -180,13 +180,14 @@ internal sealed partial class ConsentModel(UserManager<IdentityUser> users, Thir
         IReadOnlySet<string>? held = null;
         try
         {
-            var connected = await delegates.ConnectedAsync(subject, application, resource.Id, ct);
-            reach = await choices.ReadAsync(subject, chosen is null ? connected : [chosen, .. connected], start, Delegates.Subscopes(asked), ct, parents);
+            var offer = delegates.Offered(asked);
+            var connected = await delegates.ConnectedAsync(subject, application, resource.Id, offer, ct);
+            reach = await choices.ReadAsync(subject, chosen is null ? connected : [chosen, .. connected], start, offer, ct, parents);
             ParentLabels = await parentNames.OfAsync(subject, [.. reach.Choices.Where(c => c.Level == ScopeLevel.Parent).Select(c => c.Parent!)], ct);
             Choices = [.. Labelled(reach.Choices)];
-            // A parent is chosen by the member alone, or where nothing narrower is offered: never preselected over a partition.
+            // Where a whole parent may be offered, the member picks: only what they connected this client to before is chosen for them.
             Chosen = Choices.FirstOrDefault(c => c.Key == chosen)?.Key
-                ?? Choices.FirstOrDefault(c => c.Level == ScopeLevel.Partition)?.Key ?? (Choices.Count > 0 ? Choices[0].Key : null);
+                ?? (parents ? connected.FirstOrDefault(Partitions.Contains) : Choices.Count > 0 ? Choices[0].Key : null);
             if (ThirdParty.ChosenParent(Chosen) is { } parent)
             {
                 held = await dispatcher.ParentMemberGrantsAsync(subject, parent, ct);
@@ -201,13 +202,16 @@ internal sealed partial class ConsentModel(UserManager<IdentityUser> users, Thir
             Refused = "Your memberships couldn't be read; try again.";
             return;
         }
-        if (Chosen is null)
+        if (Choices.Count == 0)
         {
             Refused = "You're a member of no partition a client could act in.";
             return;
         }
-        Words = [.. lines.Where(l => held?.Contains(l.Word) == true).Select(l => new ConsentWord(l.Word, l.Line, writes.Contains(l.Word), selected: true, isNew: false))];
-        Omitted = [.. lines.Where(l => held?.Contains(l.Word) != true).Select(l => new ConsentWord(l.Word, l.Line, writes.Contains(l.Word), selected: false, isNew: false))];
+        if (Chosen is not null)
+        {
+            Words = [.. lines.Where(l => held?.Contains(l.Word) == true).Select(l => new ConsentWord(l.Word, l.Line, writes.Contains(l.Word), selected: true, isNew: false))];
+            Omitted = [.. lines.Where(l => held?.Contains(l.Word) != true).Select(l => new ConsentWord(l.Word, l.Line, writes.Contains(l.Word), selected: false, isNew: false))];
+        }
         var partitionNames = await names.OfAsync(subject, [.. Partitions.Where(k => ThirdParty.ChosenParent(k) is null)], ct);
         Names = new Dictionary<string, string>(partitionNames.Concat(Choices.Where(c => c.Level == ScopeLevel.Parent)
             .Select(c => KeyValuePair.Create(c.Key, ParentLabels.GetValueOrDefault(c.Parent!, ParentNames.Unnamed)))), StringComparer.Ordinal);

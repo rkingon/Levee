@@ -56,7 +56,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         ConsentReach reach;
         try
         {
-            reach = await choices.ReadAsync(subject, await ConnectedAsync(subject, application, resource.Id, ct), after: null, SubscopesOffered, ct, Parents);
+            reach = await choices.ReadAsync(subject, await ConnectedAsync(subject, application, resource.Id, Offer, ct), after: null, Offer, ct, Parents);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -73,23 +73,27 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
     }
 
-    private IReadOnlyList<string> SubscopesOffered => options.ThirdParty?.SubscopesOffered ?? [];
+    private SubscopeOffer Offer => options.ThirdParty?.Offer ?? SubscopeOffer.PartitionAlone;
 
     /// <summary>Whether a member may connect a client to a whole parent of theirs (<c>t.ParentConnections()</c>).</summary>
     private bool Parents => options.ThirdParty?.Parents == true;
 
     /// <summary>
-    /// The sub-scopes <paramref name="consent"/> offers: those offered as it was asked, as its first page of keys holds them, so one
-    /// the app takes out later is offered by no request made from then on.
+    /// The keys of a partition <paramref name="consent"/> offers: those offered as it was asked, as its first page of keys holds them,
+    /// so one the app takes out later is offered by no request made from then on. One asked with no key to hold (a member of an
+    /// organization that had no project) offers what the app does now.
     /// </summary>
-    internal static IReadOnlySet<string> Subscopes(ConsentRequest consent) =>
-        consent.Partitions.Where(k => ThirdParty.ChosenParent(k) is null).Select(k => new WorkScope(k, ReadOnly: true).Subscope).OfType<string>().ToHashSet(StringComparer.Ordinal);
+    internal SubscopeOffer Offered(ConsentRequest consent)
+    {
+        var subscopes = consent.Partitions.Where(k => ThirdParty.ChosenParent(k) is null).Select(k => new WorkScope(k, ReadOnly: true).Subscope).Distinct(StringComparer.Ordinal).ToList();
+        return subscopes.Count == 0 ? Offer : new([.. subscopes.OfType<string>()], Partition: subscopes.Contains(null));
+    }
 
     /// <summary>
     /// The keys <paramref name="subject"/>'s consents for the client and resource act at, the latest first: what a page offers
-    /// wherever it falls among the member's partitions, the latest chosen first. At most 10.
+    /// wherever it falls among the member's partitions, the latest chosen first. At most 10, of those <paramref name="offer"/> holds.
     /// </summary>
-    internal async Task<IReadOnlyList<string>> ConnectedAsync(string subject, object application, string resource, CancellationToken ct)
+    internal async Task<IReadOnlyList<string>> ConnectedAsync(string subject, object application, string resource, SubscopeOffer offer, CancellationToken ct)
     {
         var applicationId = await applications.GetIdAsync(application, ct);
         List<(string Key, DateTimeOffset At)> connected = [];
@@ -100,7 +104,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
             {
                 continue;
             }
-            if (Granted(properties) is { } key)
+            if (Granted(properties) is { } key && (ThirdParty.ChosenParent(key) is null ? offer.Holds(new WorkScope(key, ReadOnly: true)) : Parents))
             {
                 connected.Add((key, await authorizations.GetCreationDateAsync(authorization, ct) ?? default));
             }
@@ -176,9 +180,14 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
                 ? await AnswerParentAsync(http, request, application, subject, clientId, resource, id, words, parent, shown, proof, authenticated, ct)
                 : await EndedAsync(id, subject, Errors.AccessDenied, "The organization chosen wasn't one offered.", ct);
         }
+        // A page with nothing chosen showed no words to allow: it's shown again, at what was posted, if anything.
+        if (shown is { Chosen: null } && string.IsNullOrEmpty(posted))
+        {
+            return Again(http, id, partition: null, changed: false);
+        }
         var key = posted;
         var scope = string.IsNullOrEmpty(key) ? null : new WorkScope(key, ReadOnly: true);
-        if (scope is null || scope.Partition is not { Length: > 0 } || scope.Subscope is { } subscope && !Subscopes(consent).Contains(subscope))
+        if (scope is null || scope.Partition is not { Length: > 0 } || !Offered(consent).Holds(scope))
         {
             return await EndedAsync(id, subject, Errors.AccessDenied, "The partition chosen wasn't one offered.", ct);
         }
@@ -204,9 +213,9 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         // parent chosen grants that parent alone.
         ImmutableArray<string> granted = [.. words.Where(held.Contains)];
         var writes = granted.Where(Mutates).ToList();
-        if (!listed || shown is null || ThirdParty.ChosenParent(shown.Chosen) is not null || !shown.Shows(granted, writes))
+        if (!listed || shown?.Chosen is null || ThirdParty.ChosenParent(shown.Chosen) is not null || !shown.Shows(granted, writes))
         {
-            return Again(http, id, key);
+            return Again(http, id, key, changed: shown is not { Chosen: null });
         }
         if (granted.IsEmpty)
         {
@@ -254,7 +263,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         var writes = granted.Where(Mutates).ToList();
         if (!listed || shown is null || shown.Chosen != choice || !shown.Shows(granted, writes))
         {
-            return Again(http, id, ConsentShown.Wire(http, id, choice));
+            return Again(http, id, ConsentShown.Wire(http, id, choice), changed: shown is not { Chosen: null });
         }
         if (granted.IsEmpty)
         {
@@ -278,11 +287,11 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         return IdentityEndpoints.Refused(error, description);
     }
 
-    // The consent's page again, still waiting, with what it would grant at partition now.
-    private static IResult Again(HttpContext http, Guid id, string? partition) =>
+    // The consent's page again, still waiting, with what it would grant at partition now; changed where a page had shown that before.
+    private static IResult Again(HttpContext http, Guid id, string? partition, bool changed = true) =>
         ExpiredForms.Again(http.Request.PathBase + SignInPages.Of(http).Consent
             + QueryString.Create([KeyValuePair.Create("id", (string?)id.ToString()), .. partition is null ? Array.Empty<KeyValuePair<string, string?>>() : [KeyValuePair.Create(ThirdParty.PartitionField, (string?)partition)],
-                KeyValuePair.Create(ThirdParty.ChangedMarker, (string?)"1")]));
+                .. changed ? [KeyValuePair.Create(ThirdParty.ChangedMarker, (string?)"1")] : Array.Empty<KeyValuePair<string, string?>>()]));
 
     /// <summary>
     /// The consent kept: a permanent authorization of the member's for the client, the partition and the resource, replacing

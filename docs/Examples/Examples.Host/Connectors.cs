@@ -24,9 +24,15 @@ internal static class Connectors
         o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant)));
     // end-snippet
 
+    // begin-snippet: third-party-clients-subscopes-only
+    // As above, where a tenant's work runs in its modes alone: consent offers acme:live and acme:test, never acme.
+    public static LeveeIdentityOptions TakeConnectorsInModesAlone(this LeveeIdentityOptions o) =>
+        o.ThirdPartyClients(t => t.SubscopesOnly("live", "test").PartitionNames(tenant => new NameTenant(tenant)));
+    // end-snippet
+
     // begin-snippet: third-party-clients-whole-organizations
-    // As above, and a member connecting a client to a whole organization of theirs, every project in it and its own level:
-    // offered by the organization's name, never its key, and never chosen for them over a project.
+    // A member connecting a client to a whole organization of theirs, every project in it and its own level: offered by the
+    // organization's name, never its key, the member picking it or a project.
     public static LeveeIdentityOptions TakeWholeOrganizations(this LeveeIdentityOptions o) =>
         o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant))
             .ParentConnections().ParentNames(organization => new NameOrganization(organization)));

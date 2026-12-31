@@ -124,7 +124,7 @@ else
                 <p class="consent-whole">This covers @Model.Names.GetValueOrDefault(Model.Chosen!, ParentNames.Unnamed) as a whole: it would act in every project in it,
                     including projects made later, and in the organization itself, each time only as far as your role there allows then.</p>
             }
-            <p>@(Model.Words.Count == 0 ? "Your roles there allow none of what it asks." : $"In {Model.Names.GetValueOrDefault(Model.Chosen!, Model.Chosen!)}, it would be allowed to:")</p>
+            <p>@(Model.Chosen is null ? "Choose where it may act, then show what it gets there." : Model.Words.Count == 0 ? "Your roles there allow none of what it asks." : $"In {Model.Names.GetValueOrDefault(Model.Chosen!, Model.Chosen!)}, it would be allowed to:")</p>
         }
         @foreach (var group in Model.Groups)
         {
