@@ -224,23 +224,25 @@ internal sealed partial class ConsentModel(UserManager<IdentityUser> users, Thir
     public bool ChosenIsParent => ThirdParty.ChosenParent(Chosen) is not null;
 
     /// <summary>
-    /// The choices the page can tell apart: every partition, and each parent by its name; of the parents the app names none of,
-    /// one alone, said plainly, and none where there are several, since nothing would tell them apart without their keys.
+    /// The choices the page can tell apart: every partition, and each parent by a label no other parent offered shares (its name,
+    /// or, for the one parent the app names none of, said plainly); parents sharing one are offered none of them as a whole, since
+    /// nothing would tell them apart without their keys.
     /// </summary>
     private IEnumerable<ConsentChoice> Labelled(IReadOnlyList<ConsentChoice> offered)
     {
-        var unnamed = offered.Where(c => c.Level == ScopeLevel.Parent && !ParentLabels.ContainsKey(c.Parent!)).ToList();
-        if (unnamed.Count > 1)
+        var shared = offered.Where(c => c.Level == ScopeLevel.Parent).GroupBy(c => ParentLabels.GetValueOrDefault(c.Parent!, ParentNames.Unnamed), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).SelectMany(g => g).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        if (shared.Count > 0)
         {
-            LogUnnamedParents(log, unnamed.Count);
+            LogIndistinctParents(log, shared.Count);
         }
-        return offered.Where(c => c.Level == ScopeLevel.Partition || unnamed.Count <= 1 || ParentLabels.ContainsKey(c.Parent!));
+        return offered.Where(c => !shared.Contains(c.Key));
     }
 
-    [Microsoft.Extensions.Logging.LoggerMessage(Microsoft.Extensions.Logging.LogLevel.Warning, "A member belongs to {Count} organizations the app names none of, "
-        + "so the consent page offers none of them as a whole: nothing would tell them apart without their keys. "
-        + "Fix: name them, o.ThirdPartyClients(t => t.ParentConnections().ParentNames(org => new <YourNameOrganization>(org))).")]
-    private static partial void LogUnnamedParents(Microsoft.Extensions.Logging.ILogger logger, int count);
+    [Microsoft.Extensions.Logging.LoggerMessage(Microsoft.Extensions.Logging.LogLevel.Warning, "A member belongs to {Count} organizations the consent page would call by one name, "
+        + "the app's or none, so it offers none of them as a whole: nothing would tell them apart without their keys. "
+        + "Fix: name each apart, o.ThirdPartyClients(t => t.ParentConnections().ParentNames(org => new <YourNameOrganization>(org))), its read answering a name no other of the member's organizations has.")]
+    private static partial void LogIndistinctParents(Microsoft.Extensions.Logging.ILogger logger, int count);
 
     // Where a page of the member's reach starts: the cursor a selection carries, none for the first page or one that doesn't open.
     private ReachCursor? Cursor(string? command) => command switch

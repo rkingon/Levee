@@ -70,5 +70,5 @@ public sealed record NameOrganization(string Organization) : IOperation<string>,
 internal sealed class NameOrganizationHandler : IOperationHandler<NameOrganization, string>
 {
     public Task<Result<string>> HandleAsync(NameOrganization operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<string>>(operation.Organization == "acme-org" ? "Acme Organization" : operation.Organization == "other-org" ? "Other Organization" : "");
+        Task.FromResult<Result<string>>(operation.Organization is "acme-org" or "twin-org" ? "Acme Organization" : operation.Organization == "other-org" ? "Other Organization" : "");
 }

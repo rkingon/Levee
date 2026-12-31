@@ -47,7 +47,7 @@ internal sealed class MyConnectedAppsHandler(IConsents consents) : IOperationHan
 {
     public async Task<Result<IReadOnlyList<ConnectedAppView>>> HandleAsync(MyConnectedApps operation, OperationContext context, CancellationToken ct) =>
         Result<IReadOnlyList<ConnectedAppView>>.Success([.. (await consents.MineAsync(ct))
-            .Select(c => new ConnectedAppView(c.Id, c.Client, c.ClientName, c.Scope, c.Access, c.GrantedAt))]);
+            .Select(c => new ConnectedAppView(c.Id, c.Client, c.ClientName, c.Scope, c.Access, c.GrantedAt, c.Parent))]);
 }
 
 internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperationHandler<RevokeConnectedApp, bool>

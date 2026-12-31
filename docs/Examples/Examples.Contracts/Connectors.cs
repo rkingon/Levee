@@ -42,5 +42,5 @@ public sealed record MyConnectedApps : IOperation<IReadOnlyList<ConnectedAppView
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RevokeConnectedApp(Guid Id) : IOperation<bool>;
 
-public sealed record ConnectedAppView(Guid Id, string Client, string Name, string Tenant, IReadOnlyList<string> Access, DateTimeOffset GrantedAt);
+public sealed record ConnectedAppView(Guid Id, string Client, string Name, string Tenant, IReadOnlyList<string> Access, DateTimeOffset GrantedAt, string? Organization = null);
 // end-snippet

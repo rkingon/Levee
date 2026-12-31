@@ -2758,7 +2758,7 @@ public sealed record MyConnectedApps : IOperation<IReadOnlyList<ConnectedAppView
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RevokeConnectedApp(Guid Id) : IOperation<bool>;
 
-public sealed record ConnectedAppView(Guid Id, string Client, string Name, string Tenant, IReadOnlyList<string> Access, DateTimeOffset GrantedAt);
+public sealed record ConnectedAppView(Guid Id, string Client, string Name, string Tenant, IReadOnlyList<string> Access, DateTimeOffset GrantedAt, string? Organization = null);
 ```
 <!-- end-snippet -->
 
@@ -2768,7 +2768,7 @@ internal sealed class MyConnectedAppsHandler(IConsents consents) : IOperationHan
 {
     public async Task<Result<IReadOnlyList<ConnectedAppView>>> HandleAsync(MyConnectedApps operation, OperationContext context, CancellationToken ct) =>
         Result<IReadOnlyList<ConnectedAppView>>.Success([.. (await consents.MineAsync(ct))
-            .Select(c => new ConnectedAppView(c.Id, c.Client, c.ClientName, c.Scope, c.Access, c.GrantedAt))]);
+            .Select(c => new ConnectedAppView(c.Id, c.Client, c.ClientName, c.Scope, c.Access, c.GrantedAt, c.Parent))]);
 }
 
 internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperationHandler<RevokeConnectedApp, bool>

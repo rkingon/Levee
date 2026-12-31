@@ -161,6 +161,47 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_project_shown_with_the_words_of_its_organization_never_answers_for_the_organization()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, clients: WholeOrganizations);
+        using var http = Connector(app);
+        var xia = await UserAsync(app, "xia@example.test", "Correct-horse-76");
+        await OrganizationsAsync(db, ("rocket", "acme-org"));
+        await OrgMemberAsync(db, "acme-org", xia, "viewer");
+
+        var flow = Start();
+        var location = ConsentLocation(await SignedInAsync(http, flow.Authorize, "xia@example.test", "Correct-horse-76"));
+        var page = await PageOfAsync(http, location);
+        Assert.Equal("rocket", Checked(page));
+        // The organization grants the very words the project's page showed: allowed from that page, it's the page again, nothing granted.
+        using var answered = await AllowAsync(http, page, ParentRadio(page));
+
+        var back = answered.Headers.Location?.OriginalString ?? WebUtility.HtmlDecode(await answered.Content.ReadAsStringAsync(Ct));
+        Assert.DoesNotContain(Callback, back, StringComparison.Ordinal);
+        Assert.Contains("changed=1", back, StringComparison.Ordinal);
+        Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{xia}' and \"Status\" = 'valid'"));
+    }
+
+    [Fact]
+    public async Task Organizations_the_page_would_call_by_one_name_are_offered_none_of_them_as_a_whole()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, clients: WholeOrganizations);
+        using var http = Connector(app);
+        var yan = await UserAsync(app, "yan@example.test", "Correct-horse-77");
+        await OrganizationsAsync(db, ("rocket", "acme-org"), ("comet", "twin-org"));
+        await OrgMemberAsync(db, "acme-org", yan, "viewer");
+        await OrgMemberAsync(db, "twin-org", yan, "viewer");
+
+        var flow = Start();
+        var page = await PageOfAsync(http, ConsentLocation(await SignedInAsync(http, flow.Authorize, "yan@example.test", "Correct-horse-77")));
+
+        Assert.Equal(["comet", "comet:live", "rocket", "rocket:live"], Radios(page).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(Radios(page), r => r.StartsWith("::", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task An_organization_and_a_project_of_the_same_key_are_never_one_consent()
     {
         var db = await DatabaseAsync();

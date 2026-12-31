@@ -33,12 +33,12 @@ public sealed partial class OperationGenerator
     /// </summary>
     private static readonly (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string[] Never, bool Session, string Shape)[] Callers =
     [
-        (0, "Person", "person", ["Subject"], ["Levee.IMemberPrincipal"], [], true, "{1} sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
-        (1, "Client", "client", ["Subject", "ScopeKey", "Access"], ["Levee.IScopedPrincipal", AccessLimited], [], false,
+        (0, "Person", "person", ["Subject"], ["Levee.IMemberPrincipal"], [ParentDelegated], true, "{1} sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
+        (1, "Client", "client", ["Subject", "ScopeKey", "Access"], ["Levee.IScopedPrincipal", AccessLimited], [ParentDelegated], false,
             "{1} sealed record {0}(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;"),
-        (2, "Platform", "platform", ["Subject", "Access"], [AccessLimited], [], false,
+        (2, "Platform", "platform", ["Subject", "Access"], [AccessLimited], [ParentDelegated], false,
             "internal sealed record {0}(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;"),
-        (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"], [], true,
+        (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"], [ParentDelegated], true,
             "{1} sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;"),
         (4, "Delegate", "delegate", ["Subject", "ScopeKey", "Client", "Access"], [Delegated], [ParentDelegated], false,
             "{1} sealed record {0}(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;"),
@@ -278,6 +278,8 @@ public sealed partial class OperationGenerator
                 ? $"it's an {never.Substring("Levee.".Length)}, and a client a member consented to at a parent acts in each partition under it that a call names, held to their membership there, never one scope key or the parent's own credential"
                 : caller.Name == "Delegate"
                 ? $"it's an {never.Substring("Levee.".Length)}, and a client a member consented to in a partition is held to that one partition"
+                : caller.Name is "Person" or "Client" or "Platform" or "Guest"
+                ? $"it's an {never.Substring("Levee.".Length)}, which only a token a member consented to at a parent is made of"
                 : $"it's an {never.Substring("Levee.".Length)}, and a parent's client is held to its parent's partitions, never one scope key, a membership or a member's consent";
         }
         var heldForm = Holds(caller) && Constructor(type, [.. caller.Parameters, "Holder"]);

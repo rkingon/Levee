@@ -711,8 +711,11 @@ internal sealed class ParentOperationJobWorker(IServiceScopeFactory scopes, Disp
     JobTable table, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
     : IWorker<ParentOperationJob>
 {
+    // Whole or not at all, whatever its row lacks: never read as an ordinary member's job.
     public Task WorkAsync(Job<ParentOperationJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, jobs, job.Metadata, job.Id, job.Attempt, job.Args.Operation, process: false, scope: null, (dev, traced) =>
+        string.IsNullOrWhiteSpace(job.Args.Parent) || string.IsNullOrWhiteSpace(job.Args.Client) || job.Args.Access is null
+            ? Task.FromException(new JobCancelException(JobChecks.ParentIncomplete.Format(job.Id)))
+            : Run.TracedAsync(dispatcher, jobs, job.Metadata, job.Id, job.Attempt, job.Args.Operation, process: false, scope: null, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken, dev, traced),
                 jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
