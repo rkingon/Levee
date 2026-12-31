@@ -193,4 +193,30 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(["nova:live", "nova:test"], Radios(await PageOfAsync(http, location)).Where(r => !r.StartsWith("::", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public async Task What_they_last_connected_is_chosen_past_every_later_one_they_no_longer_reach()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, clients: WholeOrganizations);
+        using var http = Connector(app);
+        var gil = await UserAsync(app, "gil@example.test", "Correct-horse-86");
+        var left = Enumerable.Range(0, 11).Select(i => $"left{i:D2}").ToList();
+        foreach (var project in left.Prepend("kept"))
+        {
+            await MemberAsync(db, project, gil, "viewer");
+            var flow = Start(scope: "integration");
+            var at = ConsentLocation(project == "kept" ? await SignedInAsync(http, flow.Authorize, "gil@example.test", "Correct-horse-86") : await http.GetAsync(flow.Authorize, Ct));
+            var picked = await SelectAsync(http, at, await PageOfAsync(http, at), "Show what it gets there", project);
+            Returned(await AllowAsync(http, picked, project));
+        }
+        var waiting = await PageOfAsync(http, ConsentLocation(await http.GetAsync(Start(scope: "integration").Authorize, Ct)));
+        Assert.Equal("left10", Checked(waiting));
+        foreach (var project in left)
+        {
+            await RemoveAsync(db, project, gil);
+        }
+
+        Assert.Equal("kept", Checked(await PageOfAsync(http, ConsentLocation(await http.GetAsync(Start(scope: "integration").Authorize, Ct)))));
+    }
 }

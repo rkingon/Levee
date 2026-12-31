@@ -9,8 +9,6 @@ internal static class ScopeInputs
 {
     private static readonly ConcurrentDictionary<(Type, bool), string?> Carriers = new();
 
-    private static readonly ConcurrentDictionary<Type, string?> Sole = new();
-
     /// <summary>A partition's operation whose input names the partition, as the dispatcher scopes it.</summary>
     public static bool NamesScope(OperationDescriptor d) =>
         !d.Platform && !d.Unscoped && !d.CallerScoped && d.Level == ScopeLevel.Partition && typeof(IScopedOperation).IsAssignableFrom(d.InputType);
@@ -25,25 +23,15 @@ internal static class ScopeInputs
     /// instance made without its constructor (so what the constructor requires doesn't matter), and the key matched to one of
     /// them. A key joined from two, or read through a member's own members, matches none.
     /// </summary>
-    public static string? Carrying(OperationDescriptor d, bool parent) => Carriers.GetOrAdd((d.InputType, parent), key => Read(key.Item1, key.Item2, unset: null));
-
-    /// <summary>
-    /// As <see cref="Carrying"/> at a parent, where the key is read from that member whatever else is sent: none where another
-    /// stands in for it unset (<c>Override ?? Organization</c>), since filling the one would silently outrank the other.
-    /// </summary>
-    public static string? CarryingParentAlone(OperationDescriptor d) => Sole.GetOrAdd(d.InputType, input =>
-        Carrying(d, parent: true) is { } carrier && Read(input, parent: true, unset: carrier) is null ? carrier : null);
-
-    // The member the key is read from, every text member set but unset; none where it's no one of them.
-    private static string? Read(Type input, bool parent, string? unset)
+    public static string? Carrying(OperationDescriptor d, bool parent) => Carriers.GetOrAdd((d.InputType, parent), key =>
     {
         try
         {
-            var instance = RuntimeHelpers.GetUninitializedObject(input);
+            var instance = RuntimeHelpers.GetUninitializedObject(key.Item1);
             Dictionary<string, string> set = [];
-            foreach (var property in LeveeJson.Options.GetTypeInfo(input).Properties)
+            foreach (var property in LeveeJson.Options.GetTypeInfo(key.Item1).Properties)
             {
-                if (property.PropertyType != typeof(string) && property.PropertyType != typeof(Guid) || property.Name == unset)
+                if (property.PropertyType != typeof(string) && property.PropertyType != typeof(Guid))
                 {
                     continue;
                 }
@@ -53,7 +41,7 @@ internal static class ScopeInputs
                     set[marker.ToString()] = property.Name;
                 }
             }
-            var read = parent ? ((IParentScopedOperation)instance).ParentKey : ((IScopedOperation)instance).ScopeKey;
+            var read = key.Item2 ? ((IParentScopedOperation)instance).ParentKey : ((IScopedOperation)instance).ScopeKey;
             return read is not null && set.TryGetValue(read, out var carrier) ? carrier : null;
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -61,7 +49,7 @@ internal static class ScopeInputs
             // A key read through what wasn't set (a nested member's own): no one member carries it.
             return null;
         }
-    }
+    });
 
     private static bool Set(object instance, MemberInfo? member, object value)
     {

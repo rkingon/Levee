@@ -73,6 +73,8 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
     }
 
+    private const int ConnectedShown = 10;
+
     private SubscopeOffer Offer => options.ThirdParty?.Offer ?? SubscopeOffer.PartitionAlone;
 
     /// <summary>Whether a member may connect a client to a whole parent of theirs (<c>t.ParentConnections()</c>).</summary>
@@ -91,7 +93,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
 
     /// <summary>
     /// The keys <paramref name="subject"/>'s consents for the client and resource act at, the latest first: what a page offers
-    /// wherever it falls among the member's partitions, the latest chosen first. At most 10, of those <paramref name="offer"/> holds.
+    /// wherever it falls among the member's partitions, the latest chosen first. At most <see cref="ConnectedShown"/>, of those <paramref name="offer"/> holds.
     /// </summary>
     internal async Task<IReadOnlyList<string>> ConnectedAsync(string subject, object application, string resource, SubscopeOffer offer, CancellationToken ct)
     {
@@ -109,7 +111,15 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
                 connected.Add((key, await authorizations.GetCreationDateAsync(authorization, ct) ?? default));
             }
         }
-        return [.. connected.OrderByDescending(c => c.At).Select(c => c.Key).Distinct(StringComparer.Ordinal).Take(10)];
+        var latest = connected.OrderByDescending(c => c.At).Select(c => c.Key).Distinct(StringComparer.Ordinal).ToList();
+        if (latest.Count > ConnectedShown)
+        {
+            // Those the member no longer reaches never crowd out one they do.
+            var partitions = await choices.ReachedAsync(subject, [.. latest.Where(k => ThirdParty.ChosenParent(k) is null).Select(k => new WorkScope(k, ReadOnly: true).Partition!).Distinct(StringComparer.Ordinal)], ct);
+            var parents = await choices.ParentsAsync(subject, [.. latest.Select(ThirdParty.ChosenParent).OfType<string>()], ct);
+            latest = [.. latest.Where(k => ThirdParty.ChosenParent(k) is { } parent ? parents.Contains(parent) : partitions.Contains(new WorkScope(k, ReadOnly: true).Partition!))];
+        }
+        return [.. latest.Take(ConnectedShown)];
     }
 
     /// <summary>
@@ -206,7 +216,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         if (held is null)
         {
             // One the page listed that the member no longer reaches is the page again, without it.
-            return offered ? Again(http, id, partition: null) : await EndedAsync(id, subject, Errors.AccessDenied, "The partition chosen wasn't one offered.", ct);
+            return offered ? Again(http, id, partition: null, changed: shown is not { Chosen: null }) : await EndedAsync(id, subject, Errors.AccessDenied, "The partition chosen wasn't one offered.", ct);
         }
         // Exactly what the page that listed it showed, or the page again with what it would grant now: never a word it didn't show,
         // nor a write it showed as a read. Another partition's radio of the same page grants what it showed too; one that showed a
@@ -257,7 +267,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         var listed = shown?.Listed.Contains(choice, StringComparer.Ordinal) == true;
         if (held is null)
         {
-            return listed ? Again(http, id, partition: null) : await EndedAsync(id, subject, Errors.AccessDenied, "The organization chosen wasn't one offered.", ct);
+            return listed ? Again(http, id, partition: null, changed: shown is not { Chosen: null }) : await EndedAsync(id, subject, Errors.AccessDenied, "The organization chosen wasn't one offered.", ct);
         }
         ImmutableArray<string> granted = [.. words.Where(held.Contains)];
         var writes = granted.Where(Mutates).ToList();

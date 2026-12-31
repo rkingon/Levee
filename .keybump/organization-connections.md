@@ -11,4 +11,4 @@ bump: patch
 - **`t.SubscopesOnly("live", "test")`:** as `t.Subscopes(...)`, the partition itself never offered, for an app that runs no work there ([A sub-scope](docs/sign-in.md#a-sub-scope)).
 
 ## Levee.Mcp
-- **A client connected to a whole organization isn't asked which.** It's never told the organization's key, so a tool at an organization's level is listed to it without that input, and a call that names none runs at its connection's. One naming another organization is still refused (`scope.parent`), and every other caller sees the input as before ([MCP](docs/clients.md#mcp)).
+- **A client connected to a whole organization isn't asked which.** It needn't know the organization's key: a tool at an organization's level is listed to it without that input, and a call that names none runs at its connection's. One naming another organization is still refused (`scope.parent`), and every other caller sees the input as before ([MCP](docs/clients.md#mcp)).

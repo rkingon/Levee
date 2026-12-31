@@ -14,43 +14,38 @@ public sealed class McpConnectedTests
     private static OperationTool Tool(string name, params string[] bound) =>
         OperationTool.For(LeveeComposition.Catalog, new LeveeMcpOptions { BoundInputs = bound }).Single(t => t.ProtocolTool.Name == name);
 
-    private static Dictionary<string, JsonElement> Sent(string name, string? value) => new() { [name] = JsonSerializer.SerializeToElement(value) };
+    private static JsonElement Input(string json) => JsonDocument.Parse(json).RootElement;
 
-    private static string Text(IDictionary<string, JsonElement>? arguments) => JsonSerializer.Serialize(arguments);
-
-    [Fact]
-    public void The_organization_a_client_named_none_of_is_its_connections_own()
-    {
-        var org = Tool("here_org");
-
-        Assert.Equal("""{"organization":"acme-org"}""", Text(org.Filled(null, Claudia)));
-        Assert.Equal("""{"extra":"x","organization":"acme-org"}""", Text(org.Filled(Sent("extra", "x"), Claudia)));
-    }
+    private static string Sent(OperationTool tool, string json, Principal? caller) => tool.Filled(Input(json), caller).GetRawText();
 
     [Theory]
-    [InlineData("organization", "other-org")]
-    [InlineData("ORGANIZATION", "other-org")]
-    [InlineData("organization", "")]
-    [InlineData("organization", null)]
-    public void One_the_client_named_goes_on_as_it_came(string name, string? value)
-    {
-        var sent = Sent(name, value);
+    [InlineData("here_org", """{}""", """{"organization":"acme-org"}""")]
+    [InlineData("here_org", """{"extra":"x"}""", """{"extra":"x","organization":"acme-org"}""")]
+    [InlineData("mcp_probe_either_org", """{}""", """{"override":"acme-org"}""")]
+    [InlineData("mcp_probe_fallback_org", """{"region":"other"}""", """{"region":"other"}""")]
+    public void The_organization_a_client_named_none_of_is_its_connections_own(string tool, string sent, string filled) =>
+        Assert.Equal(filled, Sent(Tool(tool), sent, Claudia));
 
-        Assert.Same(sent, Tool("here_org").Filled(sent, Claudia));
-    }
+    [Theory]
+    [InlineData("here_org", """{"organization":"other-org"}""")]
+    [InlineData("here_org", """{"ORGANIZATION":"other-org"}""")]
+    [InlineData("here_org", """{"organization":""}""")]
+    [InlineData("here_org", """{"organization":null}""")]
+    // Named by the input that stands in for the one unset: filling that one would outrank it, and move a write.
+    [InlineData("mcp_probe_either_org", """{"organization":"other-org"}""")]
+    [InlineData("mcp_probe_fallback_org", """{"region":"other","name":"org"}""")]
+    // Joined from two: no one of them carries it.
+    [InlineData("mcp_probe_joined_org", """{}""")]
+    public void One_the_client_named_goes_on_as_it_came(string tool, string sent) => Assert.Equal(sent, Sent(Tool(tool), sent, Claudia));
 
     [Fact]
     public void Anyone_else_and_any_other_tool_is_filled_nothing()
     {
-        Assert.Null(Tool("here_org").Filled(null, new Member("ada", "acme", Admin: true)));
-        Assert.Null(Tool("here_org").Filled(null, null));
-        Assert.Null(Tool("probe_echo").Filled(null, Claudia));
-        // Bound by the app, it's the app's to fill; joined from two inputs, no one of them carries it.
-        Assert.Null(Tool("here_org", "Organization").Filled(null, Claudia));
-        Assert.Null(Tool("mcp_probe_joined_org").Filled(null, Claudia));
-        // Read from another input where one's unset: filled, it would outrank the organization the client did name.
-        var sent = Sent("organization", "other-org");
-        Assert.Same(sent, Tool("mcp_probe_either_org").Filled(sent, Claudia));
+        Assert.Equal("{}", Sent(Tool("here_org"), "{}", new Member("ada", "acme", Admin: true)));
+        Assert.Equal("{}", Sent(Tool("here_org"), "{}", null));
+        Assert.Equal("{}", Sent(Tool("probe_echo"), "{}", Claudia));
+        // Bound by the app, it's the app's to fill.
+        Assert.Equal("{}", Sent(Tool("here_org", "Organization"), "{}", Claudia));
     }
 
     [Fact]
@@ -78,9 +73,21 @@ public sealed record McpJoinedOrg(string Region, string Name) : IOperation<int>,
 
 /// <summary>Its organization read from whichever of two inputs is set.</summary>
 [Operation("mcp_probe.either_org", "here.org", Level = ScopeLevel.Parent)]
-public sealed record McpEitherOrg(string? Override, string? Organization) : IOperation<int>, IParentScopedOperation
+public sealed record McpEitherOrg(string? Override = null, string? Organization = null) : IOperation<int>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => Override ?? Organization!;
+}
+
+/// <summary>Its organization joined from two inputs where the one that names it is unset.</summary>
+[Operation("mcp_probe.fallback_org", "here.org", Level = ScopeLevel.Parent)]
+public sealed record McpFallbackOrg(string? Region = null, string? Name = null, string? Organization = null) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization ?? $"{Region}-{Name}";
+}
+
+internal sealed class McpFallbackOrgHandler : IOperationHandler<McpFallbackOrg, int>
+{
+    public Task<Result<int>> HandleAsync(McpFallbackOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
 }
 
 internal sealed class McpEitherOrgHandler : IOperationHandler<McpEitherOrg, int>

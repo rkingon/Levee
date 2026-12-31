@@ -2973,7 +2973,7 @@ public sealed record NameOrganization(string Organization) : IOperation<string>,
 
 - **The projects, for the client to name one:** a call in a project names it in its input, as any call does, so a client
   reads first which projects it may use. That's the app's read at the organization's level, its projects from a table the
-  organization's members read there. The client is never told the organization's key, and needn't be: `Levee.Mcp` leaves that
+  organization's members read there. The client needn't know the organization's key: `Levee.Mcp` leaves that
   input out of its tools and fills it from the connection ([MCP](clients.md#mcp)):
 
 <!-- snippet: organization-projects-contract -->

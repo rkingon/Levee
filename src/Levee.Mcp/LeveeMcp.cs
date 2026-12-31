@@ -145,8 +145,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private bool Takes(string input) => _inputs.Contains(input);
 
-    /// <summary>The input that names the parent the operation runs at, where one alone carries it and the app doesn't bind it; none otherwise.</summary>
-    private readonly string? _parent = ScopeInputs.NamesParent(descriptor) && ScopeInputs.CarryingParentAlone(descriptor) is { } carrier
+    /// <summary>The input that names the parent the operation runs at, where one carries it and the app doesn't bind it; none otherwise.</summary>
+    private readonly string? _parent = ScopeInputs.NamesParent(descriptor) && ScopeInputs.Carrying(descriptor, parent: true) is { } carrier
         && !mcp.BoundInputs.Contains(carrier, StringComparer.OrdinalIgnoreCase) ? carrier : null;
 
     /// <summary>
@@ -165,13 +165,36 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     }
 
     /// <summary>
-    /// The arguments of <paramref name="caller"/>'s call: one connected to a whole parent has its parent filled where the client
-    /// named none. One it did name goes on as it came, refused where it's another: never moved to the caller's own.
+    /// <paramref name="input"/> as <paramref name="caller"/>'s call sends it: one connected to a whole parent has its parent filled where
+    /// the input, read as the platform reads it, names none. One it does name, by whichever input, goes on as it came, refused
+    /// where it's another: never moved to the caller's own.
     /// </summary>
-    internal IDictionary<string, JsonElement>? Filled(IDictionary<string, JsonElement>? arguments, Principal? caller) =>
-        _parent is not null && caller is IParentDelegatePrincipal { ParentKey: var parent } && arguments?.Keys.Contains(_parent, StringComparer.OrdinalIgnoreCase) != true
-            ? new Dictionary<string, JsonElement>(arguments ?? new Dictionary<string, JsonElement>(), StringComparer.Ordinal) { [_parent] = JsonSerializer.SerializeToElement(parent, LeveeJson.Options) }
-            : arguments;
+    internal JsonElement Filled(JsonElement input, Principal? caller)
+    {
+        if (_parent is null || caller is not IParentDelegatePrincipal { ParentKey: var parent }
+            || input.EnumerateObject().Any(p => p.Name.Equals(_parent, StringComparison.OrdinalIgnoreCase)) || NamesParent(input))
+        {
+            return input;
+        }
+        var filled = JsonObject.Create(input)!;
+        filled[_parent] = parent;
+        return JsonSerializer.SerializeToElement(filled);
+    }
+
+    private bool NamesParent(JsonElement input)
+    {
+        try
+        {
+            // An input that doesn't read without its parent names none; one with an unset Guid for it reads as the empty one.
+            return ContractWire.ReadInput(descriptor, input) is { IsSuccess: true, Value: IParentScopedOperation { ParentKey: var named } }
+                && !string.IsNullOrWhiteSpace(named) && named != Guid.Empty.ToString();
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // The app's getter, on a member the client left unset.
+            return false;
+        }
+    }
 
     /// <param name="serving">The catalog of the dispatcher this process sends through, where it has one.</param>
     public static List<OperationTool> For(OperationCatalog catalog, LeveeMcpOptions mcp, OperationCatalog? serving = null)
@@ -256,7 +279,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         // Bind runs only for a tool that takes a bound input: an unrelated lookup can't fail the others.
         var bound = mcp.Bind is { } bind && mcp.BoundInputs.Any(Takes) ? await bind(projected.View, descriptor) : null;
         var log = request.Services?.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
-        return await CallAsync(send, Filled(request.Params?.Arguments, caller), bound, cancellationToken, log);
+        return await CallAsync(send, request.Params?.Arguments, bound, cancellationToken, log, caller);
     }
 
     /// <summary>
@@ -394,12 +417,12 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     /// <summary>The call itself: the arguments, bound inputs over them, as the operation's input; the result or the problem as the answer.</summary>
     internal async Task<CallToolResult> CallAsync(Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>> send,
         IDictionary<string, JsonElement>? arguments, IReadOnlyDictionary<string, JsonElement>? bound, CancellationToken ct,
-        Microsoft.Extensions.Logging.ILogger? log = null)
+        Microsoft.Extensions.Logging.ILogger? log = null, Principal? caller = null)
     {
         // A bound input is the server's alone: whatever the model sent for it is dropped, and the server must supply it.
         var input = OperationTools.Arguments(arguments, mcp.BoundInputs, _inputs, bound,
             name => $"Bind supplied no {name} for {descriptor.Name}: every bound input is the server's to fill.");
-        var result = await send(descriptor.Name, input, ct);
+        var result = await send(descriptor.Name, Filled(input, caller), ct);
         if (!result.IsSuccess)
         {
             return Failed(result.Error);
