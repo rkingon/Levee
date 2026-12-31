@@ -23,15 +23,15 @@ public sealed class ScaffoldToolTests : IDisposable
     private readonly string _container = $"levee-scaffold-tool-{Guid.NewGuid():N}";
 
 #if DEBUG
-    private const string Configuration = "Debug";
+    internal const string Configuration = "Debug";
 #else
-    private const string Configuration = "Release";
+    internal const string Configuration = "Release";
 #endif
 
-    private const string Owner = "levee-owner-password";
+    internal const string Owner = "levee-owner-password";
 
     // Quoted, as a password may be: the server quotes it, never the Tool.
-    private const string AppPassword = "it's an app's";
+    internal const string AppPassword = "it's an app's";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -58,7 +58,7 @@ public sealed class ScaffoldToolTests : IDisposable
         Directory.Delete(_dir, recursive: true);
     }
 
-    private static async Task Edit(string path, string from, string to)
+    internal static async Task Edit(string path, string from, string to)
     {
         var text = await File.ReadAllTextAsync(path, Ct);
         Assert.Contains(from, text, StringComparison.Ordinal);
@@ -146,21 +146,16 @@ public sealed class ScaffoldToolTests : IDisposable
         Assert.Contains("name: \"notes\"", written, StringComparison.Ordinal);
         Assert.DoesNotContain("levee_audit", written, StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSchema", written, StringComparison.Ordinal);
+        // dotnet ef wrote the search's line, last, with where the table's isolation goes named above it.
+        const string Isolation = "            // notes is searched and made here: its isolation goes above this line (migrationBuilder.EnableDeclaredIsolation(TargetModel)).";
+        Assert.Single(written.Split('\n'), l => l.Trim() == "using Levee.EntityFrameworkCore;");
+        Assert.Single(written.Split('\n'), l => l.Contains("EnableDeclaredSearch(TargetModel)", StringComparison.Ordinal));
+        Assert.Contains(Isolation + "\n            migrationBuilder.EnableDeclaredSearch(TargetModel);", written, StringComparison.Ordinal);
         // More rows than a migration fills in its one transaction, written before the table's isolation holds them to a scope.
-        var held = "using Levee.EntityFrameworkCore;\n" + written.Replace("""
-                    }
-
-                    /// <inheritdoc />
-                    protected override void Down
-            """.ReplaceLineEndings(), """
+        var held = written.Replace(Isolation, """
                         migrationBuilder.Sql("insert into notes (\"Id\", \"Tenant\", \"Text\") select gen_random_uuid(), 'acme', 'note ' || i from generate_series(1, 12000) i");
                         migrationBuilder.EnableDeclaredIsolation(TargetModel);
-                        migrationBuilder.EnableDeclaredSearch(TargetModel);
-                    }
-
-                    /// <inheritdoc />
-                    protected override void Down
-            """.ReplaceLineEndings(), StringComparison.Ordinal);
+            """.TrimEnd('\n'), StringComparison.Ordinal);
         Assert.Contains("EnableDeclaredIsolation(TargetModel)", held, StringComparison.Ordinal);
         await File.WriteAllTextAsync(notes, held, Ct);
 
@@ -387,7 +382,7 @@ public sealed class ScaffoldToolTests : IDisposable
     }
 
     /// <summary>The settings a deployment gives the Tool (with the owner's login) or the Host (without), each login's password its own.</summary>
-    private static Dictionary<string, string> Logins(int port, bool owner, string appPassword)
+    internal static Dictionary<string, string> Logins(int port, bool owner, string appPassword)
     {
         var settings = new Dictionary<string, string>
         {
@@ -426,7 +421,7 @@ public sealed class ScaffoldToolTests : IDisposable
     }
 
     /// <summary>The Host started as a deployment starts it, on the app's logins alone, until it answers ready; then stopped.</summary>
-    private static async Task HostReadyAsync(string bin, int port, TimeSpan limit)
+    internal static async Task HostReadyAsync(string bin, int port, TimeSpan limit)
     {
         var url = $"http://127.0.0.1:{FreePort()}";
         var start = new ProcessStartInfo("dotnet", [Path.Combine(bin, "Acme.Billing.Host.dll"), "--urls", url])
@@ -480,14 +475,16 @@ public sealed class ScaffoldToolTests : IDisposable
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private async Task<int> PortAsync()
+    private Task<int> PortAsync() => PortAsync(_container);
+
+    internal static async Task<int> PortAsync(string container)
     {
-        var (code, output) = await Processes.RunAsync(new ProcessStartInfo("docker", ["port", _container, "5432/tcp"]), TimeSpan.FromSeconds(30), Ct);
+        var (code, output) = await Processes.RunAsync(new ProcessStartInfo("docker", ["port", container, "5432/tcp"]), TimeSpan.FromSeconds(30), Ct);
         Assert.True(code == 0, output);
         return int.Parse(output.Trim().Split('\n')[0].Split(':')[^1], System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static async Task ReadyAsync(string owner)
+    internal static async Task ReadyAsync(string owner)
     {
         for (var deadline = DateTime.UtcNow.AddMinutes(1); ; await Task.Delay(500, Ct))
         {
@@ -509,7 +506,7 @@ public sealed class ScaffoldToolTests : IDisposable
             Host = "127.0.0.1", Port = port, Database = "postgres", Username = role, Password = password, Pooling = false,
         }.ConnectionString, "select current_user::text"));
 
-    private static async Task<object?> ScalarAsync(string connection, string sql)
+    internal static async Task<object?> ScalarAsync(string connection, string sql)
     {
         await using var open = new NpgsqlConnection(connection);
         await open.OpenAsync(Ct);

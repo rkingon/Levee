@@ -1390,7 +1390,7 @@ AddLeveeDelivery names ….…, which isn't one of …'s actions marked [Deliver
 ### Not searched
 
 ```text wrap
-… isn't searched, so there are no words of it to find. Fix: e.HasSearch(s => s.Words(x => x.<YourName>)) in the context's model for …, and migrationBuilder.EnableDeclaredSearch(TargetModel) in the migration EF writes for it.
+… isn't searched, so there are no words of it to find. Fix: e.HasSearch(s => s.Words(x => x.<YourName>)) in the context's model for …, then dotnet ef migrations add, which writes migrationBuilder.EnableDeclaredSearch(TargetModel) into the migration's Up.
 ```
 
 ### Nothing searched
