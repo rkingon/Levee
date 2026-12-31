@@ -32,6 +32,8 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// <summary>
     /// <c>GET {Operations}</c> lists the catalog, as the access policy and the admissions list it to the caller
     /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>);
+    /// <c>GET {Operations}/catalog</c> answers the same operations as the published catalog has them, every type they reach
+    /// included, which <c>dotnet levee connect</c> writes another platform's client from;
     /// <c>POST {Operations}/{name}</c> runs an operation with the body as its input. A write sent again with the same
     /// <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and kept no key, so a retry
     /// runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to repeat, as it declares
@@ -61,7 +63,8 @@ public static class LeveeEndpointRouteBuilderExtensions
         var operations = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: false));
         var subscriptions = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: true));
         Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http) => IdentifyAsync(http, principal);
-        group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
+        // What the policy and the admissions list to the caller, at the place the request names: every projection of the catalog's.
+        async Task<IResult> Listed(HttpContext http, Dispatcher dispatcher, LeveeOptions options, Func<IReadOnlyList<OperationDescriptor>, IResult> project)
         {
             // What the policy lists is this caller's, and so is why it's refused: a shared cache mustn't answer either to another.
             CallersOwn(http);
@@ -84,12 +87,12 @@ public static class LeveeEndpointRouteBuilderExtensions
             // app's own record) is listed as they always are.
             var at = assistant.Asked && caller is not (IMemberPrincipal or IScopedPrincipal or IParentScopedPrincipal) ? null : place.Value;
             var listed = await dispatcher.ListedAsync(caller, dispatcher.Catalog.All.Where(d => !d.Internal), http.RequestAborted, at);
-            if (!listed.IsSuccess)
-            {
-                return Fail(listed.Error, http, options);
-            }
-            return Results.Json(listed.Value.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options);
-        }).WithMetadata(route);
+            return listed.IsSuccess ? project(listed.Value) : Fail(listed.Error, http, options);
+        }
+        group.MapGet("", (HttpContext http, Dispatcher dispatcher, LeveeOptions options) => Listed(http, dispatcher, options,
+            listed => Results.Json(listed.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options))).WithMetadata(route);
+        group.MapGet("catalog", (HttpContext http, Dispatcher dispatcher, LeveeOptions options) => Listed(http, dispatcher, options,
+            listed => Results.Text(PublishedCatalog.Of(listed, dispatcher.Catalog.Refusals).ToJsonString(LeveeJson.Options), "application/json"))).WithMetadata(route);
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);

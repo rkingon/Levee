@@ -47,6 +47,18 @@ public sealed class ProviderEvent
         return value is null ? Unexpected($"a {Name} event that's null, not {typeof(T).Name}") : EventRead<T>.Item(value);
     }
 
+    /// <summary>Its data as a Levee subscription's item.</summary>
+    internal EventRead<T> Item<T>(ContractNulls nulls)
+    {
+        var read = PlatformWire.Read<T>(_call, _data, nulls, why => Unexpected($"an item, and {why}"));
+        return read.IsSuccess ? EventRead<T>.Item(read.Value) : read.Error;
+    }
+
+    /// <summary>Its data as the failure a Levee subscription ended with, which names its own status.</summary>
+    internal Error Problem() => PlatformWire.Problem(_data) is { } problem
+        ? ContractWire.ReadProblem(problem, problem.Status, null, Unexpected)
+        : Unexpected("an error that isn't a problem");
+
     /// <summary>Whether its data is exactly <paramref name="sentinel"/> (a vendor's <c>[DONE]</c>): compared, never read as text.</summary>
     public bool DataIs(string sentinel)
     {

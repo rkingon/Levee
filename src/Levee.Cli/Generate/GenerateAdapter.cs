@@ -110,7 +110,7 @@ internal static partial class GenerateAdapter
         var placeholder = AddressPlaceholder.None;
         if (port.SelectedBy is null && hosts is [var only] && Path.Combine(Path.GetDirectoryName(only)!, "appsettings.json") is var hosted && File.Exists(hosted))
         {
-            if (Address(hosted, name, scaffold.Placeholder) is { } address)
+            if (Address(hosted, name, ("Url", scaffold.Placeholder)) is { } address)
             {
                 plan.Edit(hosted, address);
                 placeholder = AddressPlaceholder.Planned;
@@ -363,7 +363,7 @@ internal static partial class GenerateAdapter
     internal static bool References(string text, string referenced) =>
         ProjectReference().Matches(text).Any(m => Path.GetFileName(m.Groups[1].Value.Replace('\\', '/')) == Path.GetFileName(referenced));
 
-    private static bool ReferencesHttp(string text) => HttpReference().IsMatch(text);
+    internal static bool ReferencesHttp(string text) => HttpReference().IsMatch(text);
 
     private static bool ReferencesTesting(string text) => TestingReference().IsMatch(text);
 
@@ -469,7 +469,7 @@ internal static partial class GenerateAdapter
         "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*$")]
-    private static partial Regex TypeName();
+    internal static partial Regex TypeName();
 
     [GeneratedRegex("""<ProjectReference\s+Include="([^"]+)"[^>]*>""")]
     private static partial Regex ProjectReference();

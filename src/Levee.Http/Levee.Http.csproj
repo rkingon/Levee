@@ -16,6 +16,7 @@
     <Compile Include="../Shared/VendorBodies.cs" Link="VendorBodies.cs" />
     <Compile Include="../Shared/DevProviders.cs" Link="DevProviders.cs" />
     <Compile Include="../Shared/StandInRule.cs" Link="StandInRule.cs" />
+    <Compile Include="../Shared/PlatformAddress.cs" Link="PlatformAddress.cs" />
     <Compile Include="../Shared/TestRoles.cs" Link="TestRoles.cs" />
     <Compile Include="../Shared/ProviderActionSet.cs" Link="ProviderActionSet.cs" />
     <ProjectReference Include="../Levee/Levee.csproj" />

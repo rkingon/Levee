@@ -41,6 +41,9 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// <summary>Whether it must have the stand-in its project declares, as the build holds it (LEVEE205).</summary>
     public bool NeedsStandIn => StandInRule.NeedsStandIn(Ships, (int)Dev, AllDelivered);
 
+    /// <summary>Another Levee platform (<see cref="ProviderAttribute.Platform"/>): its wire is the contract's, and its address its operations'.</summary>
+    public bool Platform { get; init; }
+
     /// <summary>The provider a token endpoint's registration is had for: its token is answered in Development as that provider is.</summary>
     public string? Owner { get; init; }
 
@@ -61,9 +64,15 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
                 $"{typeof(TClient).Name}'s [Provider(\"{declared.Name}\")] declares (DevUses){(int)declared.Dev}, which isn't one of the six ways. "
                 + $"Fix: [Provider(\"{declared.Name}\", Dev = DevUses.Sandbox)] (StandIn, Local, Off, Drop, or Real with Because = \"<why>\"), or leave Dev unset for the stand-in beside it.");
         }
-        ProviderActions<TClient>.Check();
-        return new(typeof(TClient), declared.Name, $"Levee.Http:{typeof(TClient).FullName}", options.Checked(declared.Name), WireOf(declared.Naming))
+        if (declared.Platform && declared.Naming != JsonKnownNamingPolicy.Unspecified)
         {
+            throw new InvalidOperationException(ProviderChecks.PlatformNamed.Format(typeof(TClient).Name, declared.Name, declared.Naming));
+        }
+        ProviderActions<TClient>.Check();
+        return new(typeof(TClient), declared.Name, $"Levee.Http:{typeof(TClient).FullName}", options.Checked(declared.Name),
+            declared.Platform ? LeveeJson.Answers : WireOf(declared.Naming))
+        {
+            Platform = declared.Platform,
             Dev = declared.Dev,
             Ships = typeof(TClient).Assembly.GetCustomAttribute<LeveeRoleAttribute>() is { Role: var role } && !TestRoles.Includes(role),
             AllDelivered = ProviderActionSet.AllDelivered(typeof(TClient)),
@@ -167,6 +176,19 @@ internal enum KeyPlace
 /// <summary>What a typed client refuses: as it's registered (a <see cref="StartupCheck"/>), and as an action is sent, before anything leaves.</summary>
 internal static class ProviderChecks
 {
+    public static readonly StartupCheck PlatformNamed = new("Vendor calls",
+        "{0}'s [Provider(\"{1}\")] is another Levee platform (Platform = true) and names its members {2}: a platform's wire is the contract's, which names them itself. "
+        + "Fix: [Provider(\"{1}\", Platform = true)], with no Naming.");
+
+    public static readonly RunTimeCheck PlatformRead = new("Vendor calls",
+        "{0} {1} reads or asks for its answer as a Levee operation's ({2}), and {0} isn't declared another Levee platform, so nothing says its wire is the contract's. "
+        + "Fix: where it is one, [Provider(\"{0}\", Platform = true)], its client written by dotnet levee connect <YourPlatform>; "
+        + "a vendor's answer is one of its records, reply.Read<YourRecord>().");
+
+    public static readonly RunTimeCheck PlatformUnheld = new("Vendor calls",
+        "{0} {1} reads its answer with {2}, which holds the platform to nothing of its own: {3} "
+        + "Fix: read it as the operation's contract has it (a positional record, a list or a scalar), as dotnet levee connect <YourPlatform> writes it.");
+
     public static readonly StartupCheck KeyHeaderUnkeyed = new("Vendor calls",
         "{0}.{1} acts {2} and names where a key goes, {3}: a key is what an Acts.ByKey action is held by. "
         + "Fix: declare it Acts.ByKey and send its key, or take {4} off.");

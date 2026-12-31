@@ -51,6 +51,7 @@
     <Compile Include="../Shared/TestRoles.cs" Link="TestRoles.cs" />
     <Compile Include="../Shared/DevProviders.cs" Link="DevProviders.cs" />
     <Compile Include="../Shared/DevReplay.cs" Link="DevReplay.cs" />
+    <Compile Include="../Shared/PlatformAddress.cs" Link="PlatformAddress.cs" />
     <Compile Include="../Shared/ProviderActionSet.cs" Link="ProviderActionSet.cs" />
     <Compile Include="../Levee/AppPaths.cs" Link="AppPaths.cs" />
     <Compile Include="../Shared/JobFailures.cs" Link="JobFailures.cs" />

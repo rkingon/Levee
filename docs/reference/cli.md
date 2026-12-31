@@ -91,6 +91,16 @@ dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts read
 
 A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. An action that acts is tested inside AdapterOperation.Enter(), bykey and once keyed on the send id the port marks [SendId]. Previews the diff until --write; never overwrites.
 
+## connect
+
+```sh
+dotnet levee connect <Platform> --url URL [--token-url URL] [--catalog FILE] [--access WORD]... [--operation NAME]...
+                      [--sandbox] [--project ADAPTERS]
+dotnet levee connect <Platform> [--check]
+```
+
+Another Levee platform's operations as a typed client in the Adapter project: a method per operation its client was granted, every type they reach, sent through Levee.Http by OAuth client credentials. Written from the catalog the platform serves that client, read with &lt;Platform>__ClientId and &lt;Platform>__ClientSecret in the environment, or from its committed catalog.json (--catalog). Run again with the name alone, it asks what it asked before and names each change; --check writes nothing, and exits 1 where the client isn't what the platform serves now.
+
 ## generate emails
 
 ```sh

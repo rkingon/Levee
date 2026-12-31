@@ -469,6 +469,11 @@ internal sealed partial class ProviderDev
         {
             return "no body";
         }
+        // Another platform's shapes were written from its catalog, which says nothing of what's secret or personal in them.
+        if (call.Provider.Platform)
+        {
+            return "a body, not shown";
+        }
         // Its marks read from the declared contract hold only where the record is that type, and every value in it its own
         // declared type: an override of a getter's a derived type marks would otherwise be written as the base's unmarked one.
         if (call.Request.TypedType is { } type && call.Request.Typed?.GetType() == type && LeveeJson.Closed(type, call.Provider.Wire))

@@ -61,6 +61,15 @@ public static class LeveeProviderServiceCollectionExtensions
             throw new InvalidOperationException($"{typeof(TClient).Name} is registered as a typed provider client twice: register it once, in its adapter's registration.");
         }
         NamedOnce(services, provider.Name, typeof(TClient).Name);
+        if (provider.Platform)
+        {
+            var given = configure;
+            configure = http =>
+            {
+                given(http);
+                http.BaseAddress = PlatformAddress.Operations(http.BaseAddress);
+            };
+        }
         provider.Address = provider.Endpoint ? null : _ =>
         {
             using var made = new HttpClient();
@@ -142,10 +151,11 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             throw new InvalidOperationException(ProviderKeyChecks.KeyAsAddress.Format(typeof(TSettings).Name, owner.Name, $"AddLeveeProvider<{typeof(TClient).Name}, {typeof(TSettings).Name}>", "its address"));
         }
-        var builder = services.AddLeveeProvider<TClient>(_ => { }, options)
-            .ConfigureHttpClient((provider, http) => http.BaseAddress = address(provider.GetRequiredService<TSettings>()));
-        services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().Single(p => p.Client == typeof(TClient)).Address =
-            s => address(s.GetRequiredService<TSettings>());
+        var builder = services.AddLeveeProvider<TClient>(_ => { }, options);
+        var registered = services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().Single(p => p.Client == typeof(TClient));
+        Uri? Address(IServiceProvider s) => address(s.GetRequiredService<TSettings>()) is var set && registered.Platform ? PlatformAddress.Operations(set) : set;
+        builder.ConfigureHttpClient((s, http) => http.BaseAddress = Address(s));
+        registered.Address = Address;
         return builder;
     }
 
