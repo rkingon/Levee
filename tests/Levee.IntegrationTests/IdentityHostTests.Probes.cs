@@ -45,7 +45,7 @@ internal sealed class IdentityAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("signed-in", Person or Integration or Backoffice or Visitor or StaffMember) when request.Scope.Unscoped => null,
-            ("sign-in", SystemPrincipal { Subject: "levee.identity" } or ParentClientAdmitter) => null,
+            ("sign-in", SystemPrincipal { Subject: "levee.identity" } or ParentClientAdmitter or ParentNamer) => null,
             // The database holds an organization's client to the projects under it, and Levee to its own words.
             ("integration" or "signed-in" or "anywhere", OrgIntegration) => null,
             ("partition-names", SystemPrincipal { Subject: "levee.identity" }) => null,
@@ -62,7 +62,7 @@ internal sealed class IdentityAccess : IAccessPolicy
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             (_, Person) => null,
             // A member's own reach, which the dispatcher narrows to the partition and the words they consented to.
-            (_, Connector or MappedConnector) => null,
+            (_, Connector or MappedConnector or OrgConnector) => null,
             // Staff's own work, whether they send it or a client they connected does, which Levee narrows to the words they selected.
             ("ops.read" or "ops.write", StaffMember or StaffConnection) when request.Scope.Platform => null,
             // Levee's own staff operations, as its staff gate granted them.
