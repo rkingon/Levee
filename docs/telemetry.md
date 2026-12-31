@@ -125,7 +125,7 @@ measurement, is logged as a warning, and the call ends as it would have, its res
 
 `levee.operation.duration`, a histogram in seconds, from the call's dispatch to its outcome (the `IOperationOutcome`
 recorders included, since the caller waits for them), with OpenTelemetry's advised boundaries for a request's duration.
-Its count is the outcomes, by `levee.operation`, `levee.call`, `levee.entry` (how the call came: `http`, `mcp`, `app`,
+Its count is the outcomes, by `levee.operation`, `levee.call`, `levee.entry` (how the call came: `http`, `mcp`, `assistant`, `app`,
 `job`, `process`, `operation` for one sent from another's handler, `subscription`, `check`), `levee.transaction.outcome`,
 `levee.error.kind`, `levee.error.code` and `error.type`; a `[Cached]` read's that looked for a kept result carries
 `levee.read_cache` too (`hit`, or `miss` with `levee.handler.ran`). Every one is bounded by the catalog: a code is one the operation, Levee or a refusal

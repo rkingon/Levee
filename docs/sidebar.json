@@ -26,6 +26,7 @@
         "webhooks",
         "subscriptions",
         "clients",
+        "assistant",
         "web",
         "failures",
         "sign-in",

@@ -128,6 +128,21 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 | `Identity` | `Action<IdentityOptions>?` |  | Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in. |
 | `SignIn` | `SignInMethods` | `new()` | How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing. |
 
+## Levee.Assistant
+
+### LeveeAssistantOptions
+
+How a person's operations are made into tools. Every choice has a default that works unset.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Include` | `Func<OperationDescriptor, bool>?` |  | Narrows the tools, by an operation's metadata, say (`d.Get<T>()`). Unset, every operation the person is listed. |
+| `Name` | `Func<OperationDescriptor, string>?` |  | A tool's name. Unset, its operation's with each dot an underscore (`notes.create` is `notes_create`), as MCP names it. |
+| `Description` | `Func<OperationDescriptor, string>?` |  | What the model reads of a tool. Unset, its operation's summary, else its name. |
+| `BoundInputs` | `IReadOnlyCollection<string>` | `[]` | Inputs the app fills rather than the model (a conversation's id), by their name on the wire: taken out of every tool's schema, whatever the model sends for them dropped, in any casing, and filled from the place's `With`. A tool taking one its place doesn't supply is refused as the tools are made. |
+| `RequiresApproval` | `Func<OperationDescriptor, bool>?` |  | Which tools ask before they run: each it picks is an `ApprovalRequiredAIFunction`, and asking is the app's (its chat client hands it the call to approve). Unset, none: every call just runs, judged as the person. |
+| `Render` | `Func<OperationDescriptor, JsonElement, object?>?` |  | A result as something other than its JSON (an `AIContent` the model should see), or null for the JSON. One that throws is logged, and the model told the call completed without seeing its result, never the JSON it would have hidden. |
+
 ## Levee.Client
 
 ### LeveeClientOptions

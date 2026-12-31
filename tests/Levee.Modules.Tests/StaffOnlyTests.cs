@@ -30,7 +30,7 @@ public sealed class StaffOnlyTests
 
     private static readonly Staff Ada = new("ada");
 
-    private static Task<LeveePostgres> StartAsync() =>
+    internal static Task<LeveePostgres> StartAsync() =>
         LeveePostgres.StartAsync(new LeveePostgresOptions
         {
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
@@ -39,7 +39,7 @@ public sealed class StaffOnlyTests
             Jobs = true,
         }, Ct);
 
-    private static WebApplication Host(LeveePostgres postgres, Action<LeveeOptions>? configure = null, Action<IServiceCollection>? services = null)
+    internal static WebApplication Host(LeveePostgres postgres, Action<LeveeOptions>? configure = null, Action<IServiceCollection>? services = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
@@ -64,14 +64,14 @@ public sealed class StaffOnlyTests
         _ => null,
     };
 
-    private static HttpClient As(WebApplication app, string caller)
+    internal static HttpClient As(WebApplication app, string caller)
     {
         var http = app.GetTestClient();
         http.DefaultRequestHeaders.Add("X-Caller", caller);
         return http;
     }
 
-    private static async Task<Guid> NoteAsync(Dispatcher dispatcher, string tenant)
+    internal static async Task<Guid> NoteAsync(Dispatcher dispatcher, string tenant)
     {
         var id = Guid.CreateVersion7();
         Assert.True((await dispatcher.SendAsync(new NoteTally(id, tenant, "a line"), new Member($"ada@{tenant}", tenant), Ct)).IsSuccess);
@@ -262,7 +262,7 @@ public sealed class StaffOnlyTests
         }
     }
 
-    private static async Task<LeveePostgres> WithApprovalsAsync()
+    internal static async Task<LeveePostgres> WithApprovalsAsync()
     {
         var postgres = await StartAsync();
         await using var owner = new NpgsqlConnection(postgres.Owner);
@@ -282,7 +282,7 @@ public sealed class StaffOnlyTests
     }
 
     // What the person does with a receipt: approves the very call it names, as it was recorded for them, once.
-    private static async Task ApproveAsync(LeveePostgres postgres, string receipt, string subject)
+    internal static async Task ApproveAsync(LeveePostgres postgres, string receipt, string subject)
     {
         var asked = TableApprovals.Pending.Last(a => a.Hash == receipt && a.Principal.Subject == subject);
         await using var owner = new NpgsqlConnection(postgres.Owner);
@@ -301,7 +301,7 @@ public sealed class StaffOnlyTests
         return System.Text.RegularExpressions.Regex.Match(refused!.Message, "receipt is ([0-9a-f]{64})").Groups[1].Value;
     }
 
-    private static WebApplication Approving(LeveePostgres postgres) =>
+    internal static WebApplication Approving(LeveePostgres postgres) =>
         Host(postgres, services: s => s.AddScoped<IApprovals, TableApprovals>());
 
     [Fact]
@@ -409,7 +409,7 @@ public sealed class StaffOnlyTests
         Assert.True(await KeptAsync(postgres, line));
     }
 
-    private static async Task<bool> KeptAsync(LeveePostgres postgres, Guid line)
+    internal static async Task<bool> KeptAsync(LeveePostgres postgres, Guid line)
     {
         await using var owner = new NpgsqlConnection(postgres.Owner);
         await owner.OpenAsync(Ct);

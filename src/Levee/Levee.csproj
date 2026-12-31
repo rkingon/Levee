@@ -13,6 +13,7 @@
     <InternalsVisibleTo Include="Levee.AspNetCore" />
     <InternalsVisibleTo Include="Levee.Oxbow" />
     <InternalsVisibleTo Include="Levee.Mcp" />
+    <InternalsVisibleTo Include="Levee.Assistant" />
     <!-- The client reads a failure back into the Error the server answered, Internal and its trace included. -->
     <InternalsVisibleTo Include="Levee.Client" />
     <!-- A vendor call is linked to the operation it's made in (the one current), and logged redacted as the audit redacts. -->

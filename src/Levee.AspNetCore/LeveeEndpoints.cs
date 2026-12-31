@@ -75,7 +75,15 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return Fail(place.Error, http, options);
             }
-            var listed = await dispatcher.ListedAsync(caller, dispatcher.Catalog.All.Where(d => !d.Internal), http.RequestAborted, place.Value);
+            var assistant = Assistant(http, caller);
+            if (assistant.Refused is { } unsigned)
+            {
+                return Fail(unsigned, http, options);
+            }
+            // An assistant binds its place itself: a caller whose place is no membership or credential of theirs (staff, an
+            // app's own record) is listed as they always are.
+            var at = assistant.Asked && caller is not (IMemberPrincipal or IScopedPrincipal or IParentScopedPrincipal) ? null : place.Value;
+            var listed = await dispatcher.ListedAsync(caller, dispatcher.Catalog.All.Where(d => !d.Internal), http.RequestAborted, at);
             if (!listed.IsSuccess)
             {
                 return Fail(listed.Error, http, options);
@@ -104,6 +112,11 @@ public static class LeveeEndpointRouteBuilderExtensions
                 {
                     return Fail(Error.InvalidInput(e), http, options);
                 }
+            }
+            var assistant = Assistant(http, caller);
+            if (assistant.Refused is { } unsigned)
+            {
+                return Fail(unsigned, http, options);
             }
             var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, IdempotencyKey(http), Arrival(http), http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
@@ -390,6 +403,15 @@ public static class LeveeEndpointRouteBuilderExtensions
         return scope.Count == 1 ? ListingPlace.InScope(scope[0]!) : ListingPlace.AtParent(parent[0]!);
     }
 
+    /// <summary>
+    /// Whether the request says an assistant sent it (<see cref="ReportedOrigin"/>): refused where it comes from no one, since an
+    /// assistant acts for a signed-in person. Never trusted to grant: one with no membership or credential bound to the place is
+    /// listed as they'd be without one, the assistant binding it apart.
+    /// </summary>
+    private static (bool Asked, Error? Refused) Assistant(HttpContext http, Principal caller) =>
+        ReportedOrigin.Read(http.Request.Headers[ReportedOrigin.Header] is { Count: 1 } sent ? sent[0] : null) is null ? (false, null)
+        : (true, caller is AnonymousPrincipal ? Error.Unauthenticated("An assistant acts for a signed-in person: sign in first.") : null);
+
     /// <summary>An answer that is this caller's: a shared cache mustn't give it to another. What the host already forbids (no-store) stands.</summary>
     internal static void CallersOwn(HttpContext http)
     {
@@ -404,12 +426,14 @@ public static class LeveeEndpointRouteBuilderExtensions
 
     /// <summary>
     /// The route the request matched, as its template (never the path, which carries what the caller sent), and its method;
-    /// and the page and element a web says it came from, kept only when well-formed and never trusted: the client asserts it.
+    /// and the page and element a web says it came from, and what it says sent it, kept only when well-formed and never trusted:
+    /// the client asserts them.
     /// </summary>
     internal static HttpArrival Arrival(HttpContext http) =>
         new((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "", http.Request.Method)
         {
             Ui = http.Request.Headers[UiFacts.Header] is { Count: 1 } sent ? UiFacts.Read(sent[0]) : null,
+            Origin = http.Request.Headers[ReportedOrigin.Header] is { Count: 1 } origin ? ReportedOrigin.Read(origin[0]) : null,
         };
 
     /// <summary>The names an operation's route is asked at: the catalog's operations, or its subscriptions, that a client reaches.</summary>
