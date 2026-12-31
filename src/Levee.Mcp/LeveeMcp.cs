@@ -145,8 +145,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private bool Takes(string input) => _inputs.Contains(input);
 
-    /// <summary>The input that names the parent the operation runs at, where one carries it and the app doesn't bind it; none otherwise.</summary>
-    private readonly string? _parent = ScopeInputs.NamesParent(descriptor) && ScopeInputs.Carrying(descriptor, parent: true) is { } carrier
+    /// <summary>The input that names the parent the operation runs at, where one alone does and the app doesn't bind it; none otherwise.</summary>
+    private readonly string? _parent = ScopeInputs.NamesParent(descriptor) && ScopeInputs.ParentAlone(descriptor) is { } carrier
         && !mcp.BoundInputs.Contains(carrier, StringComparer.OrdinalIgnoreCase) ? carrier : null;
 
     /// <summary>
@@ -166,34 +166,18 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     /// <summary>
     /// <paramref name="input"/> as <paramref name="caller"/>'s call sends it: one connected to a whole parent has its parent filled where
-    /// the input, read as the platform reads it, names none. One it does name, by whichever input, goes on as it came, refused
-    /// where it's another: never moved to the caller's own.
+    /// the client named none. One it did name goes on as it came, refused where it's another: never moved to the caller's own.
     /// </summary>
     internal JsonElement Filled(JsonElement input, Principal? caller)
     {
         if (_parent is null || caller is not IParentDelegatePrincipal { ParentKey: var parent }
-            || input.EnumerateObject().Any(p => p.Name.Equals(_parent, StringComparison.OrdinalIgnoreCase)) || NamesParent(input))
+            || input.EnumerateObject().Any(p => p.Name.Equals(_parent, StringComparison.OrdinalIgnoreCase)))
         {
             return input;
         }
         var filled = JsonObject.Create(input)!;
         filled[_parent] = parent;
         return JsonSerializer.SerializeToElement(filled);
-    }
-
-    private bool NamesParent(JsonElement input)
-    {
-        try
-        {
-            // An input that doesn't read without its parent names none; one with an unset Guid for it reads as the empty one.
-            return ContractWire.ReadInput(descriptor, input) is { IsSuccess: true, Value: IParentScopedOperation { ParentKey: var named } }
-                && !string.IsNullOrWhiteSpace(named) && named != Guid.Empty.ToString();
-        }
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
-            // The app's getter, on a member the client left unset.
-            return false;
-        }
     }
 
     /// <param name="serving">The catalog of the dispatcher this process sends through, where it has one.</param>

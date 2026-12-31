@@ -17,9 +17,9 @@ answers it is the app's. The read it's to start from, the organization's project
 How it holds:
 - **A key the client names is judged as it came**, never overwritten as a bound input is: another organization's is refused
   (`scope.parent`), not run at the connection's own, and a client holding an earlier listing goes on working.
-- **Filled only where the input names none**, read as the platform reads it: where one input stands in for another
-  (`Override ?? Organization`), whichever the client named is what's judged. A key joined from two inputs is one no input carries, so
-  the tool asks for both, as before.
+- **Only an input that alone carries the key**, by its getter's own code: `ParentKey => Organization`. Where the getter reads
+  any other input (`Override ?? Organization`, a key joined from two), or its code can't be read, filling one could outrank what
+  the client named and move a write, so the tool asks as before.
 - **`BoundInputs` first:** an input the app binds is the app's to fill, for every caller.
 
 Not taken:

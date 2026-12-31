@@ -28,13 +28,16 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
     /// </summary>
     public const int PageSize = 50;
 
+    /// <summary>How many of the partitions named a page offers wherever they fall, the first of them: the choice in hand, then the latest connected.</summary>
+    public const int Pinned = 11;
+
     private int warned;
 
     /// <param name="parents">Whether the parents <paramref name="subject"/> is a member of are choices too (<c>t.ParentConnections()</c>): on every page, after its partitions.</param>
     public async Task<ConsentReach> ReadAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, SubscopeOffer offer, CancellationToken ct,
         bool parents = false)
     {
-        var reached = await PartitionsAsync(subject, [.. named.Where(k => ThirdParty.ChosenParent(k) is null)], after, offer, ct);
+        var reached = await PartitionsAsync(subject, [.. named.Where(k => ThirdParty.ChosenParent(k) is null).Take(Pinned)], after, offer, ct);
         if (!parents)
         {
             return reached;

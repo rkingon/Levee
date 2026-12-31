@@ -73,8 +73,6 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
     }
 
-    private const int ConnectedShown = 10;
-
     private SubscopeOffer Offer => options.ThirdParty?.Offer ?? SubscopeOffer.PartitionAlone;
 
     /// <summary>Whether a member may connect a client to a whole parent of theirs (<c>t.ParentConnections()</c>).</summary>
@@ -93,7 +91,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
 
     /// <summary>
     /// The keys <paramref name="subject"/>'s consents for the client and resource act at, the latest first: what a page offers
-    /// wherever it falls among the member's partitions, the latest chosen first. At most <see cref="ConnectedShown"/>, of those <paramref name="offer"/> holds.
+    /// wherever it falls among the member's partitions, the latest chosen first, of those <paramref name="offer"/> holds. Past what a page pins, only partitions they still reach.
     /// </summary>
     internal async Task<IReadOnlyList<string>> ConnectedAsync(string subject, object application, string resource, SubscopeOffer offer, CancellationToken ct)
     {
@@ -112,14 +110,13 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
             }
         }
         var latest = connected.OrderByDescending(c => c.At).Select(c => c.Key).Distinct(StringComparer.Ordinal).ToList();
-        if (latest.Count > ConnectedShown)
+        if (latest.Count > ConsentChoices.Pinned)
         {
             // Those the member no longer reaches never crowd out one they do.
             var partitions = await choices.ReachedAsync(subject, [.. latest.Where(k => ThirdParty.ChosenParent(k) is null).Select(k => new WorkScope(k, ReadOnly: true).Partition!).Distinct(StringComparer.Ordinal)], ct);
-            var parents = await choices.ParentsAsync(subject, [.. latest.Select(ThirdParty.ChosenParent).OfType<string>()], ct);
-            latest = [.. latest.Where(k => ThirdParty.ChosenParent(k) is { } parent ? parents.Contains(parent) : partitions.Contains(new WorkScope(k, ReadOnly: true).Partition!))];
+            latest = [.. latest.Where(k => ThirdParty.ChosenParent(k) is not null || partitions.Contains(new WorkScope(k, ReadOnly: true).Partition!))];
         }
-        return [.. latest.Take(ConnectedShown)];
+        return latest;
     }
 
     /// <summary>

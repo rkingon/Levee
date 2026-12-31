@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 
 namespace Levee;
@@ -50,6 +51,76 @@ internal static class ScopeInputs
             return null;
         }
     });
+
+    private static readonly ConcurrentDictionary<Type, string?> Parents = new();
+
+    /// <summary>
+    /// <see cref="Carrying"/> at a parent, only where the key is read from that member and from nothing else of the input, shown by the
+    /// getter's own code: filling it then can't outrank another input that names a parent. One that reads any other
+    /// (<c>Override ?? Organization</c>), hands the input to a helper, or whose code can't be read, has none.
+    /// </summary>
+    public static string? ParentAlone(OperationDescriptor d) => Parents.GetOrAdd(d.InputType, input =>
+        Carrying(d, parent: true) is { } carrier && LeveeJson.Options.GetTypeInfo(input).Properties.Single(p => p.Name == carrier).AttributeProvider is MemberInfo member
+            && ReadsAlone(input, member) ? carrier : null);
+
+    private static bool ReadsAlone(Type input, MemberInfo member)
+    {
+        try
+        {
+            var map = input.GetInterfaceMap(typeof(IParentScopedOperation));
+            var getter = map.TargetMethods[Array.FindIndex(map.InterfaceMethods, m => m.Name == $"get_{nameof(IParentScopedOperation.ParentKey)}")];
+            // The input loaded once, and by that one load the member's own value read.
+            return Instructions(getter) is { } code && code.Count(i => i.Op == OpCodes.Ldarg_0) == 1 && !code.Any(i => i.Op == OpCodes.Ldarg || i.Op == OpCodes.Ldarg_S
+                    || i.Op == OpCodes.Ldarga || i.Op == OpCodes.Ldarga_S)
+                && code.SkipWhile(i => i.Op != OpCodes.Ldarg_0).Skip(1).First() is var (op, token) && getter.Module is var module
+                && (op == OpCodes.Ldfld || op == OpCodes.Ldflda ? Holds(module.ResolveField(token, getter.DeclaringType!.GetGenericArguments(), null)!, member)
+                    : (op == OpCodes.Call || op == OpCodes.Callvirt) && module.ResolveMethod(token, getter.DeclaringType!.GetGenericArguments(), null) is { } read
+                        && member is PropertyInfo { GetMethod: { } own } && read.Name == own.Name && read.DeclaringType == own.DeclaringType
+                        && own.IsDefined(typeof(CompilerGeneratedAttribute)));
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Code whose tokens don't resolve: nothing shown of what it reads.
+            return false;
+        }
+    }
+
+    private static bool Holds(FieldInfo field, MemberInfo member) =>
+        field.DeclaringType == member.DeclaringType && (field.Name == member.Name || field.Name == $"<{member.Name}>k__BackingField");
+
+    private static readonly Dictionary<short, OpCode> Codes = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Select(f => f.GetValue(null)).OfType<OpCode>().ToDictionary(o => o.Value);
+
+    // A method's instructions, each with its operand where that's a token; null where its body can't be read.
+    private static List<(OpCode Op, int Token)>? Instructions(MethodInfo method)
+    {
+        if (method.GetMethodBody()?.GetILAsByteArray() is not { } il)
+        {
+            return null;
+        }
+        List<(OpCode, int)> read = [];
+        for (var at = 0; at < il.Length;)
+        {
+            var value = il[at] == 0xFE ? (short)(0xFE00 | il[at + 1]) : il[at];
+            if (!Codes.TryGetValue(value, out var op))
+            {
+                return null;
+            }
+            at += op.Size;
+            var token = op.OperandType is OperandType.InlineField or OperandType.InlineMethod ? BitConverter.ToInt32(il, at) : 0;
+            read.Add((op, token));
+            at += op.OperandType switch
+            {
+                OperandType.InlineNone => 0,
+                OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+                OperandType.InlineVar => 2,
+                OperandType.InlineI8 or OperandType.InlineR => 8,
+                OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, at),
+                _ => 4,
+            };
+        }
+        return read;
+    }
 
     private static bool Set(object instance, MemberInfo? member, object value)
     {
