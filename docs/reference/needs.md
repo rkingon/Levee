@@ -28,6 +28,7 @@ what's still missing as Levee's gap.
 - [A caller bound to one tenant by its credentials (an API key, an OAuth client)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-an-oauth-client) → `IApiKeys` in the scope's write; `IRegisteredClients`; an `IScopedPrincipal`, its operations `CallerScoped = true`; `o.ApiKeys()` in the Host's `AddLeveeHost`
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
+- [A chat assistant that does what the signed-in person may do](#a-chat-assistant-that-does-what-the-signed-in-person-may-do) → `AddLeveeAssistant()`, then `LeveeAssistant.ToolsAsync(place, ct)`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
 - [A client's access words changed, its secret kept (no revoke and reissue)](#a-clients-access-words-changed-its-secret-kept-no-revoke-and-reissue) → `IRegisteredClients.ChangeAccessAsync`
 - [A client's token narrowed to some of its access words (a read-only token)](#a-clients-token-narrowed-to-some-of-its-access-words-a-read-only-token) → `scope=` at `connect/token`
@@ -173,6 +174,10 @@ what's still missing as Levee's gap.
 
 - `[Retired]`: A member removed from a contract's record leaves its name retired there, [Retired("score")], so nothing reuses it with another shape; a new shape is a new member, newly named. ([Clients, catalog & MCP: A retired name](../clients.md#a-retired-name))
 - `dotnet levee diff`: Keep the old shape beside the new (a member with a default, a new operation beside the old). `dotnet levee diff` fails on each change catalog.json doesn't record; record the change with `dotnet levee catalog --write`, in the same change; `dotnet levee catalog merge` as git's merge driver. ([Clients, catalog & MCP: What strands whom](../clients.md#what-strands-whom))
+
+### A chat assistant that does what the signed-in person may do
+
+- `LeveeAssistantServiceCollectionExtensions`: AddLeveeAssistant() once, then per request await assistant.ToolsAsync(AssistantPlace.Project(&lt;yourScopeKey>), ct) in a web (its LeveeClient's session), or ToolsAsync(&lt;yourPrincipal>, place, ct) in a Host, handed to the app's IChatClient as ChatOptions.Tools; approval is o.RequiresApproval, the model, prompt, page and conversations the app's. ([A chat assistant: You write](../assistant.md#you-write))
 
 ### A check that needs the database (a membership row, a lease)
 

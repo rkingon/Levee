@@ -653,7 +653,8 @@ with Levee's version).
 
 ## MCP
 
-`Levee.Mcp` projects the catalog as MCP tools, for the platform's own agents. Like `/ops`, it's an internal surface; a
+`Levee.Mcp` projects the catalog as MCP tools, for the platform's own agents (an app's own chat assistant takes the same
+projection as Microsoft.Extensions.AI tools: [A chat assistant](assistant.md)). Like `/ops`, it's an internal surface; a
 third-party MCP client (a connector) reaches it as a member who consented to it, once the Host marks it a resource
 ([Sign-in](sign-in.md#third-party-clients)). A Host serving it over HTTP makes each request's caller as `/ops` does:
 

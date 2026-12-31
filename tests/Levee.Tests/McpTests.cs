@@ -198,6 +198,30 @@ public sealed class McpTests
     }
 
     [Fact]
+    public void Identity_finds_a_tool_by_its_mcp_name_with_the_words_the_model_hands_out_and_not_those_bound()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(new Store())
+            .AddSingleton<IAccessPolicy, TestAccess>()
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+                .AddInMemoryCollection([new("Probe:Greeter", "en")]).Build());
+        services.AddMcpServer().WithLeveeOperations(o =>
+        {
+            o.Principal = _ => ValueTask.FromResult<Principal?>(Ada);
+            o.BoundInputs = ["word"];
+            o.Bind = (_, _) => ValueTask.FromResult<IReadOnlyDictionary<string, JsonElement>>(new Dictionary<string, JsonElement>());
+        });
+        using var provider = services.BuildServiceProvider();
+
+        var tool = provider.GetRequiredService<IProjectedTools>().Find("mcp_probe_grant");
+
+        Assert.Equal("mcp_probe.grant", tool?.Descriptor.Name);
+        Assert.Equal([new HandedOut("access", Collection: true)], tool!.HandsOut);
+        Assert.Null(provider.GetRequiredService<IProjectedTools>().Find("mcp_probe.grant"));
+    }
+
+    [Fact]
     public async Task A_bound_input_Bind_omits_is_refused_though_the_model_sent_it()
     {
         var (send, tools) = Build(new LeveeMcpOptions { BoundInputs = ["text"], Bind = (_, _) => default });
@@ -206,6 +230,14 @@ public sealed class McpTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => echo.CallAsync(send, fromModel, new Dictionary<string, JsonElement>(), CancellationToken.None));
     }
+}
+
+[Operation("mcp_probe.grant", "platform", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true)]
+public sealed record McpGrant([property: HandsOutAccess] IReadOnlyList<string> Access, [property: HandsOutAccess] string Word, string Note) : IOperation<Unit>;
+
+internal sealed class McpGrantHandler : IOperationHandler<McpGrant, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(McpGrant operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
 internal sealed record HandsOutProbe([property: HandsOutAccess] IReadOnlyList<string> Access,

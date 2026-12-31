@@ -1553,13 +1553,13 @@ there to write it with.
 - `By(Levee.SubjectKind kind) -> bool`: Whether a principal of `kind` ran it (`SubjectKind.Operator`, the platform's own staff): what a drain's predicate asks, either way, instead of comparing `ProductEvent.SubjectKind`'s text. An event no principal ran is by none.
 - `Credential { get; init; } -> string?`: How the principal was established (`CredentialKind`): `none`, `session`, `api_key`, `token`. A job's is its enqueuer's.
 - `DurationMs { get; init; } -> double?`: How long an observed call took; null for a committed one, which the audit doesn't time.
-- `Entry { get; init; } -> string?`: What dispatched it: `http`, `mcp`, `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code).
+- `Entry { get; init; } -> string?`: What dispatched it: `http`, `mcp`, `assistant` (Levee.Assistant's tools in a Host), `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code).
 - `ErrorCode { get; init; } -> string?`: The error's code, when it didn't end `ok`: one the catalog declares.
 - `ErrorKind { get; init; } -> string?`: The error's kind, lowercase, when it didn't end `ok`.
 - `Event { get; init; } -> string!`: What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name; a usage report's meter.
 - `EventId { get; init; } -> string!`: The dedupe key: a committed operation's audit id, its `n`th declared event's `{id}:{n}`; a new one for an observed fact.
 - `Holder { get; init; } -> string?`: The holder it ran as inside its scope (`IHeldPrincipal`), opaque as the scope is: the app's own key (`agent:42`). Null where it held none, had no scope yet, reached every holder's rows, or was written before 0.17.0.
-- `Http { get; init; } -> Levee.ProductEventHttp?`: For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with. A request that never reached the dispatcher is no product event, only telemetry.
+- `Http { get; init; } -> Levee.ProductEventHttp?`: For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with, and what the caller says sent it. A request that never reached the dispatcher is no product event, only telemetry.
 - `Input { get; init; } -> System.Text.Json.JsonElement?`: The operation's input, redacted.
 - `Is<T>() -> bool`
 - `Kind { get; init; } -> string!`: `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, `provider.attempt` (a vendor's send, `ProductEvent.Provider`), `usage` (an adapter's report, `ProductEvent.Usage`), or `events.dropped`.
@@ -1597,6 +1597,7 @@ there to write it with.
 **`Levee.ProductEventHttp`**: An operation's request: its route template (`/ops/{name}`, never the path a caller sent), method and status.
 
 - `Method { get; init; } -> string!`: The request's method.
+- `Origin { get; init; } -> string?`: What the caller says sent it, `assistant` where a Levee.Assistant tool did, or null. Asserted by the client, so it's analytics alone: nothing authorizes, scopes or decides by it.
 - `ProductEventHttp(string! Route, string! Method, int Status) -> void`
 - `Route { get; init; } -> string!`: The route template that answered.
 - `Status { get; init; } -> int`: The status it was answered with.
@@ -2031,7 +2032,7 @@ there to write it with.
 - `At { get; init; } -> System.DateTimeOffset`
 - `Client { get; init; } -> string?`: The third-party client that acted for `LeveeAuditRecord.Subject`, a member's delegate's or a staff connection's; null for anyone else.
 - `Credential { get; init; } -> string?`: How the principal was established (`Principal.Credential`).
-- `Entry { get; init; } -> string?`: The entry point that sent it: `http`, `mcp`, `job`, `process`, `operation`, `app`.
+- `Entry { get; init; } -> string?`: The entry point that sent it: `http`, `mcp`, `assistant`, `job`, `process`, `operation`, `app`.
 - `Events { get; init; } -> string?`: The product events its handler tracked, which commit with it.
 - `Id { get; init; } -> System.Guid`
 - `Input { get; init; } -> string!`
@@ -3428,6 +3429,36 @@ there to write it with.
 - `static Problem(Levee.Error! error, Microsoft.AspNetCore.Http.HttpContext! http) -> Levee.ProblemView!`: The problem body, its trace the error's or else the request's.
 - `static Result(Levee.Error! error, Microsoft.AspNetCore.Http.HttpContext! http, System.Text.Json.JsonSerializerOptions? json = null) -> Microsoft.AspNetCore.Http.IResult!`: The response: `application/problem+json`, with `Retry-After` when the error carries a wait.
 - `static Status(Levee.ErrorKind kind) -> int`
+
+## Levee.Assistant
+
+**`Levee.Assistant.AssistantPlace`**: Where an assistant's tools act: a project (a partition's scope key), an organization (a parent), or none. The app binds it; the model never chooses it. Its tools are the operations that run there alone, the place filled into each, and a call whose input names another place is refused before it's sent. What a handler does then is the app's own code, as the person.
+
+- `static None { get; } -> Levee.Assistant.AssistantPlace!`: No place: the operations whose input names no scope (a person's own, unscoped ones, and a staff member's across the platform, which may reach any project). A chat bound to a project uses that project's tools.
+- `static Organization(string! parent) -> Levee.Assistant.AssistantPlace!`: An organization: the operations at a parent's level whose input names it, each held to `parent`.
+- `Parent { get; } -> string?`: The parent, for an organization.
+- `static Project(string! scope) -> Levee.Assistant.AssistantPlace!`: A project: the operations whose input names a partition's scope, each held to `scope`.
+- `Scope { get; } -> string?`: The partition's scope key, for a project.
+- `With(string! input, object? value) -> Levee.Assistant.AssistantPlace!`: This place, with `value` filled into `input` for every tool that takes it (`LeveeAssistantOptions.BoundInputs`).
+
+**`Levee.Assistant.LeveeAssistant`**: A signed-in person's operations as tools for the app's chat assistant. Making them grants nothing: each call goes through the ordinary pipeline as the person, judged afresh, and audited; a refusal is the model's to read.
+
+- `ToolsAsync(Levee.Assistant.AssistantPlace! place, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction!>!>>!`: In a web: the tools of whoever the web's `LeveeClient` sends as (the signed-in person's session) at `place`, listed as the platform lists them that person there, each call sent to the platform's `/ops` on that session. Make them for each request: the session is that request's.
+- `ToolsAsync(Levee.Principal! person, Levee.Assistant.AssistantPlace! place, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction!>!>>!`: In a Host: `person`'s tools at `place`, listed as `GET /ops` lists them, each call sent through the `Dispatcher` as them. Its audit's entry is `assistant`.
+
+**`Levee.Assistant.LeveeAssistantOptions`**: How a person's operations are made into tools. Every choice has a default that works unset.
+
+- `BoundInputs { get; set; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: Inputs the app fills rather than the model (a conversation's id), by their name on the wire: taken out of every tool's schema, whatever the model sends for them dropped, in any casing, and filled from the place's `AssistantPlace.With`. A tool taking one its place doesn't supply is refused as the tools are made.
+- `Description { get; set; } -> System.Func<Levee.OperationDescriptor!, string!>?`: What the model reads of a tool. Unset, its operation's summary, else its name.
+- `Include { get; set; } -> System.Func<Levee.OperationDescriptor!, bool>?`: Narrows the tools, by an operation's metadata, say (`d.Get<T>()`). Unset, every operation the person is listed.
+- `LeveeAssistantOptions() -> void`
+- `Name { get; set; } -> System.Func<Levee.OperationDescriptor!, string!>?`: A tool's name. Unset, its operation's with each dot an underscore (`notes.create` is `notes_create`), as MCP names it.
+- `Render { get; set; } -> System.Func<Levee.OperationDescriptor!, System.Text.Json.JsonElement, object?>?`: A result as something other than its JSON (an `AIContent` the model should see), or null for the JSON. One that throws is logged, and the model told the call completed without seeing its result, never the JSON it would have hidden.
+- `RequiresApproval { get; set; } -> System.Func<Levee.OperationDescriptor!, bool>?`: Which tools ask before they run: each it picks is an `ApprovalRequiredAIFunction`, and asking is the app's (its chat client hands it the call to approve). Unset, none: every call just runs, judged as the person.
+
+**`Levee.Assistant.LeveeAssistantServiceCollectionExtensions`**
+
+- `static AddLeveeAssistant(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Assistant.LeveeAssistantOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: A `LeveeAssistant`, every option defaulted unless `configure` sets it.
 
 ## Levee.Client
 

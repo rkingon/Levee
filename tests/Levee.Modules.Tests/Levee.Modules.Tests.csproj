@@ -14,6 +14,8 @@
     <ProjectReference Include="../Fixtures/Levee.Fixtures.Tally.Client/Levee.Fixtures.Tally.Client.csproj" />
     <ProjectReference Include="../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
+    <!-- A web's assistant over the module's staff operations and the app's own (AssistantTests). -->
+    <ProjectReference Include="../../src/Levee.Assistant/Levee.Assistant.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
   </ItemGroup>

@@ -23,7 +23,7 @@ One fact about the platform, as a drain receives it: an operation that committed
 | `subject` | `string?` | The principal's subject: a surrogate id, never a person's name or address. |
 | `subject_kind` | `string?` | `user`, `anonymous`, `system` or `operator`, as the principal declares (`Kind`). |
 | `credential` | `string?` | How the principal was established (`CredentialKind`): `none`, `session`, `api_key`, `token`. A job's is its enqueuer's. |
-| `entry` | `string?` | What dispatched it: `http`, `mcp`, `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code). |
+| `entry` | `string?` | What dispatched it: `http`, `mcp`, `assistant` (Levee.Assistant's tools in a Host), `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code). |
 | `outcome` | `string?` | `ok`, `refused` (the platform said no), `failed` (a bug, or something unavailable: the store, a vendor) or `cancelled`. |
 | `error_kind` | `string?` | The error's kind, lowercase, when it didn't end `ok`. |
 | `error_code` | `string?` | The error's code, when it didn't end `ok`: one the catalog declares. |
@@ -33,7 +33,7 @@ One fact about the platform, as a drain receives it: an operation that committed
 | `aggregates` | `IReadOnlyList<ProductEventAggregate>` | The aggregates a committed write saved. |
 | `trace_id` | `string?` |  |
 | `duration_ms` | `double?` | How long an observed call took; null for a committed one, which the audit doesn't time. |
-| `http` | `ProductEventHttp?` | For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with. A request that never reached the dispatcher is no product event, only telemetry. |
+| `http` | `ProductEventHttp?` | For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with, and what the caller says sent it. A request that never reached the dispatcher is no product event, only telemetry. |
 | `app_version` | `string?` | The release that wrote it (`AppVersion`). |
 | `ui` | `ProductEventUi?` | For an operation a web sent through `Levee.Client`: the page and the element it came from, as the web says. Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. Null when no web sent it, or what was sent wasn't well-formed. |
 | `provider` | `ProductEventProvider?` | For a `provider.attempt`: a vendor's send, observed as each attempt ends, under the operation whose handler made it; or one a kept read saved. Null for every other kind. |
@@ -60,6 +60,7 @@ An operation's request: its route template (`/ops/{name}`, never the path a call
 | `route` | `string` | The route template that answered. |
 | `method` | `string` | The request's method. |
 | `status` | `int` | The status it was answered with. |
+| `origin` | `string?` | What the caller says sent it, `assistant` where a Levee.Assistant tool did, or null. Asserted by the client, so it's analytics alone: nothing authorizes, scopes or decides by it. |
 
 ## ProductEventUi
 

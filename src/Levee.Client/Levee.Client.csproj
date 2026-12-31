@@ -12,6 +12,8 @@
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- A web stamps each call with the page and element it came from (UiOrigin), which no app writes. -->
     <InternalsVisibleTo Include="Levee.Web" />
+    <!-- The assistant sends a model's call as JSON, as the platform reads it, and asks what the person is listed. -->
+    <InternalsVisibleTo Include="Levee.Assistant" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

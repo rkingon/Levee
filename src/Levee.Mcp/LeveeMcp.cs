@@ -141,9 +141,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     /// <summary>The inputs the model fills that carry access words the operation hands out; read as the tool is made, so a wrong mark fails at start.</summary>
     public IReadOnlyList<HandedOut> HandsOut { get; } = HandedOut.Of(descriptor.InputType, mcp.BoundInputs);
 
-    private readonly HashSet<string> _inputs = LeveeJson.Schema(descriptor.InputType, LeveeJson.Options)["properties"] is System.Text.Json.Nodes.JsonObject properties
-        ? properties.Select(p => p.Key).ToHashSet(StringComparer.OrdinalIgnoreCase)
-        : [];
+    private readonly HashSet<string> _inputs = OperationTools.Inputs(descriptor);
 
     private bool Takes(string input) => _inputs.Contains(input);
 
@@ -153,14 +151,10 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         // Over the wire, what only staff are shown is left to the Host's own server; in-process, it's what the serving catalog holds, as it describes it: a module it doesn't compose has none.
         var tools = catalog.All.Select(d => d.StaffOnly && mcp.Send is null ? serving?.Find(d.Name) is { StaffOnly: true } held ? held : null : d)
             .OfType<OperationDescriptor>()
-            .Where(d => !d.Internal && !d.Streams && !(d.StaffOnly && mcp.Send is not null) && (mcp.Include?.Invoke(d) ?? true))
+            .Where(d => OperationTools.Callable(d) && !(d.StaffOnly && mcp.Send is not null) && (mcp.Include?.Invoke(d) ?? true))
             .Select(d => new OperationTool(d, Describe(d, mcp.BoundInputs), mcp))
             .ToList();
-        if (tools.GroupBy(t => t.ProtocolTool.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } clash)
-        {
-            throw new InvalidOperationException(
-                $"{string.Join(" and ", clash.Select(t => t.Descriptor.Name))} would both be the MCP tool {clash.Key}: rename one operation.");
-        }
+        OperationTools.RefuseClash(tools, t => t.ProtocolTool.Name, t => t.Descriptor, "MCP");
         if (tools.FirstOrDefault(t => t.ProtocolTool.Name.Length > 64) is { } longest)
         {
             throw new InvalidOperationException($"{longest.Descriptor.Name} is too long a name for an MCP tool (64 characters).");
@@ -170,23 +164,12 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private static Tool Describe(OperationDescriptor d, IReadOnlyCollection<string> bound)
     {
-        var schema = LeveeJson.Schema(d.InputType, LeveeJson.Options);
-        if (schema is JsonObject root)
-        {
-            (root["properties"] as JsonObject)?.ToList().Where(p => bound.Contains(p.Key, StringComparer.OrdinalIgnoreCase)).ToList().ForEach(p => ((JsonObject)root["properties"]!).Remove(p.Key));
-            if (root["required"] is JsonArray required)
-            {
-                foreach (var name in required.Where(n => n is not null && bound.Contains(n.GetValue<string>(), StringComparer.OrdinalIgnoreCase)).ToList())
-                {
-                    required.Remove(name);
-                }
-            }
-        }
+        var schema = OperationTools.Schema(d, bound);
         return new Tool
         {
-            Name = d.Name.Replace('.', '_'),
+            Name = OperationTools.Name(d),
             Title = d.Name,
-            Description = string.IsNullOrWhiteSpace(d.Summary) ? d.Name : d.Summary,
+            Description = OperationTools.Description(d),
             InputSchema = JsonSerializer.SerializeToElement(schema),
             Annotations = new ToolAnnotations
             {
@@ -379,25 +362,9 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         Microsoft.Extensions.Logging.ILogger? log = null)
     {
         // A bound input is the server's alone: whatever the model sent for it is dropped, and the server must supply it.
-        var merged = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        foreach (var (name, value) in arguments ?? new Dictionary<string, JsonElement>())
-        {
-            // In any casing: the wire binds names case-insensitively, so "TEXT" would reach a bound "text".
-            if (!mcp.BoundInputs.Contains(name, StringComparer.OrdinalIgnoreCase))
-            {
-                merged[name] = value;
-            }
-        }
-        // Only the inputs this operation takes: a binding for one tool's input isn't another's to carry.
-        foreach (var name in mcp.BoundInputs.Where(Takes))
-        {
-            if (bound is null || !bound.TryGetValue(name, out var value))
-            {
-                throw new InvalidOperationException($"Bind supplied no {name} for {descriptor.Name}: every bound input is the server's to fill.");
-            }
-            merged[name] = value;
-        }
-        var result = await send(descriptor.Name, JsonSerializer.SerializeToElement(merged, LeveeJson.Options), ct);
+        var input = OperationTools.Arguments(arguments, mcp.BoundInputs, _inputs, bound,
+            name => $"Bind supplied no {name} for {descriptor.Name}: every bound input is the server's to fill.");
+        var result = await send(descriptor.Name, input, ct);
         if (!result.IsSuccess)
         {
             return Failed(result.Error);

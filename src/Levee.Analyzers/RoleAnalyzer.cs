@@ -8,7 +8,7 @@ namespace Levee.Analyzers;
 /// LEVEE001: a project that uses Levee declares its role. LEVEE002: it references only the roles its own may. LEVEE008: a
 /// Kernel, Contracts, Domain or Application project references nothing beyond the BCL, Microsoft.Extensions abstractions,
 /// Levee and the pure libraries <c>LeveeAllowedReferences</c> names; a Web nothing beyond those, ASP.NET Core's shared
-/// framework, Levee.Client and OpenTelemetry. LEVEE009: nothing it references uses Levee without Levee's rules. LEVEE017:
+/// framework, Levee.Client, Levee.Assistant and OpenTelemetry. LEVEE009: nothing it references uses Levee without Levee's rules. LEVEE017:
 /// a Tool is a process. LEVEE002 holds Levee.Http, the provider client, to the roles that reach a vendor or compose what
 /// does, and Levee.AspNetCore and Levee.Mcp to a Host.
 /// </summary>
@@ -229,7 +229,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     /// Levee packages a web is written against.
     /// </summary>
     private static bool WebFramework(string name) =>
-        name is "Microsoft.AspNetCore" or "Microsoft.JSInterop" or "Microsoft.Net.Http.Headers" or "Levee.Client" or "Levee.Web" or "Levee.Pages" or "OpenTelemetry"
+        name is "Microsoft.AspNetCore" or "Microsoft.JSInterop" or "Microsoft.Net.Http.Headers" or "Levee.Client" or "Levee.Assistant" or "Levee.Web" or "Levee.Pages" or "OpenTelemetry"
         || name.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.IdentityModel.", StringComparison.Ordinal)

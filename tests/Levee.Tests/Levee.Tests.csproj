@@ -10,6 +10,7 @@
     <ProjectReference Include="../../src/Levee.ApiAccess.Host/Levee.ApiAccess.Host.csproj" />
     <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
     <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
+    <ProjectReference Include="../../src/Levee.Assistant/Levee.Assistant.csproj" />
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <!-- A web signing in for development, end to end against a Host (DevelopmentSignInTests). -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
@@ -22,6 +23,8 @@
     <!-- The load tests' measuring, which needs no database: its arguments, percentiles and tables (LoadMeasureTests). -->
     <Compile Include="../../benchmarks/Levee.LoadTests/Measure/*.cs" LinkBase="LoadTests" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <!-- An assistant's chat run as an app runs it, its function calls invoked over a scripted model (AssistantTests). -->
+    <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />

@@ -801,6 +801,10 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
                 writer.WriteStartObject("http");
                 writer.WriteString("route", http.Route);
                 writer.WriteString("method", http.Method);
+                if (http.Origin is { } origin)
+                {
+                    writer.WriteString("origin", origin);
+                }
                 writer.WriteEndObject();
                 if (http.Ui is { } ui)
                 {

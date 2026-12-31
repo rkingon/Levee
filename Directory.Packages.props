@@ -16,6 +16,8 @@
     <PackageVersion Include="Oxbow.EntityFrameworkCore" Version="1.3.0" />
     <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="10.0.0" />
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
+    <!-- The first whose ApprovalRequiredAIFunction isn't experimental; ModelContextProtocol lifts a Host that has both. -->
+    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.4.0" />
     <!-- An MCP server over HTTP, as the tests serve one to a third-party client. -->
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
     <PackageVersion Include="AWSSDK.S3" Version="4.1.4" />
@@ -32,6 +34,8 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" />
 
     <!-- Tests -->
+    <!-- A chat's function calls run as an app runs them, over a scripted model; never a package's. -->
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="10.11.0" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.0" />
