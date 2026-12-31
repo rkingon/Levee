@@ -161,6 +161,66 @@ public sealed partial class ReleaseUpgradeTests
     }
 
     /// <summary>
+    /// An app of 0.32.0 with a search as that release installed it (<c>Upgrades/0.32.0/search.sql</c>), its schema upgraded or its
+    /// migration replayed: the app's role finds its rows before and after, and the installation is what a fresh one is.
+    /// </summary>
+    [Theory]
+    [InlineData("declared")]
+    [InlineData("upgraded")]
+    public async Task A_0_32_0_installation_with_a_search_replayed_or_upgraded_answers_throughout_and_is_what_a_fresh_one_is(string by)
+    {
+        using var db = new ContactsDb(new DbContextOptionsBuilder<ContactsDb>().UseNpgsql("Host=localhost").Options);
+        var model = db.GetService<IDesignTimeModel>().Model;
+        var tables = $"""
+            {SearchTests.Migration(null, db)}
+            {LeveeSchema.Isolation("contacts", "Tenant")}
+            {LeveeSchema.Isolation("contact_cards", "Tenant")}
+            """;
+        const string Rows = """
+            begin;
+            select set_config('levee.platform', 'on', true);
+            insert into contacts ("Id", "Tenant", "Name", "Active") select gen_random_uuid(), 't' || (g % 3), 'Earlier Person' || g, true from generate_series(1, 300) g;
+            commit;
+            """;
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.32.0");
+        var installed = await InstalledAsync("searchshipped",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct), await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(installed, tables + Rows + await File.ReadAllTextAsync(Path.Combine(upgrades, "search.sql"), Ct)
+            + await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(installed).Database }.ConnectionString;
+        async Task SearchesAsync()
+        {
+            await using var connection = new NpgsqlConnection(app);
+            await connection.OpenAsync(Ct);
+            await using var tx = await connection.BeginTransactionAsync(Ct);
+            await using var search = new NpgsqlCommand("""
+                select set_config('levee.scope', 't1', true),
+                  (select count(*) from levee_search_uuid('contacts', 'earlir', 1000, 'none')),
+                  (select count(*) from levee_search_uuid('contacts', 'earlir', 1000, 'forgiven'))
+                """, connection, tx);
+            await using var reader = await search.ExecuteReaderAsync(Ct);
+            Assert.True(await reader.ReadAsync(Ct));
+            Assert.Equal((0L, 100L), (reader.GetInt64(1), reader.GetInt64(2)));
+        }
+        await SearchesAsync();
+        var upgrade = PostgresFixture.SchemaUpgrade + (by == "declared" ? LeveeSchema.DeclaredSearch(model) : "");
+        await OwnerAsync(installed, upgrade);
+        await SearchesAsync();
+        // As the Tool runs them after the migrations.
+        await OwnerAsync(installed, OxbowSql.Create("public"));
+        await OwnerAsync(installed, PostgresFixture.Modules + "\n" + PostgresFixture.Grants + LeveeSchema.FillSearch());
+        await SearchesAsync();
+        Assert.DoesNotContain(await ContactsProblemsAsync(app), p => p.Contains("search", StringComparison.OrdinalIgnoreCase));
+
+        var fresh = await InstalledAsync("searchshippedfresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        await OwnerAsync(fresh, tables + Rows + LeveeSchema.DeclaredSearch(model) + LeveeSchema.FillSearch() + PostgresFixture.Grants);
+        var (made, brought) = (await CatalogAsync(fresh), await CatalogAsync(installed));
+        Assert.Equal("", string.Join("\n", made.Except(brought)));
+        Assert.Equal("", string.Join("\n", brought.Except(made)));
+    }
+
+    /// <summary>
     /// A database holding search as the build before this one installed it (<c>Upgrades/0.32.0-dev/search-capped.sql</c>: the same
     /// signatures, a thousand candidates at most, ties by the lowest key), with more tied rows than a migration fills: its
     /// declaration changed and replayed, the generation that answers while its replacement fills ranks as this release does, ties
