@@ -48,6 +48,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      - run: .github/pull-images.sh "$LEVEE_POSTGRES_IMAGE"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - run: dotnet build Levee.slnx -c Release
       # Each test project whose <LeveeTestLane> is Build; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
       # generated: tests build
@@ -122,6 +125,10 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      # TestingTests starts the two others: an image older than Levee's schema, and the suite's <LeveeDevPostgresImage>.
+      - run: .github/pull-images.sh "$LEVEE_POSTGRES_IMAGE" postgres:15-alpine pgvector/pgvector:pg17
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       # Each test project whose <LeveeTestLane> is Integration; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
       # generated: tests integration
       - run: dotnet build tests/Levee.IntegrationTests -c Release
