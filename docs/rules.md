@@ -4583,6 +4583,53 @@ services.AddLeveeOperations(configuration, o => o.Invitations(i => i
         invite.InvitedBy))));
 ```
 
+## LEVEE213: A stand-in answers as its interface asks
+
+A stand-in of [another Levee platform](providers.md#another-levee-platform) implements the interface Levee generates from
+the client `connect` wrote, a member per operation, each typed by what the operation is asked and answers:
+`StandInAnswer<InvoicesView>? InvoicesFind(InvoicesFind input, StandInRequest request)`. Each member answers nothing unless
+the stand-in writes it, since most of a platform's operations are never called in Development. So an answer written in
+another shape, against an earlier Levee's untyped member or before a rerun of `connect` changed the operation's types,
+would compile as a method of the class's own, the interface's member would still answer nothing, and Development would
+refuse the call it was written for. The rule refuses a public method named as one of the interface's members, answering a
+stand-in's answer and taking its request, that doesn't implement it. An operation the stand-in leaves out stays out.
+
+Wrong: an answer in the untyped shape an earlier interface had.
+
+<!-- snippet: levee213-wrong -->
+```csharp
+// Written against an earlier interface: nothing calls it, so invoices.find answers nothing and Development refuses it.
+public StandInAnswer InvoicesFind(StandInRequest request) =>
+    StandInAnswer.Json(HttpStatusCode.OK, new InvoicesView(request.Body<InvoicesFind>().Id, "ada"));
+```
+<!-- end-snippet -->
+
+Right: the member as the interface asks it, its input read for it from where it travels.
+
+<!-- snippet: platform-standin -->
+```csharp
+// Billing answered in Development as its contract has it, chosen for a run with no code changed:
+// dotnet levee dev --scenario billing=demo. An operation not written here answers nothing, and a call to it is refused.
+[StandIn(typeof(BillingApi), Scenario = "demo")]
+internal sealed class BillingDemo : IBillingApiStandIn
+{
+    public StandInAnswer<InvoicesInvoiceView>? InvoicesRaise(InvoicesRaise input, StandInRequest request) => input.Customer switch
+    {
+        "nobody" => Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer.")),
+        _ => new InvoicesInvoiceView(input.Id, input.Customer, input.Amount, input.Currency, InvoicesState.Paid, new InvoicesCard("4242")),
+    };
+
+    // A list is answered as its contract's interface, which no conversion takes.
+    public StandInAnswer<IReadOnlyList<InvoicesInvoiceView>>? InvoicesList(InvoicesList input, StandInRequest request) =>
+        StandInAnswer<IReadOnlyList<InvoicesInvoiceView>>.Success([]);
+
+    // A subscription's items, then its end; or .ThenFails(error) to end as the platform would with a failure.
+    public StandInItems<SupportMessageView>? SupportWatch(SupportWatch input, StandInRequest request) =>
+        StandInItems<SupportMessageView>.Of(new SupportMessageView(Guid.NewGuid(), "support", $"Hello, {input.Customer}.", DateTimeOffset.UnixEpoch));
+}
+```
+<!-- end-snippet -->
+
 ## LEVEE215: A holder named by the input is the platform's own operation's
 
 A holder (an app's agent, a source, a connection inside a project) holds rows its siblings never reach, and a client's

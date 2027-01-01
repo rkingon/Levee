@@ -1,1 +1,8 @@
 #nullable enable
+Levee.Http.StandInItems<T>
+Levee.Http.StandInItems<T>.ThenFails(Levee.Error! error) -> Levee.Http.StandInItems<T>!
+static Levee.Http.StandInAnswer<T>.Success(T value) -> Levee.Http.StandInAnswer<T>!
+static Levee.Http.StandInItems<T>.Of(params T[]! items) -> Levee.Http.StandInItems<T>!
+static Levee.Http.StandInItems<T>.implicit operator Levee.Http.StandInAnswer!(Levee.Http.StandInItems<T>! items) -> Levee.Http.StandInAnswer!
+static Levee.Http.StandInItems<T>.implicit operator Levee.Http.StandInItems<T>!(Levee.Http.VendorFailure! failure) -> Levee.Http.StandInItems<T>!
+static Levee.Http.StandInRegistry.WatchInput<TInput>(Levee.Http.StandInRequest! request) -> TInput

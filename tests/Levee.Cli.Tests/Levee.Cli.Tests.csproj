@@ -11,6 +11,8 @@
     <ProjectReference Include="../Fixtures/Sample/Sample.Application/Sample.Application.csproj" />
     <!-- Beside the tests, so an Adapter project's sources (a scaffolded adapter's) compile here as its build would. -->
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
+    <!-- A connected platform's keyed write sent from an operation's handler, as the adapter's own tests send one. -->
+    <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <!-- The generator itself, run over the scaffold new writes, so its published catalog is proved to be what its build serves. -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <!-- The cases docs/aggregates.md tabulates, as the integration tests assert them, so the page is checked against the same data. -->

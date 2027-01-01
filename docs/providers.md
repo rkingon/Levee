@@ -1714,8 +1714,10 @@ An action that sends a typed request and reads its 2xx as a record by Levee's re
 an `Acts.Once` send's with its landed read) is answered a value of that record, sent back as a 200 on the provider's
 wire, or a vendor's failure: `Vendor.NotFound()`, `Vendor.RateLimited(wait)`, `Vendor.Timeout()` (no answer: the
 attempt's timeout ends it), `Vendor.Down()`, `Vendor.BadAnswer()` (a 200 the read can't read), `Vendor.Refuses(status,
-record)`, or `Vendor.Recorded()` (below). Any other action (one with its own read, an SDK's call, a stream) is answered as
-the wire carries it, a status and a body, and its own read takes it:
+record)`, or `Vendor.Recorded()` (below). [Another Levee platform's](#another-levee-platform) operation is typed by
+what it's asked too, `StandInAnswer<InvoicesInvoiceView>? InvoicesRaise(InvoicesRaise input, StandInRequest request)`, and
+its subscription answers its items, `StandInItems<T>`. Any other action (one with its own read, an SDK's call, a stream) is
+answered as the wire carries it, a status and a body, and its own read takes it:
 
 <!-- snippet: provider-standin-wire -->
 ```csharp
@@ -1800,7 +1802,8 @@ a vendor is usually `Local`.
 ([LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev)), nor one dropped whose action reads an answer
 ([LEVEE206](rules.md#levee206-drop-is-for-a-provider-that-answers-nothing)), nor `Real` without its `Because`
 ([LEVEE207](rules.md#levee207-development-reaching-the-real-vendor-says-why)); a stand-in missing an action doesn't
-implement its generated interface, and one registered by hand is refused
+implement its generated interface, a platform's answer in another shape than its member is refused
+([LEVEE213](rules.md#levee213-a-stand-in-answers-as-its-interface-asks)), and one registered by hand is refused
 ([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); outside Development a Host handed a run's choices
 doesn't start. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
 Sandbox, Local or Real provider's Development settings.
@@ -2066,9 +2069,43 @@ internal sealed class BillingInvoicing(BillingApi billing) : IInvoicing
   behind, in a request or in an answer.
 - **A type's name** is its own published name less the platform's namespace (`Invoices.State` is `InvoicesState`), so what
   the platform adds later renames nothing the app calls.
-- **In Development** it sends nothing unless `Billing.cs` says otherwise. A stand-in of it answers the operations it
-  writes, `StandInAnswer.Json(HttpStatusCode.OK, <its record>)` or the platform's refusal,
-  `Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer."))`; a call to any other is refused, naming it.
+
+**In Development** it sends nothing unless `Billing.cs` says otherwise. A stand-in of it, declared beside it once
+`Dev = DevUses.Off` is gone or as a scenario a run chooses, answers the operations it writes, each member typed by the
+operation's contract and handed its input, read from where it travels; a call to any other is refused, naming it:
+
+<!-- snippet: platform-standin -->
+```csharp
+// Billing answered in Development as its contract has it, chosen for a run with no code changed:
+// dotnet levee dev --scenario billing=demo. An operation not written here answers nothing, and a call to it is refused.
+[StandIn(typeof(BillingApi), Scenario = "demo")]
+internal sealed class BillingDemo : IBillingApiStandIn
+{
+    public StandInAnswer<InvoicesInvoiceView>? InvoicesRaise(InvoicesRaise input, StandInRequest request) => input.Customer switch
+    {
+        "nobody" => Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer.")),
+        _ => new InvoicesInvoiceView(input.Id, input.Customer, input.Amount, input.Currency, InvoicesState.Paid, new InvoicesCard("4242")),
+    };
+
+    // A list is answered as its contract's interface, which no conversion takes.
+    public StandInAnswer<IReadOnlyList<InvoicesInvoiceView>>? InvoicesList(InvoicesList input, StandInRequest request) =>
+        StandInAnswer<IReadOnlyList<InvoicesInvoiceView>>.Success([]);
+
+    // A subscription's items, then its end; or .ThenFails(error) to end as the platform would with a failure.
+    public StandInItems<SupportMessageView>? SupportWatch(SupportWatch input, StandInRequest request) =>
+        StandInItems<SupportMessageView>.Of(new SupportMessageView(Guid.NewGuid(), "support", $"Hello, {input.Customer}.", DateTimeOffset.UnixEpoch));
+}
+```
+<!-- end-snippet -->
+
+A member answers a value of its result, the platform's refusal as it would say it (`Vendor.Refuses(error)`), or `null`,
+nothing. A null the contract takes is `StandInAnswer<InvoicesInvoiceView?>.Success(null)`, a list or a map is `Success` of
+its interface, and `Unit.Value` is written as the platform writes it. A choice's case is written as the choice, so it's
+read back as the case it was. A subscription answers its items, `StandInItems<T>.Of(...)`, then its end, or
+`.ThenFails(error)` for the failure it would end with, or `Vendor.Refuses(error)`, refused before it opens. An action of
+the app's own on the client keeps the wire's form (`StandInAnswer`). An answer in another shape than its member, written
+against an earlier Levee or before a rerun of `connect` changed a type, fails the build
+([LEVEE213](rules.md#levee213-a-stand-in-answers-as-its-interface-asks)).
 
 A platform whose Levee doesn't serve `/ops/catalog` yet is connected from its committed file, which says nothing of what the
 client was granted, so say it: `--catalog <its catalog.json> --access invoices --access support`. Giving `--url` again

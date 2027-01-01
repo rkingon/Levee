@@ -3877,8 +3877,9 @@ there to write it with.
 - `static Json<TRecord>(System.Net.HttpStatusCode status, TRecord record) -> Levee.Http.StandInAnswer!`
 - `static implicit operator Levee.Http.StandInAnswer!(Levee.Http.VendorFailure! failure) -> Levee.Http.StandInAnswer!`
 
-**`Levee.Http.StandInAnswer<T>`**: A stand-in's answer to an action that sends a typed request and reads its 2xx as `T`: a value, sent as the vendor's 200 on the provider's wire (`Unit`, none), or a vendor's failure.
+**`Levee.Http.StandInAnswer<T>`**: A stand-in's answer to an action whose answer Levee reads as `T` (a vendor's `SendAsync<T>(request, ct)`, another Levee platform's `reply.Answer<T>()`): a value, sent as the 200 the action reads (a vendor's `Unit` with no body), or a vendor's failure. A value its conversion can't take (a list typed as its interface, a platform's null) is `StandInAnswer.Success`'s.
 
+- `static Success(T value) -> Levee.Http.StandInAnswer<T>!`: `value` as the answer, null included where the platform's contract takes one: `StandInAnswer<InvoicesView?>.Success(null)`. A member that answers `null` itself answers nothing.
 - `static implicit operator Levee.Http.StandInAnswer!(Levee.Http.StandInAnswer<T>! answer) -> Levee.Http.StandInAnswer!`
 - `static implicit operator Levee.Http.StandInAnswer<T>!(Levee.Http.VendorFailure! failure) -> Levee.Http.StandInAnswer<T>!`
 - `static implicit operator Levee.Http.StandInAnswer<T>!(T value) -> Levee.Http.StandInAnswer<T>!`
@@ -3889,9 +3890,17 @@ there to write it with.
 - `Scenario { get; set; } -> string?`: The scenario it answers as, chosen per run; unset, the provider's stand-in every run uses unless one is chosen.
 - `StandInAttribute(System.Type! provider) -> void`
 
+**`Levee.Http.StandInItems<T>`**: A stand-in's answer to another Levee platform's subscription (`reply.Items<T>()`): its items, then its end or the failure it ended with, written as the platform writes them; or its refusal before it opened (`Vendor.Refuses(error)`).
+
+- `static Of(params T[]! items) -> Levee.Http.StandInItems<T>!`: `items`, in order, then the subscription's end.
+- `ThenFails(Levee.Error! error) -> Levee.Http.StandInItems<T>!`: The same items, then `error` as the platform would end with it, in place of its end.
+- `static implicit operator Levee.Http.StandInAnswer!(Levee.Http.StandInItems<T>! items) -> Levee.Http.StandInAnswer!`
+- `static implicit operator Levee.Http.StandInItems<T>!(Levee.Http.VendorFailure! failure) -> Levee.Http.StandInItems<T>!`
+
 **`Levee.Http.StandInRegistry`**: Generated: a project's stand-ins, registered by its generated registration. Never called by hand (LEVEE020).
 
 - `static Add<TClient>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Type! standIn, string? scenario, System.Func<object!, string!, Levee.Http.StandInRequest!, Levee.Http.StandInAnswer?>! answer) -> void`
+- `static WatchInput<TInput>(Levee.Http.StandInRequest! request) -> TInput`
 
 **`Levee.Http.StandInRequest`**: What a stand-in is asked: the request its action sent, as it reached the wire, its credentials left out (no header is shown, and a credential's place in the path reads `{credential}`).
 

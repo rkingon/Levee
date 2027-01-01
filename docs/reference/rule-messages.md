@@ -222,6 +222,10 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
+… reads what a platform's subscription was asked with by hand, which the generated dispatch reads for its stand-in's member. Fix: take it as the member's input parameter, as its generated interface declares it: <YourInput> input, StandInRequest request
+```
+
+```text wrap
 …: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher
 ```
 
@@ -1211,6 +1215,12 @@ This LeveePostgresOptions installs the app's modules (Modules) where Levee.Event
 
 ```text wrap
 The app composes Levee.Invitations, whose staff's levee.invitations.invite invites to an organization, and declares Deliver (…) for a partition's invitations alone: an organization's invitation would be made and never sent, so the Host refuses to start. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: .DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))
+```
+
+## LEVEE213: A stand-in answers as its interface asks
+
+```text wrap
+… answers nothing: … asks …, which it doesn't implement, so that member answers no one and Development refuses the call. Fix: answer it as … asks, public … => <YourAnswer>;
 ```
 
 ## LEVEE215: A holder named by the input is the platform's own operation's

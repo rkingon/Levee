@@ -524,9 +524,13 @@ internal sealed partial class ProviderDev
                 : Answered(failure.Status, failure.Record is null ? null : JsonSerializer.SerializeToUtf8Bytes(failure.Record, failure.RecordType!, call.Provider.Wire),
                     failure.Record is null ? null : "application/json", failure.RetryAfter, request);
         }
-        if (answer.Record is { } record)
+        if (answer.Typed && answer.RecordType == typeof(Unit) && !call.Provider.Platform)
         {
-            return Answered(answer.Status, JsonSerializer.SerializeToUtf8Bytes(record, answer.RecordType!, call.Provider.Wire), "application/json", null, request);
+            return Answered(answer.Status, null, null, null, request);
+        }
+        if (answer.RecordType is { } type)
+        {
+            return Answered(answer.Status, JsonSerializer.SerializeToUtf8Bytes(answer.Record, type, call.Provider.Wire), "application/json", null, request);
         }
         return Answered(answer.Status, answer.Bytes, answer.ContentType, null, request);
     }
