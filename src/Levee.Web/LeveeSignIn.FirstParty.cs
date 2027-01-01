@@ -161,7 +161,7 @@ public static partial class LeveeSignIn
                 LogFirstPartyUnavailable(log, asked.Status, "an answer the web couldn't read");
                 return Error.Unavailable(LeveeErrors.SignInUnavailable, "The code couldn't be checked just now: try again.");
             case { Error: "invalid_code" }:
-                return Error.Validation(LeveeErrors.SignInCodeWrong, "That isn't the code we sent.");
+                return Error.Validation(LeveeErrors.SignInCodeWrong, "That code wasn't confirmed: check it, or send a new one.");
             // Spent for good: no wait makes this challenge's code work again, only a new one.
             case { Error: "too_many_attempts" }:
                 return Error.Validation(LeveeErrors.SignInCodeExpired, "That code's tries are spent: send a new one.");

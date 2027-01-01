@@ -151,11 +151,11 @@ public sealed class IdentityModuleTests : IDisposable
 
         services.AddLeveeIdentity(configuration, environment, o => o.SignIn
             .EmailCodes(code => new SendEmailCode(code.Address, code.Code))
-            .SmsCodes(code => new SendTextCode(code.Address, code.Code)));
+            .SmsCodes(ask => new AskVendorCode(ask.Id, ask.Address), tried => new CheckVendorCode(tried.Address, tried.Reference, tried.Code)));
 
         var codes = new CodeBearingOperations(services.Select(d => d.ImplementationInstance).OfType<CodeBearingOperation>());
         Assert.True(codes.Bears(typeof(SendEmailCode)));
-        Assert.True(codes.Bears(typeof(SendTextCode)));
+        Assert.True(codes.Bears(typeof(AskVendorCode)));
         Assert.Contains(services, d => d.ImplementationInstance is IdentityComposedAtStart);
         using var provider = new ServiceCollection().BuildServiceProvider();
         var problems = await IdentityComposedAtStart.Instance.ProblemsAsync(provider, TestContext.Current.CancellationToken);

@@ -290,6 +290,7 @@ Levee.LeveeHealthChecks
 Levee.LeveeHealthChecks.Timeout
 Levee.LeveeHealthChecks.Unique(System.Collections.Generic.IEnumerable<string>, string)
 Levee.LeveeJson.Redact(object, System.Type, System.Text.Json.JsonSerializerOptions)
+Levee.LeveeJson.WithoutSecrets(object, System.Type)
 Levee.LeveeModule.Name
 Levee.LeveeOptions.Leads
 Levee.LeveePaths.LeveePaths()

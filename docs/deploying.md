@@ -1134,7 +1134,7 @@ starts on 0.12.
   while a replica that opens the record can give the guest back. With Levee.Identity, a sign-in code's key is sealed
   under it too, so every replica names the same application name, `services.AddDataProtection().SetApplicationName("<your-app>")`
   beside the shared ring: a Host under another name (or a ring of its own) can't open a code another Host sent and answers
-  the right one as wrong, a first-party check `invalid_code` ("That isn't the code sent"), counted among the challenge's
+  the right one as wrong, a first-party check `invalid_code` ("The code wasn't confirmed"), counted among the challenge's
   tries, never the account's lockout; the provider's Code page that the code didn't sign in. Each such try at a code it
   can't open logs a Warning naming the fix. A browser whose code's page another Host's ring sealed shows the code's
   sign-in ended before any code is tried, and logs nothing.

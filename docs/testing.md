@@ -54,6 +54,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>Acme Texts' wire, faked: the sign-in codes texted to a phone, read by the funnel's test.</summary>
     public VendorWire Texts { get; private set; } = null!;
 
+    /// <summary>Acme Verify's wire, faked: the codes it makes and checks.</summary>
+    public VendorWire Verify { get; private set; } = null!;
+
     /// <summary>Tenants' endpoints' wire, faked, and what their hosts resolve to, as each send's connection would vet it.</summary>
     public VendorWire Webhooks { get; private set; } = null!;
 
@@ -155,7 +158,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             host.UseSetting("Events:Directory", _events.FullName);
             // A secret no committed file holds: the test sets it as a deployment's environment does.
-            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeMail:Key", "test-mail-key").UseSetting("AcmeTexts:Key", "test-texts-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret").UseSetting("AcmeAgentDrive:ClientSecret", "test-secret").UseSetting("Billing:ClientSecret", "test-secret");
+            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeMail:Key", "test-mail-key").UseSetting("AcmeTexts:Key", "test-texts-key").UseSetting("AcmeVerify:Key", "test-verify-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret").UseSetting("AcmeAgentDrive:ClientSecret", "test-secret").UseSetting("Billing:ClientSecret", "test-secret");
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
             // written here to the output of the test whose call logged it.
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
@@ -165,6 +168,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 services.AddLeveeTestOperations();
                 Mail = services.AddLeveeVendorWire("acme_mail");
                 Texts = services.AddLeveeVendorWire("acme_texts");
+                Verify = services.AddLeveeVendorWire("acme_verify");
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
                 Outbound = services.AddLeveeVendorWire("levee_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");

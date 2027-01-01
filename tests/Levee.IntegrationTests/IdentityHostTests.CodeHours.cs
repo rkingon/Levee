@@ -169,16 +169,16 @@ public sealed partial class IdentityHostTests
         var address = Address();
 
         var issued = (await issuing.IssueAsync(CodeChannel.Email, address, CodePurpose.SignIn, null, 5, 20, Ct)).Code!;
-        var tried = await elsewhere.RedeemAsync(issued.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, issued.Code.Code, Ct);
+        var tried = await elsewhere.RedeemAsync(issued.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, issued.Code!, Ct);
         var said = logs.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message).ToList();
-        var opened = await issuing.RedeemAsync(issued.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, issued.Code.Code, Ct);
+        var opened = await issuing.RedeemAsync(issued.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, issued.Code!, Ct);
 
         Assert.Equal(Redeemed.NoLiveCode, tried);
         var warning = Assert.Single(said);
         Assert.Contains("SetApplicationName", warning, StringComparison.Ordinal);
         Assert.Contains("Fix:", warning, StringComparison.Ordinal);
         Assert.DoesNotContain(address, warning, StringComparison.Ordinal);
-        Assert.DoesNotContain(issued.Code.Code, warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(issued.Code!, warning, StringComparison.Ordinal);
         // The Host that sealed it still opens it: the other's try was counted, nothing spent.
         Assert.Equal(Redeemed.Yes, opened);
     }
@@ -243,8 +243,8 @@ public sealed partial class IdentityHostTests
             var first = await IssueAsync(address, earlier, null);
             var second = await IssueAsync(address, later, await StampAsync(first.Challenge));
             var host = At(redeemer);
-            var laterTried = await host.RedeemAsync(second.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, second.Code.Code, Ct);
-            var earlierTried = await host.RedeemAsync(first.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, first.Code.Code, Ct);
+            var laterTried = await host.RedeemAsync(second.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, second.Code!, Ct);
+            var earlierTried = await host.RedeemAsync(first.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, first.Code!, Ct);
 
             Assert.Equal((earlierLive, laterLive), (earlierTried == Redeemed.Yes, laterTried == Redeemed.Yes));
         }
@@ -254,10 +254,10 @@ public sealed partial class IdentityHostTests
     public async Task A_Host_on_a_sign_in_store_missing_its_last_migration_refuses_to_start_and_one_on_a_newer_store_starts()
     {
         var unmigrated = await DatabaseAsync();
-        // As the store is where the Tool stopped one migration short: its tables there, the last one's not.
+        // As the store is where the Tool stopped one migration short: its tables there, the last one's column not.
         await OwnerAsync(unmigrated, """
-            drop table identity.levee_staff_choices;
-            delete from identity.levee_identity_users_migrations where "MigrationId" = '20261228000000_StaffChoices';
+            alter table identity.levee_sign_in_codes drop column reference;
+            delete from identity.levee_identity_users_migrations where "MigrationId" = '20261231000000_VendorCodes';
             """);
         var newer = await DatabaseAsync();
         // A later release's: more than this one knows of, what it needs still there.
@@ -271,7 +271,7 @@ public sealed partial class IdentityHostTests
         await using var started = await HostAsync(newer);
         var unreached = await Record.ExceptionAsync(() => HostAsync(newer, settings: new Dictionary<string, string?> { ["Postgres:Logins:identity:Password"] = "wrong" }));
 
-        Assert.Contains("20261228000000_StaffChoices", (refused as InvalidOperationException)?.Message, StringComparison.Ordinal);
+        Assert.Contains("20261231000000_VendorCodes", (refused as InvalidOperationException)?.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: run the Tool", refused!.Message, StringComparison.Ordinal);
         Assert.Contains("Sign-in's store couldn't be checked", (unreached as InvalidOperationException)?.Message, StringComparison.Ordinal);
     }

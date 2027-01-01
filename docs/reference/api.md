@@ -1809,6 +1809,12 @@ there to write it with.
 - `Refused = 0 -> Levee.SignInAs`: Not into this client: the default, so an answer the handler never set refuses.
 - `Staff = 2 -> Levee.SignInAs`: The platform's own staff (`Caller.Staff`), granted by the access policy, holding no membership.
 
+**`Levee.SignInCodeVerdict`**: What the app answers for a code its vendor made and checks (Levee.Identity's `o.SignIn.EmailCodes(send, check)`, `SmsCodes(send, check)`). Where the vendor couldn't be asked, answer its failure instead: no verdict, so no guess is counted against the account.
+
+- `Expired = 2 -> Levee.SignInCodeVerdict`: No code of the vendor's is live for the reference (expired, used, or out of the vendor's own tries): no one's guess to count.
+- `Right = 1 -> Levee.SignInCodeVerdict`: The code the vendor sent for exactly the reference asked about.
+- `Wrong = 0 -> Levee.SignInCodeVerdict`: Not the code: counted towards the lockout of the account holding the address. The default, so an answer the handler never set refuses.
+
 **`Levee.SignedInAttribute`**: On an app's principal record: which caller Levee's identity provider signs in it stands for, so the mapping from a token's claims to it is generated (`LeveeSignIn.Principal`, in `Levee.Generated`, where the records are), never written by hand. One record per kind, in Composition or the Host (LEVEE044).
 
 - `Caller { get; } -> Levee.Caller`
@@ -2377,6 +2383,7 @@ there to write it with.
 - `Refused { get; } -> bool`: The address can't sign in here, or no code was sent for this visitor's count and there's no earlier code to enter: `CodeState.Error` says why, and `CodeState.SignIn` is the way on.
 - `SendAgain { get; } -> Levee.Web.PostTarget?`: A new code to the same address, a button alone; null where none is sent from here (a second factor's).
 - `SignIn { get; } -> string!`: Back to sign-in, where the person was going.
+- `SixDigits { get; } -> bool`: The code is one Levee made, six digits, so its input may say so; false where its form is its maker's: the app's vendor's (`o.SignIn.SmsCodes(send, check)`, at most 32 characters) or an authenticator's (`CodeState.Authenticator`).
 - `Verify { get; } -> Levee.Web.PostTarget?`: The code: an input named `Code`. Null where there's no code to enter.
 
 **`Levee.Identity.ConsentForm`**: One of the member's consents.
@@ -2789,6 +2796,21 @@ there to write it with.
 - `Expires { get; init; } -> System.DateTimeOffset`
 - `SignInCode(string! Address, string! Code, System.DateTimeOffset Expires) -> void`
 
+**`Levee.Identity.SignInCodeAsk`**: A code for the app's vendor to make and send: to whom (an email or a phone number, as sign-in keeps it), and when Levee stops honoring it, whatever the vendor's own time. `SignInCodeAsk.Id` names this send alone, so it's the send's idempotency key.
+
+- `Address { get; init; } -> string!`
+- `Expires { get; init; } -> System.DateTimeOffset`
+- `Id { get; init; } -> System.Guid`
+- `SignInCodeAsk(System.Guid Id, string! Address, System.DateTimeOffset Expires) -> void`
+
+**`Levee.Identity.SignInCodeTry`**: A code a person typed, for the app's vendor to judge: sent to `SignInCodeTry.Address` under the vendor's `SignInCodeTry.Reference`, which is what's asked about, never the address alone: a vendor may hold another code for it. `SignInCodeTry.Id` names this try alone. `SignInCodeTry.Code` is as typed, its ends trimmed.
+
+- `Address { get; init; } -> string!`
+- `Code { get; init; } -> string!`
+- `Id { get; init; } -> System.Guid`
+- `Reference { get; init; } -> string!`
+- `SignInCodeTry(System.Guid Id, string! Address, string! Reference, string! Code) -> void`
+
 **`Levee.Identity.SignInMethods`**: How the app's people sign in, each method declared, none assumed: Levee composes only what's declared (its pages, its token providers, what it writes), so a method left out has no page, no endpoint and nothing stored. An app that declares no password stores no password's hash.
 
 - `AdmitsClients<TOperation>(System.Func<Levee.Identity.ClientAttempt!, TOperation>! admit) -> Levee.Identity.SignInMethods!`
@@ -2797,6 +2819,7 @@ there to write it with.
 - `CodesPerClientPerHour { get; set; } -> int`: How many codes one client address may ask for in an hour, whatever addresses it names.
 - `Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!`
 - `EmailCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
+- `EmailCodes<TSend, TCheck>(System.Func<Levee.Identity.SignInCodeAsk!, TSend>! send, System.Func<Levee.Identity.SignInCodeTry!, TCheck>! check) -> Levee.Identity.SignInMethods!`
 - `EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!`: Trusts the external login `scheme` to vouch for an email (`IVerifiedAddresses`) that an invitation and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds, signs into or links an account, since only a code confirms one. `email` reads the provider's last answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked each time the addresses are read, so trust withdrawn or narrowed holds at once, and what the provider says is learned at each sign-in with the login.
 - `EmailVouchedBy<TOperation>(System.Func<string!, System.Security.Claims.ClaimsPrincipal!, string?>! email, System.Func<string!, string!, TOperation>! trusts) -> Levee.Identity.SignInMethods!`
 - `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins, each scheme added on sign-in's authentication (`host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.AddGoogle())`), each offered on the sign-in page.
@@ -2816,6 +2839,7 @@ there to write it with.
 - `SecondFactorBy(string! tokenProvider) -> Levee.Identity.SignInMethods!`: A password's second factor (`SignInMethods.Passwords` with `secondFactor: true`) is the code `tokenProvider` makes, for an account that has enrolled it: Identity's own authenticator app (`TokenOptions.DefaultAuthenticatorProvider`, which Levee registers), or the app's own `IUserTwoFactorTokenProvider<IdentityUser>` mapped under that name on `o.Identity`'s `Tokens.ProviderMap`. An account that has enrolled it is asked for it after the password, and only for it; one that hasn't is sent the declared code, and with none declared its password doesn't sign it in. Enrolling (the shared key, its QR code, recovery) is the app's own page in the Host.
 - `SignsOut<TOperation>(System.Func<Levee.Identity.SessionEnded!, TOperation>! signedOut) -> Levee.Identity.SignInMethods!`
 - `SmsCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
+- `SmsCodes<TSend, TCheck>(System.Func<Levee.Identity.SignInCodeAsk!, TSend>! send, System.Func<Levee.Identity.SignInCodeTry!, TCheck>! check) -> Levee.Identity.SignInMethods!`
 
 **`Levee.Identity.SignedOutState`**: Where a sign-out that named nowhere to return lands: the person is signed out, and may close the page.
 

@@ -280,7 +280,22 @@ public sealed class SignInMethods
     public SignInMethods EmailCodes<TOperation>(Func<SignInCode, TOperation> send) where TOperation : IOperation<Unit>
     {
         ArgumentNullException.ThrowIfNull(send);
-        Email = new(typeof(TOperation), code => send(code));
+        Email = new LeveeCodes(typeof(TOperation), code => send(code));
+        return this;
+    }
+
+    /// <summary>
+    /// A code sent by email that the app's vendor makes and checks (a verification service such as Twilio Verify, or the app's
+    /// own): <paramref name="send"/> makes the app's operation that has the vendor send one and answers the vendor's reference to
+    /// it, and <paramref name="check"/> the one that asks the vendor about that exact reference and what the person typed. Both are
+    /// internal and unscoped, sent by Levee as the system, the typed code a <c>[property: Secret]</c>. What's around the code stays
+    /// Levee's: its hour's counts, ten minutes, five tries, single use, lockout, the browser it's redeemed in and the account it
+    /// signs into.
+    /// </summary>
+    public SignInMethods EmailCodes<TSend, TCheck>(Func<SignInCodeAsk, TSend> send, Func<SignInCodeTry, TCheck> check)
+        where TSend : IOperation<string> where TCheck : IOperation<SignInCodeVerdict>
+    {
+        Email = ByVendor(send, check);
         return this;
     }
 
@@ -288,8 +303,27 @@ public sealed class SignInMethods
     public SignInMethods SmsCodes<TOperation>(Func<SignInCode, TOperation> send) where TOperation : IOperation<Unit>
     {
         ArgumentNullException.ThrowIfNull(send);
-        Sms = new(typeof(TOperation), code => send(code));
+        Sms = new LeveeCodes(typeof(TOperation), code => send(code));
         return this;
+    }
+
+    /// <summary>
+    /// A code sent to a phone number that the app's vendor makes and checks, as <see cref="EmailCodes{TSend, TCheck}"/> is: by text, or
+    /// however the vendor reaches one.
+    /// </summary>
+    public SignInMethods SmsCodes<TSend, TCheck>(Func<SignInCodeAsk, TSend> send, Func<SignInCodeTry, TCheck> check)
+        where TSend : IOperation<string> where TCheck : IOperation<SignInCodeVerdict>
+    {
+        Sms = ByVendor(send, check);
+        return this;
+    }
+
+    private static VendorCodes ByVendor<TSend, TCheck>(Func<SignInCodeAsk, TSend> send, Func<SignInCodeTry, TCheck> check)
+        where TSend : IOperation<string> where TCheck : IOperation<SignInCodeVerdict>
+    {
+        ArgumentNullException.ThrowIfNull(send);
+        ArgumentNullException.ThrowIfNull(check);
+        return new(typeof(TSend), ask => send(ask), typeof(TCheck), tried => check(tried));
     }
 
     /// <summary>
@@ -408,7 +442,26 @@ public sealed class SignInMethods
 
     internal sealed record SuppliedVouch(Type Operation, Func<string, ClaimsPrincipal, string?> Email, Func<string, string, IOperation<bool>> Make);
 
-    internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
+    /// <summary>How a channel's codes are declared: <paramref name="Operation"/> sends one.</summary>
+    internal abstract record CodeDelivery(Type Operation);
+
+    /// <summary>Codes Levee makes and checks, the app's operation delivering each.</summary>
+    internal sealed record LeveeCodes(Type Operation, Func<SignInCode, IOperation<Unit>> Make) : CodeDelivery(Operation);
+
+    /// <summary>Codes the app's vendor makes and checks.</summary>
+    internal sealed record VendorCodes(Type Operation, Func<SignInCodeAsk, IOperation<string>> Ask, Type Check, Func<SignInCodeTry, IOperation<SignInCodeVerdict>> Try)
+        : CodeDelivery(Operation);
+
+    /// <summary>Whether the app's vendor makes and checks <paramref name="channel"/>'s codes.</summary>
+    internal bool Vendors(CodeChannel channel) => Delivery(channel) is VendorCodes;
+
+    /// <summary>How <paramref name="channel"/>'s codes are declared; null where they aren't.</summary>
+    internal CodeDelivery? Delivery(CodeChannel channel) => channel switch
+    {
+        CodeChannel.Email => Email,
+        CodeChannel.Sms => Sms,
+        _ => null,
+    };
 
     internal sealed record SignOutTeller(Type Operation, Func<SessionEnded, IOperation<Unit>> Make);
 
@@ -430,6 +483,27 @@ public sealed record SessionEnded(string Subject, string Session);
 
 /// <summary>A code to send: to whom (an email or a phone number, as given), the code, and when it stops being honored.</summary>
 public sealed record SignInCode(string Address, string Code, DateTimeOffset Expires);
+
+/// <summary>
+/// A code for the app's vendor to make and send: to whom (an email or a phone number, as sign-in keeps it), and when Levee stops
+/// honoring it, whatever the vendor's own time. <see cref="Id"/> names this send alone, so it's the send's idempotency key.
+/// </summary>
+[Brief("Sign-in codes a vendor makes and checks (Twilio Verify, an OTP service)",
+    Shape = "o.SignIn.SmsCodes(ask => new <YourSend>(ask.Id, ask.Address), tried => new <YourCheck>(tried.Id, tried.Reference, tried.Code)), EmailCodes the same: the send an internal, unscoped IOperation<string> answering the vendor's reference, the check an IOperation<SignInCodeVerdict> with the code [Secret], both through the app's port. Never a code page or an endpoint of the app's own.",
+    Index = "`o.SignIn.SmsCodes(ask => ..., tried => ...)`, `EmailCodes` the same: the send answers the vendor's reference, the check a `SignInCodeVerdict`",
+    Doc = "docs/sign-in.md#A code its vendor makes and checks")]
+public sealed record SignInCodeAsk(Guid Id, string Address, DateTimeOffset Expires);
+
+/// <summary>
+/// A code a person typed, for the app's vendor to judge: sent to <see cref="Address"/> under the vendor's <see cref="Reference"/>,
+/// which is what's asked about, never the address alone: a vendor may hold another code for it. <see cref="Id"/> names this try
+/// alone. <see cref="Code"/> is as typed, its ends trimmed.
+/// </summary>
+public sealed record SignInCodeTry(Guid Id, string Address, string Reference, string Code)
+{
+    // Never the code, which a log line or an exception's message would carry, nor whose it is.
+    public override string ToString() => $"{nameof(SignInCodeTry)} {{ Id = {Id}, Reference = {Reference} }}";
+}
 
 /// <summary>
 /// A guest becoming a member: <see cref="Partition"/> is the guest's own (its subject), where the operation runs;

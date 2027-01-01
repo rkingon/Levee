@@ -1,1 +1,5 @@
 #nullable enable
+Levee.SignInCodeVerdict
+Levee.SignInCodeVerdict.Expired = 2 -> Levee.SignInCodeVerdict
+Levee.SignInCodeVerdict.Right = 1 -> Levee.SignInCodeVerdict
+Levee.SignInCodeVerdict.Wrong = 0 -> Levee.SignInCodeVerdict

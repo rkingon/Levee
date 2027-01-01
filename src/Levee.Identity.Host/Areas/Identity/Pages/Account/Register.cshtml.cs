@@ -78,7 +78,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         if (channel is { } send)
         {
             var issue = await codes.IssueAsync(send, address!, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
-                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, methods.Vendors(send));
             if (issue.VisitorRefused)
             {
                 // No code will come to confirm it, so the registration has nothing to wait on.
@@ -91,7 +91,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             new CodeFlow(send, address!, CodePurpose.SignIn, challenge, ReturnUrl, user.Id).Keep(HttpContext);
             if (issued is not null)
             {
-                await deliveries.SendAsync(send, issued.Code, ct);
+                await deliveries.SendAsync(send, issued, ct);
             }
             return RedirectToPage("Code", new { flow = challenge });
         }

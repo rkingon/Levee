@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,13 +33,90 @@ internal static class SignInCaller
 
 /// <summary>
 /// Sends a code through the app's own operation, as the system: never with the code anywhere the audit keeps it whole. A send
-/// that fails is logged and answered as one that didn't, so the page says the same either way.
+/// that fails is logged and answered as one that didn't, so the page says the same either way. Where the app's vendor makes the
+/// code, it's asked to send one, and asked again about what a person typed.
 /// </summary>
-internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher dispatcher, ILogger<CodeDeliveries> log)
+internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher dispatcher, SignInCodeStore codes, ILogger<CodeDeliveries> log)
 {
-    public async Task SendAsync(CodeChannel channel, SignInCode code, CancellationToken ct)
+    /// <summary>How long a vendor is waited for: its answer is kept whether or not the browser still waits, so never forever.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    private const int LongestReference = 512;
+
+    public Task SendAsync(CodeChannel channel, IssuedCode issued, CancellationToken ct) => methods.Delivery(channel) switch
     {
-        var delivery = (channel == CodeChannel.Email ? methods.Email : methods.Sms) ?? throw new InvalidOperationException($"No {channel} code is declared.");
+        SignInMethods.LeveeCodes levees => SendAsync(levees, new SignInCode(issued.Address, issued.Code!, issued.Expires), ct),
+        SignInMethods.VendorCodes vendors => AskAsync(vendors, issued),
+        _ => throw new InvalidOperationException($"No {channel} code is declared."),
+    };
+
+    private async Task AskAsync(SignInMethods.VendorCodes vendors, IssuedCode issued)
+    {
+        using var patience = new CancellationTokenSource(Patience);
+        try
+        {
+            var operation = vendors.Ask(new SignInCodeAsk(issued.Challenge, issued.Address, issued.Expires));
+            if (operation.GetType() != vendors.Operation)
+            {
+                LogUnsent(log, vendors.Operation.Name, $"is made as {operation.GetType().Name}, not the declared {vendors.Operation.Name}");
+                return;
+            }
+            var sent = await dispatcher.SendAsync(operation, SignInCaller.Principal, patience.Token);
+            if (!sent.IsSuccess)
+            {
+                LogFailed(log, vendors.Operation.Name, sent.Error.Code, sent.Error.Message);
+                return;
+            }
+            if (sent.Value is not { Length: <= LongestReference } reference || string.IsNullOrWhiteSpace(reference))
+            {
+                LogUnreferenced(log, vendors.Operation.Name, LongestReference);
+                return;
+            }
+            if (!await codes.AttachAsync(issued.Challenge, issued.Address, reference, CancellationToken.None))
+            {
+                LogReferenceTaken(log, vendors.Operation.Name);
+            }
+        }
+        catch (Exception e)
+        {
+            LogThrew(log, vendors.Operation.Name, e.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// What the app's vendor says of <paramref name="code"/>, typed for the code it holds under <paramref name="reference"/>: null
+    /// where it couldn't be asked, which is logged for the operator and is no one's wrong guess.
+    /// </summary>
+    public async Task<SignInCodeVerdict?> JudgeAsync(SignInMethods.VendorCodes vendors, string address, string reference, string code)
+    {
+        using var patience = new CancellationTokenSource(Patience);
+        try
+        {
+            var tried = new SignInCodeTry(Guid.CreateVersion7(), address, reference, code);
+            var operation = vendors.Try(tried);
+            if (SignInMethodsAtStart.Leaks(vendors, tried, operation) is { } why)
+            {
+                LogUnjudged(log, vendors.Check.Name, why);
+                return null;
+            }
+            var judged = await dispatcher.SendAsync(operation, SignInCaller.Principal, patience.Token);
+            if (!judged.IsSuccess)
+            {
+                // Never its message, which may quote the code back.
+                LogUnjudged(log, vendors.Check.Name, $"answered {judged.Error.Code}");
+                return null;
+            }
+            return judged.Value;
+        }
+        catch (Exception e)
+        {
+            LogUnjudged(log, vendors.Check.Name, $"threw {e.GetType().Name}");
+            return null;
+        }
+    }
+
+    private async Task SendAsync(SignInMethods.LeveeCodes delivery, SignInCode code, CancellationToken ct)
+    {
         try
         {
             var operation = delivery.Make(code);
@@ -65,6 +143,16 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
 
     [LoggerMessage(LogLevel.Error, "A sign-in code's send threw: {Operation} ({Exception}); whether it went is unknown, and it's answered as one sent.")]
     private static partial void LogThrew(ILogger logger, string operation, string exception);
+
+    [LoggerMessage(LogLevel.Error, "A sign-in code's reference wasn't kept, so the code signs no one in: {Operation} answered none, or one past {Longest} characters. "
+        + "Fix: answer the vendor's id of the verification it began, or its failure.")]
+    private static partial void LogUnreferenced(ILogger logger, string operation, int longest);
+
+    [LoggerMessage(LogLevel.Warning, "A sign-in code's reference wasn't kept, so the code signs no one in here: {Operation} answered one a newer code for the address has, or one already used.")]
+    private static partial void LogReferenceTaken(ILogger logger, string operation);
+
+    [LoggerMessage(LogLevel.Error, "A sign-in code wasn't judged, so it signed no one in, and the person was told it wasn't confirmed: {Operation} {Why}.")]
+    private static partial void LogUnjudged(ILogger logger, string operation, string why);
 
     [LoggerMessage(LogLevel.Warning, "A sign-in code's send failed: {Operation} answered {Code}: {Message}")]
     private static partial void LogFailed(ILogger logger, string operation, string code, string message);
@@ -161,10 +249,23 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             {
                 continue;
             }
-            Held(catalog, known, delivery.Operation, $"o.SignIn.{channel}", "an internal operation of no one's scope, Unscoped = true", d => d.Unscoped && !d.Platform);
-            if (Leaks(delivery, "someone@example.test", DateTimeOffset.UnixEpoch, delivery.Make(new("someone@example.test", "000000", DateTimeOffset.UnixEpoch))) is { } why)
+            Held(catalog, known, delivery.Operation, $"o.SignIn.{channel}", "an internal operation of no one's scope, Unscoped = true, never [Cached]",
+                d => d.Unscoped && !d.Platform && d.Cached is null, delivery is SignInMethods.VendorCodes ? typeof(string) : null);
+            if (delivery is SignInMethods.LeveeCodes levees
+                && Leaks(levees, "someone@example.test", DateTimeOffset.UnixEpoch, levees.Make(new("someone@example.test", "000000", DateTimeOffset.UnixEpoch))) is { } why)
             {
                 throw new InvalidOperationException(SignInChecks.CodeUnsealed.Format(delivery.Operation.Name, channel, why));
+            }
+            if (delivery is SignInMethods.VendorCodes vendors)
+            {
+                // Never a kept answer: a code judged once would be judged so again.
+                Held(catalog, known, vendors.Check, $"o.SignIn.{channel}'s check", "an internal operation of no one's scope, Unscoped = true, never [Cached]",
+                    d => d.Unscoped && !d.Platform && d.Cached is null, typeof(SignInCodeVerdict));
+                var tried = new SignInCodeTry(Guid.Empty, "someone@example.test", "reference", "000000");
+                if (Leaks(vendors, tried, vendors.Try(tried)) is { } leak)
+                {
+                    throw new InvalidOperationException(SignInChecks.TryUnsealed.Format(vendors.Check.Name, channel, leak));
+                }
             }
         }
         if (methods.Source is { } source)
@@ -267,7 +368,7 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
     /// Why <paramref name="operation"/> would keep its code where the audit keeps it whole, or null: made again for the same
     /// address with another code, it must read the same to the audit, so the code is in a <c>[Secret]</c> member alone.
     /// </summary>
-    public static string? Leaks(SignInMethods.CodeDelivery delivery, string address, DateTimeOffset expires, IOperation<Unit> operation)
+    public static string? Leaks(SignInMethods.LeveeCodes delivery, string address, DateTimeOffset expires, IOperation<Unit> operation)
     {
         if (operation.GetType() != delivery.Operation)
         {
@@ -279,6 +380,29 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             && LeveeJson.Redact(operation, delivery.Operation) == LeveeJson.Redact(probe, delivery.Operation)
             ? null
             : "keeps the code in a member the audit records whole";
+    }
+
+    /// <summary>
+    /// Why <paramref name="operation"/>, made from <paramref name="tried"/>, isn't one to send the vendor, or null: as
+    /// <see cref="Leaks(SignInMethods.LeveeCodes, string, DateTimeOffset, IOperation{Unit})"/> judges a delivery, and carrying the code
+    /// at all, since one that doesn't asks the vendor nothing.
+    /// </summary>
+    public static string? Leaks(SignInMethods.VendorCodes vendors, SignInCodeTry tried, IOperation<SignInCodeVerdict> operation)
+    {
+        if (operation.GetType() != vendors.Check)
+        {
+            return $"is made as {operation.GetType().Name}, not the declared {vendors.Check.Name}";
+        }
+        var (one, other) = (vendors.Try(tried with { Code = "000000" }), vendors.Try(tried with { Code = "999999" }));
+        if (JsonSerializer.Serialize(one, vendors.Check, LeveeJson.Options) == JsonSerializer.Serialize(other, vendors.Check, LeveeJson.Options))
+        {
+            return "doesn't carry the code a person typed";
+        }
+        // [Secret] and not [Personal], which a job's stored input keeps whole.
+        string? Kept(object made) => LeveeJson.WithoutSecrets(made, vendors.Check)?.GetRawText();
+        return Kept(one) is { } kept && kept == Kept(other) && kept == Kept(operation)
+            ? null
+            : "keeps the code in a member not marked [Secret]";
     }
 }
 
@@ -380,4 +504,8 @@ internal static class SignInChecks
     public static readonly StartupCheck CodeUnsealed = new(Area,
         "{0}, named by o.SignIn.{1}, {2}, so the audit would keep every code it sends. "
         + "Fix: carry the code in one member marked secret, public sealed record {0}(string To, [property: Secret] string Code), and put it nowhere else.");
+
+    public static readonly StartupCheck TryUnsealed = new(Area,
+        "{0}, the check named by o.SignIn.{1}, {2}, so the vendor couldn't be asked about a code without the audit keeping it, or couldn't be asked at all. "
+        + "Fix: carry what the person typed in one member marked secret, public sealed record {0}(string Reference, [property: Secret] string Code), and put it nowhere else.");
 }
