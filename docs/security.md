@@ -1162,8 +1162,9 @@ internal sealed class OwnAccountPolicy : IAccessPolicy
 - **With [guests](sign-in.md#guests), the key isn't the subject.** A guest's partition becomes its person's account, by the
   operation `Guests(...)` names, under the guest's key. The app reads which accounts are a person's with
   `IMemberships.MineAsync`, from an unscoped read, founds one only where there's none, and picks where there are several (a
-  person with an account who was a guest again). The policy grants `member` by kind, to the person, whom the database holds
-  to their memberships, and to the `Guest`, whom the dispatcher holds to its own partition before it signs in.
+  person with an account who was a guest again). The policy grants `member` to the person by kind, whom the database
+  holds to their memberships, and to a `Guest` only where `request.Scope.Partition` is its subject: an unscoped call, that
+  read of accounts among them, is the person's.
 - **Sharing, later,** is more members in the same account, and no row moves: an invitation adds them, and the policy grants
   `member` by kind. `accounts.open` keeps its comparison, or anyone could open the account of a person yet to sign in.
 
