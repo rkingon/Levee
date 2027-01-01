@@ -23,6 +23,7 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
     private readonly Dictionary<Type, DeliveredActions> _declared = declared.GroupBy(d => d.Client).ToDictionary(g => g.Key, g => g.First());
     private readonly Dictionary<(Type, string), DeliveryMapping> _mappings = mappings.ToDictionary(m => (m.Client, m.Method));
     private readonly Lazy<DevSink?> _sink = new(services.GetService<DevSink>);
+    private readonly Lazy<ProviderDev?> _dev = new(services.GetService<ProviderDev>);
     private readonly Lazy<CodeBearingOperations> _codes = new(() => new CodeBearingOperations(services.GetServices<CodeBearingOperation>()));
     private readonly Captures _captured = new(Remembered);
     private readonly ConcurrentDictionary<string, bool> _unrecorded = new(StringComparer.Ordinal);
@@ -124,6 +125,16 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
     {
         if (_sink.Value is not { } sink)
         {
+            // Outside Development nothing collects it: its log is what's kept, its secrets replaced, as a dropped send's is.
+            if (_dev.Value is { Place: StandInPlace.Configured })
+            {
+                if (log.IsEnabled(LogLevel.Information))
+                {
+                    var (path, sent) = (ProviderDev.Shown(call), ProviderDev.DroppedBody(call));
+                    ProviderDevLog.CapturedByConfiguration(log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
+                }
+                return;
+            }
             if (_unrecorded.TryAdd($"{call.Provider.Name} {call.Action.Name}", true))
             {
                 LogUnrecorded(log, call.Provider.Name, call.Action.Name);

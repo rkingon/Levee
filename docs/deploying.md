@@ -1407,6 +1407,26 @@ that's built but never started (a test resolving the dispatcher).
 or its fix throws as it's made, and every problem refuses the start in one refusal, before any hosted service runs.
 **You decide:** what the part can't work without, and the fix each problem names.
 
+## Stand-ins in staging
+
+A staging environment (any name but Development and Production) may answer some providers with their stand-ins and
+reach the real staging API of others: each provider's `Levee:Providers:<name>:Uses` in that environment's configuration,
+`StandIn`, `Real`, `Off` or `Drop`, with an optional `Scenario`
+([outside Development, by configuration](providers.md#outside-development-by-configuration)). A stood-in provider's
+registration needs nothing set there, and a credential configured for one refuses the start:
+
+<!-- snippet: mail-key -->
+```csharp
+// Its key on each send that reaches Acme Mail, none in Development, which captures every one.
+services.AddLeveeProvider<AcmeMailApi>(http => http.BaseAddress = new Uri(configuration["AcmeMail:Url"] ?? "https://mail.acme.example/"),
+        options => configuration.GetSection("AcmeMail:Calls").Bind(options))
+    .AddLeveeKey(ProviderKey.Bearer<AcmeMailKey>(key => key.Key));
+```
+<!-- end-snippet -->
+
+A provider left `Real` is configured as in Production, with its staging credentials. Production itself refuses any
+provider configured other than `Real`, so a setting copied into it stops the rollout rather than standing in a vendor.
+
 ## What holds it
 
 - [LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed): a `[Secret]` setting in any appsettings file is
@@ -1419,6 +1439,8 @@ or its fix throws as it's made, and every problem refuses the start in one refus
 - The Host's composition: a path Levee maps (`o.Paths` on `AddLeveeOperations` and in `host.Identity(o => …)`) that isn't one of
   the Host's own, or that would answer another's requests, is refused, naming the override
   ([startup checks](reference/startup-checks.md)).
+- The providers' configured ways: one a staging Host can't answer by, a credential of a provider Levee answers itself, or
+  any but `Real` in Production refuses the start ([stand-ins in staging](#stand-ins-in-staging)).
 - The Tool's own exit code, which the release's task reads.
 - Each Host's readiness, asked at every probe: a role that doesn't reach the database, a queue its producers can't work
   or sign-in's store out of reach answers 503, and the rollout waits ([a Host's health](#a-hosts-health)).

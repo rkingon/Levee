@@ -1790,8 +1790,9 @@ the development credential the provider's settings give and keeps the answer in 
 
 Where it holds: a Host whose environment is Development, and a pipeline test's Host run as Development
 (`WebApplicationFactory`'s default), which therefore uses the stand-ins; a test that fakes a provider's wire
-(`AddLeveeVendorWire`) has its fake alone, nothing of Development's meeting its sends. Anywhere else every provider reaches
-its vendor, and a Host handed a run's choices refuses to start.
+(`AddLeveeVendorWire`) has its fake alone, nothing of Development's meeting its sends. Outside Development a provider is
+answered as [its configuration](#outside-development-by-configuration) says, its vendor where it says nothing, and a Host
+handed a run's choices refuses to start.
 
 A provider whose sends are authorized by a user's OAuth grant isn't stood in: the grant's refresh would spend a real
 token for a send that never leaves, so `Sandbox`, `Local` or `Real` is its choice, and a stand-in, `Off` or `Drop` is refused
@@ -1805,8 +1806,54 @@ a vendor is usually `Local`.
 implement its generated interface, a platform's answer in another shape than its member is refused
 ([LEVEE213](rules.md#levee213-a-stand-in-answers-as-its-interface-asks)), and one registered by hand is refused
 ([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); outside Development a Host handed a run's choices
-doesn't start. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
+doesn't start, nor one whose configured way it can't answer by, and Production refuses any but `Real`. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
 Sandbox, Local or Real provider's Development settings.
+
+### Outside Development, by configuration
+
+A staging deployment, or a sandbox for a partner's QA, can stand in some providers and reach the real staging API of
+others. Each provider chooses on its own, in configuration: `Levee:Providers:<name>:Uses`, one of `StandIn`, `Real`, `Off`
+or `Drop`, plus `Scenario`, a stand-in scenario it declares. The setting is honored in any environment that's neither
+Development nor Production, whatever the app names it, and unset is `Real`, so an app that configures nothing changes
+nothing:
+
+```json
+{
+  "Levee": {
+    "Providers": {
+      "acme": { "Uses": "StandIn", "Scenario": "rate_limited" },
+      "acme_mail": { "Uses": "StandIn" },
+      "zip_lookup": { "Uses": "Real" }
+    }
+  }
+}
+```
+
+A provider Levee answers itself there (`StandIn`, `Off` or `Drop`) behaves as in Development:
+
+- its key is never read, and no token is fetched for it;
+- a delivery it declares is captured and never sent, logged with what it would have sent, secrets replaced, as a dropped
+  send's is. No collector keeps it: the log is its record.
+
+A provider left `Real` reaches its vendor with its credentials, its deliveries included.
+
+The start is refused, with a `Fix:`, when:
+
+- a configured name is no provider the Host registers;
+- `Uses` isn't one of the four, is `StandIn` for a provider that has no stand-in, or is `Drop` for one with an action
+  that answers something;
+- two providers' names differ only by case, so one section names both;
+- a `Scenario` isn't one the provider declares, or is set without `StandIn`;
+- a credential value is configured for a provider Levee answers itself, in a source Levee registered (its key record, a
+  keyed client's id or secret, the members a projected client reads). The registration stays as it is, so the
+  [mail adapter's](#a-port-and-its-adapters) `AddLeveeKey` starts unchanged with nothing set.
+
+In Production, any `Uses` but `Real`, or any `Scenario`, refuses the start. A Production Host never reads the setting:
+one built and never started still reaches every vendor.
+
+The setting is never read in Development, where each provider's declaration and the run's choices decide. Neither are the
+run's choices (`LEVEE_DEV_PROVIDERS`, `--record`'s recordings) read outside Development, and dev sign-in and the dev
+provider page stay Development's alone. Setting one up is in [deploying](deploying.md#stand-ins-in-staging).
 
 ## Testing an adapter
 

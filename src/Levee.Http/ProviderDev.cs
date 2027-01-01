@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -56,6 +57,43 @@ internal sealed record FakedWire(string Provider);
 internal sealed record DevProviderVariables(Func<string, string?> Read);
 
 /// <summary>
+/// One provider's way by configuration, outside Development and Production: <c>Levee:Providers:&lt;name&gt;:Uses</c>
+/// (<c>StandIn</c>, <c>Real</c>, <c>Off</c> or <c>Drop</c>; unset, <c>Real</c>) and the <c>Scenario</c> its stand-in answers by.
+/// </summary>
+internal sealed record ConfiguredProvider(string Name, string? Uses, string? Scenario)
+{
+    /// <summary>Its way, or null where <see cref="Uses"/> names none, which refuses the start.</summary>
+    public DevWay? Way => Uses switch
+    {
+        null => DevWay.Vendor,
+        _ when string.Equals(Uses, "StandIn", StringComparison.OrdinalIgnoreCase) => DevWay.StandIn,
+        _ when string.Equals(Uses, "Real", StringComparison.OrdinalIgnoreCase) => DevWay.Vendor,
+        _ when string.Equals(Uses, "Off", StringComparison.OrdinalIgnoreCase) => DevWay.Off,
+        _ when string.Equals(Uses, "Drop", StringComparison.OrdinalIgnoreCase) => DevWay.Drop,
+        _ => null,
+    };
+}
+
+/// <summary>Every provider's way by configuration (<c>Levee:Providers</c>), by name as configuration reads keys: case aside.</summary>
+internal sealed class ConfiguredProviders(IReadOnlyDictionary<string, ConfiguredProvider> all)
+{
+    public const string Section = "Levee:Providers";
+
+    public static readonly ConfiguredProviders None = new(new Dictionary<string, ConfiguredProvider>());
+
+    public IReadOnlyDictionary<string, ConfiguredProvider> All => all;
+
+    public ConfiguredProvider? Of(string name) => all.GetValueOrDefault(name);
+
+    public static ConfiguredProviders Read(IConfiguration? configuration) =>
+        configuration is null ? None
+        : new(configuration.GetSection(Section).GetChildren().ToDictionary(c => c.Key,
+            c => new ConfiguredProvider(c.Key, Text(c["Uses"]), Text(c["Scenario"])), StringComparer.OrdinalIgnoreCase));
+
+    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}
+
+/// <summary>
 /// What Development does with a provider's sends at the transport's edge: answers them itself (its stand-in, as the vendor
 /// down, or as sent), sends them through and saves each answer (a run's <c>--record</c>, which no provider declares), or
 /// leaves them to the vendor its settings name (<see cref="DevUses.Sandbox"/>, <see cref="DevUses.Local"/>,
@@ -71,10 +109,22 @@ internal enum DevWay
 }
 
 /// <summary>
-/// What a provider's sends reach in Development: the run's choice (<see cref="DevProviders"/>) or the provider's
-/// declaration (<see cref="ProviderAttribute.Dev"/>), answered at the transport's edge, after every hold of Levee's, so the
-/// pipeline above it runs as it does for the vendor. Active only where the container's host environment is Development:
-/// anywhere else, and for a provider a test fakes, nothing of it meets a send.
+/// Where a Host answers providers in their vendors' place: Development, by each provider's declaration and the run's
+/// choices; an environment that's neither Development nor Production (a staging), by each provider's configuration
+/// (<c>Levee:Providers:&lt;name&gt;:Uses</c>); anywhere else (Production, a container with no host environment), nowhere.
+/// </summary>
+internal enum StandInPlace
+{
+    None,
+    Development,
+    Configured,
+}
+
+/// <summary>
+/// What a provider's sends reach in Development, by the run's choice (<see cref="DevProviders"/>) or the provider's
+/// declaration (<see cref="ProviderAttribute.Dev"/>), and outside Development and Production by its configuration
+/// (<see cref="ConfiguredProviders"/>): answered at the transport's edge, after every hold of Levee's, so the pipeline above
+/// it runs as it does for the vendor. In Production, and for a provider a test fakes, nothing of it meets a send.
 /// </summary>
 internal sealed partial class ProviderDev
 {
@@ -89,9 +139,14 @@ internal sealed partial class ProviderDev
     {
         _services = services;
         var variables = services.GetService<DevProviderVariables>()?.Read ?? Environment.GetEnvironmentVariable;
-        Active = IsDevelopment(services);
-        (Run, Problem) = DevProviders.Parse(variables(DevProviders.Variable));
-        Recordings = variables(DevProviders.RecordingsVariable) is { Length: > 0 } recordings ? recordings : null;
+        Place = PlaceOf(services);
+        // The run's choices are Development's alone; anywhere else a Host handed them refuses to start, never reading them.
+        if (Place == StandInPlace.Development)
+        {
+            (Run, Problem) = DevProviders.Parse(variables(DevProviders.Variable));
+            Recordings = variables(DevProviders.RecordingsVariable) is { Length: > 0 } recordings ? recordings : null;
+        }
+        Configured = Place == StandInPlace.Configured ? ConfiguredProviders.Read(services.GetService<IConfiguration>()) : ConfiguredProviders.None;
         _providers = services.GetServices<ProviderRegistration>().GroupBy(p => p.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _faked = [.. services.GetServices<FakedWire>().Select(f => f.Provider)];
         _standIns = [.. services.GetServices<StandInRegistration>()];
@@ -103,7 +158,19 @@ internal sealed partial class ProviderDev
     public static bool IsDevelopment(IServiceProvider services) =>
         services.GetService<IHostEnvironment>()?.EnvironmentName is { } name && string.Equals(name, Environments.Development, StringComparison.OrdinalIgnoreCase);
 
-    public bool Active { get; }
+    /// <summary>Where the container's Host stands: by its environment, Development, Production (none) or any other (configured).</summary>
+    public static StandInPlace PlaceOf(IServiceProvider services) =>
+        services.GetService<IHostEnvironment>()?.EnvironmentName is not { } name ? StandInPlace.None
+        : string.Equals(name, Environments.Development, StringComparison.OrdinalIgnoreCase) ? StandInPlace.Development
+        : string.Equals(name, Environments.Production, StringComparison.OrdinalIgnoreCase) ? StandInPlace.None
+        : StandInPlace.Configured;
+
+    public StandInPlace Place { get; }
+
+    public bool Active => Place != StandInPlace.None;
+
+    /// <summary>Each provider's way by configuration, read only outside Development and Production.</summary>
+    public ConfiguredProviders Configured { get; }
 
     /// <summary>The run's choices, or null where the variable can't be read (<see cref="Problem"/>), which refuses the start.</summary>
     public DevProviders? Run { get; }
@@ -112,9 +179,16 @@ internal sealed partial class ProviderDev
 
     public string? Recordings { get; }
 
-    /// <summary>The way <paramref name="provider"/> is answered: the run's choice, else its declaration, else (declared nothing) the stand-in where it has one.</summary>
+    /// <summary>
+    /// The way <paramref name="provider"/> is answered: outside Development, its configuration's; in Development, the run's
+    /// choice, else its declaration, else (declared nothing) the stand-in where it has one.
+    /// </summary>
     public DevWay Way(ProviderRegistration provider)
     {
+        if (Place == StandInPlace.Configured)
+        {
+            return Configured.Of(provider.Name)?.Way ?? DevWay.Vendor;
+        }
         if (Run?.Ways.TryGetValue(provider.Name, out var chosen) == true)
         {
             return chosen switch
@@ -149,13 +223,17 @@ internal sealed partial class ProviderDev
     public bool Answers(ProviderRegistration provider) =>
         Active && !_faked.Contains(provider.Name) && provider.Owner is null && Way(provider) != DevWay.Vendor;
 
+    /// <summary>The scenario <paramref name="provider"/>'s stand-in answers by: the run's in Development, its configuration's elsewhere; null, its default.</summary>
+    public string? Scenario(ProviderRegistration provider) =>
+        Place == StandInPlace.Configured ? Configured.Of(provider.Name)?.Scenario : Run?.Scenarios.GetValueOrDefault(provider.Name);
+
     /// <summary>
     /// Where an answer to <paramref name="provider"/> comes from, as a kept answer is keyed by it: the vendor; a test's wire,
     /// which fakes it; or what Development answers in its place, by its way and its scenario. One never answers for another.
     /// </summary>
     public string Source(ProviderRegistration provider) =>
         _faked.Contains(provider.Name) ? "faked"
-        : Answers(provider) ? $"dev:{Way(provider)}:{Run?.Scenarios.GetValueOrDefault(provider.Name) ?? ""}"
+        : Answers(provider) ? $"dev:{Way(provider)}:{Scenario(provider) ?? ""}"
         : "vendor";
 
     /// <summary>
@@ -259,13 +337,20 @@ internal sealed partial class ProviderDev
             if (_log.IsEnabled(LogLevel.Information))
             {
                 var (path, sent) = (Shown(call), DroppedBody(call));
-                ProviderDevLog.Dropped(_log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
+                if (Place == StandInPlace.Configured)
+                {
+                    ProviderDevLog.DroppedByConfiguration(_log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
+                }
+                else
+                {
+                    ProviderDevLog.Dropped(_log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
+                }
             }
             var dropped = Answered(HttpStatusCode.OK, null, null, null, request);
             call.Dropped = dropped;
             return dropped;
         }
-        var scenario = Run?.Scenarios.GetValueOrDefault(call.Provider.Name);
+        var scenario = Scenario(call.Provider);
         var standIn = _standIns.FirstOrDefault(s => s.Client == call.Provider.Client && s.Scenario == scenario);
         StandInAnswer? answer = null;
         if (standIn is not null)
@@ -463,7 +548,7 @@ internal sealed partial class ProviderDev
     }
 
     /// <summary>What a dropped send would have sent, as a log may show it: the record the action handed, its secrets replaced; never raw bytes.</summary>
-    private static string DroppedBody(ProviderCall call)
+    internal static string DroppedBody(ProviderCall call)
     {
         if (call.Request.Body is not { } body)
         {
@@ -796,6 +881,14 @@ internal static partial class ProviderDevLog
 
     [LoggerMessage(EventId = 2602, Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer wasn't recorded: {Why}")]
     public static partial void Unrecorded(ILogger log, string provider, string action, string why);
+
+    [LoggerMessage(EventId = 2603, Level = LogLevel.Information,
+        Message = "{Provider} {Action} dropped (Levee:Providers:{Provider}:Uses = Drop): it would have sent {Method} {Path} with {Body}")]
+    public static partial void DroppedByConfiguration(ILogger log, string provider, string action, string method, string path, string body);
+
+    [LoggerMessage(EventId = 2604, Level = LogLevel.Information,
+        Message = "{Provider} {Action} captured, never sent, as Levee answers {Provider} itself here (Levee:Providers:{Provider}:Uses): it would have sent {Method} {Path} with {Body}")]
+    public static partial void CapturedByConfiguration(ILogger log, string provider, string action, string method, string path, string body);
 }
 
 internal static class ProviderDevChecks
@@ -825,6 +918,47 @@ internal static class ProviderDevChecks
         + "spending a real refresh token for a send that never leaves. Fix: say what it uses instead, [Provider(\"{0}\", Dev = DevUses.Sandbox)], "
         + "or DevUses.Real with Because = \"<why>\"; a test fakes its wire, services.AddLeveeVendorWire(\"{0}\").");
 
+    public static readonly StartupCheck UsesUnknown = new("Vendor calls",
+        "Levee:Providers:{0}:Uses is '{1}', which isn't a way a provider is answered. "
+        + "Fix: set it to StandIn (its stand-in), Off (every attempt answered as the vendor down), Drop (every action answered as sent, nothing sent) or Real (its vendor, as when it's unset).");
+
+    public static readonly StartupCheck ProviderUnconfigurable = new("Vendor calls",
+        "The configuration names Levee:Providers:{0}, and the Host registers no provider named {0} ({1}). "
+        + "Fix: name the provider as its declaration does, [Provider(\"<name>\")], or remove the section.");
+
+    public static readonly StartupCheck ProviderNamedTwice = new("Vendor calls",
+        "Levee:Providers:{0} names {1}, whose names differ only by case, and configuration reads its keys case aside. "
+        + "Fix: name the providers apart, [Provider(\"<name>\")], so each has a section of its own.");
+
+    public static readonly StartupCheck ConfiguredDropAnswers = new("Vendor calls",
+        "Levee:Providers:{0}:Uses is Drop, and {1}.{2} answers {3}: a dropped send is answered as sent, with nothing for the action's read to take. "
+        + "Fix: set Uses to StandIn, Off or Real; Drop is for a provider none of whose actions answers anything (a beacon, a pixel).");
+
+    public static readonly StartupCheck ScenarioWithoutStandIn = new("Vendor calls",
+        "Levee:Providers:{0}:Scenario is '{1}', and {0} isn't answered by its stand-in (Uses is {2}): a scenario is a stand-in's. "
+        + "Fix: set Levee:Providers:{0}:Uses to StandIn, or remove its Scenario.");
+
+    public static readonly StartupCheck ConfiguredScenarioUnknown = new("Vendor calls",
+        "Levee:Providers:{0}:Scenario is '{1}', and {2} declares {3}. "
+        + "Fix: name one of those, or declare it beside the provider: [StandIn(typeof({2}), Scenario = \"{1}\")].");
+
+    public static readonly StartupCheck ConfiguredStandInMissing = new("Vendor calls",
+        "Levee:Providers:{0}:Uses is StandIn, and {1} has no stand-in. "
+        + "Fix: declare one beside it, [StandIn(typeof({1}))] internal sealed class {1}StandIn : I{1}StandIn, a member per action; or set Uses to Real, Off or Drop.");
+
+    public static readonly StartupCheck StoodInInProduction = new("Vendor calls",
+        "The Host runs in Production, and its configuration sets Levee:Providers:{0}:{1} to '{2}': in Production every provider reaches its vendor. "
+        + "Fix: remove it from Production's configuration; a provider is answered by Levee itself only in an environment that's neither Development nor Production (a staging).");
+
+    public static readonly StartupCheck CredentialStoodIn = new("Vendor calls",
+        "{0} is answered by Levee itself here (Levee:Providers:{0}:Uses is {1}), and {2} configured for it ({3}): a credential has no place where nothing is sent to its vendor. "
+        + "Fix: unset {4} in this environment's configuration; or, where {0} is meant to reach its vendor, set Levee:Providers:{0}:Uses to Real.");
+
+    public static readonly StartupCheck OpaqueClientStoodIn = new("Vendor calls",
+        "{0} is answered by Levee itself here (Levee:Providers:{0}:Uses is {1}), and its client-credentials client is made by a projection of {2} Levee can't read ({3}), "
+        + "so whether a client is configured for it can't be told. Fix: name the client's members, AddLeveeClientCredentials<{2}, YourKey>(s => s.TokenUrl, k => k.ClientId, k => k.Secret), "
+        + "its id and secret on a key record of the provider's ([Settings(\"<Section>\", KeyOf = typeof(<YourProvider>))]), which Levee reads itself.");
+
     public static readonly StartupCheck OutsideDevelopment = new("Vendor calls",
         "The Host is handed {0} in {1}, outside Development: a provider would be answered by a stand-in, or not sent at all, where its vendor is meant. "
         + "Fix: unset " + DevProviders.Variable + " and " + DevProviders.RecordingsVariable + " in this environment; only dotnet levee dev sets them, for a Host it runs in Development.");
@@ -840,7 +974,11 @@ internal static class ProviderDevChecks
         + "Fix: declare one beside it, [StandIn(typeof({1}))] internal sealed class {1}StandIn : I{1}StandIn, a member per action; or choose another way, Dev = DevUses.Sandbox (Local, Off, Drop, or Real with Because).");
 }
 
-/// <summary>Development's providers checked as the Host starts: the run's choices readable and its own, a declared stand-in there, nothing of it outside Development.</summary>
+/// <summary>
+/// The providers' ways checked as the Host starts: in Development, the run's choices readable and its own, a declared
+/// stand-in there; elsewhere no run's choices; outside Development and Production, each configured provider's way,
+/// scenario and stand-in, and no credential of one Levee answers itself; in Production, none answered by Levee.
+/// </summary>
 internal sealed class ProviderDevAtStart : ILeveeStartCheck
 {
     public static readonly ProviderDevAtStart Instance = new();
@@ -853,13 +991,27 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
         var problems = new List<string>();
         var variables = services.GetService<DevProviderVariables>()?.Read ?? Environment.GetEnvironmentVariable;
         var handed = new[] { DevProviders.Variable, DevProviders.RecordingsVariable }.Where(v => !string.IsNullOrEmpty(variables(v))).ToList();
+        if (dev.Place != StandInPlace.Development && handed.Count > 0)
+        {
+            problems.Add(ProviderDevChecks.OutsideDevelopment.Format(string.Join(" and ", handed),
+                services.GetService<IHostEnvironment>()?.EnvironmentName ?? "a process with no host environment"));
+        }
+        if (services.GetService<IHostEnvironment>()?.EnvironmentName is { } name && string.Equals(name, Environments.Production, StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var configured in ConfiguredProviders.Read(services.GetService<IConfiguration>()).All.Values.OrderBy(c => c.Name, StringComparer.Ordinal))
+            {
+                if (configured.Way != DevWay.Vendor)
+                {
+                    problems.Add(ProviderDevChecks.StoodInInProduction.Format(configured.Name, "Uses", configured.Uses));
+                }
+                if (configured.Scenario is { } scenario)
+                {
+                    problems.Add(ProviderDevChecks.StoodInInProduction.Format(configured.Name, "Scenario", scenario));
+                }
+            }
+        }
         if (!dev.Active)
         {
-            if (handed.Count > 0)
-            {
-                problems.Add(ProviderDevChecks.OutsideDevelopment.Format(string.Join(" and ", handed),
-                    services.GetService<IHostEnvironment>()?.EnvironmentName ?? "a process with no host environment"));
-            }
             return Task.FromResult<IReadOnlyList<string>>(problems);
         }
         if (dev.Problem is { } unreadable)
@@ -867,24 +1019,104 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
             problems.Add(ProviderDevChecks.Unreadable.Format(variables(DevProviders.Variable), unreadable));
             return Task.FromResult<IReadOnlyList<string>>(problems);
         }
+        var providers = services.GetServices<ProviderRegistration>().Where(p => p.Owner is null).ToList();
+        if (dev.Place == StandInPlace.Configured)
+        {
+            problems.AddRange(Configured(dev, providers, services));
+        }
         var standIns = services.GetServices<StandInRegistration>().ToList();
-        foreach (var provider in services.GetServices<ProviderRegistration>().Where(p => p.Owner is null))
+        foreach (var provider in providers)
         {
             var own = standIns.Where(s => s.Client == provider.Client).ToList();
-            if (dev.Run!.Scenarios.TryGetValue(provider.Name, out var scenario) && !own.Any(s => s.Scenario == scenario))
+            if (dev.Place == StandInPlace.Development)
             {
-                var known = own.Where(s => s.Scenario is not null).Select(s => $"'{s.Scenario}'").ToList();
-                problems.Add(ProviderDevChecks.UnknownScenario.Format(provider.Name, scenario, provider.Client.Name, known.Count == 0 ? "none" : string.Join(", ", known)));
+                if (dev.Run!.Scenarios.TryGetValue(provider.Name, out var scenario) && !own.Any(s => s.Scenario == scenario))
+                {
+                    problems.Add(ProviderDevChecks.UnknownScenario.Format(provider.Name, scenario, provider.Client.Name, Known(own)));
+                }
+                if (dev.Way(provider) == DevWay.StandIn && provider.NeedsStandIn && !own.Any(s => s.Scenario is null) && !dev.Run.Scenarios.ContainsKey(provider.Name))
+                {
+                    problems.Add(ProviderDevChecks.StandInMissing.Format(provider.Name, provider.Client.Name));
+                }
             }
             if (dev.InProcess(provider) && services.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(typeof(ProviderGrants), provider.ClientName) == true)
             {
                 problems.Add(ProviderDevChecks.GrantStoodIn.Format(provider.Name, "(every action)", $"DevUses.{dev.Way(provider)}"));
             }
-            if (dev.Way(provider) == DevWay.StandIn && provider.NeedsStandIn && !own.Any(s => s.Scenario is null) && !dev.Run.Scenarios.ContainsKey(provider.Name))
-            {
-                problems.Add(ProviderDevChecks.StandInMissing.Format(provider.Name, provider.Client.Name));
-            }
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
+    }
+
+    /// <summary>An action of <paramref name="client"/>'s that answers something (a <c>Result&lt;T&gt;</c> of anything but <c>Unit</c>), as LEVEE206 reads a declared Drop.</summary>
+    private static (string Action, string Answer)? Answering(Type client)
+    {
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.DeclaredOnly;
+        foreach (var method in client.GetMethods(all).Where(m => m.IsDefined(typeof(ProviderActionAttribute), inherit: false)))
+        {
+            if (method.ReturnType is { IsGenericType: true } task && (task.GetGenericTypeDefinition() == typeof(Task<>) || task.GetGenericTypeDefinition() == typeof(ValueTask<>))
+                && task.GetGenericArguments()[0] is { IsGenericType: true } result && result.GetGenericTypeDefinition() == typeof(Result<>)
+                && result.GetGenericArguments()[0] is var answer && answer != typeof(Unit))
+            {
+                return (method.Name, answer.Name);
+            }
+        }
+        return null;
+    }
+
+    private static string Known(List<StandInRegistration> own) =>
+        own.Where(s => s.Scenario is not null).Select(s => $"'{s.Scenario}'").ToList() is { Count: > 0 } known ? string.Join(", ", known) : "none";
+
+    /// <summary>Outside Development and Production: each configured provider registered, its way and scenario one it has, and no credential of one Levee answers itself.</summary>
+    private static IEnumerable<string> Configured(ProviderDev dev, List<ProviderRegistration> providers, IServiceProvider services)
+    {
+        var standIns = services.GetServices<StandInRegistration>().ToList();
+        foreach (var configured in dev.Configured.All.Values.OrderBy(c => c.Name, StringComparer.Ordinal))
+        {
+            var named = providers.Where(p => string.Equals(p.Name, configured.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (named.Count > 1)
+            {
+                yield return ProviderDevChecks.ProviderNamedTwice.Format(configured.Name, string.Join(" and ", named.Select(p => p.Name).Order(StringComparer.Ordinal)));
+                continue;
+            }
+            if (named is not [var provider])
+            {
+                yield return ProviderDevChecks.ProviderUnconfigurable.Format(configured.Name,
+                    providers.Count == 0 ? "it registers none" : string.Join(", ", providers.Select(p => p.Name).Order(StringComparer.Ordinal)));
+                continue;
+            }
+            if (configured.Way is not { } way)
+            {
+                yield return ProviderDevChecks.UsesUnknown.Format(configured.Name, configured.Uses);
+                continue;
+            }
+            if (way == DevWay.Drop && Answering(provider.Client) is { } answering)
+            {
+                yield return ProviderDevChecks.ConfiguredDropAnswers.Format(configured.Name, provider.Client.Name, answering.Action, answering.Answer);
+            }
+            var own = standIns.Where(s => s.Client == provider.Client).ToList();
+            if (configured.Scenario is { } scenario)
+            {
+                if (way != DevWay.StandIn)
+                {
+                    yield return ProviderDevChecks.ScenarioWithoutStandIn.Format(configured.Name, scenario, configured.Uses ?? "unset, Real");
+                }
+                else if (!own.Any(s => s.Scenario == scenario))
+                {
+                    yield return ProviderDevChecks.ConfiguredScenarioUnknown.Format(configured.Name, scenario, provider.Client.Name, Known(own));
+                }
+            }
+            else if (way == DevWay.StandIn && !provider.AllDelivered && !own.Any(s => s.Scenario is null))
+            {
+                yield return ProviderDevChecks.ConfiguredStandInMissing.Format(configured.Name, provider.Client.Name);
+            }
+            if (dev.InProcess(provider))
+            {
+                foreach (var problem in StoodInCredentials.Problems(services, provider, configured.Uses!))
+                {
+                    yield return problem;
+                }
+            }
+        }
     }
 }

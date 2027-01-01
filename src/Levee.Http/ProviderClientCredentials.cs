@@ -315,8 +315,15 @@ internal sealed class ClientCredentialsAtStart : ILeveeStartCheck
         var problems = new List<string>();
         var registrations = services.GetServices<ClientCredentialsRegistration>().Select(r => (r.ClientName, r.Provider, Connected: false))
             .Concat(services.GetServices<ConnectionClientsRegistration>().Select(r => (r.ClientName, r.Provider, Connected: true)));
+        var dev = services.GetService<ProviderDev>();
+        var providers = services.GetServices<ProviderRegistration>().ToList();
         foreach (var registered in registrations)
         {
+            // Outside Development, no client is asked of a provider Levee answers itself: what's refused there is one configured.
+            if (dev is { Place: StandInPlace.Configured } && providers.FirstOrDefault(p => p.Name == registered.Provider) is { } provider && dev.InProcess(provider))
+            {
+                continue;
+            }
             try
             {
                 _ = registered.Connected
