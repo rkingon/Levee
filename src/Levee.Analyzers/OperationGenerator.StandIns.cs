@@ -119,8 +119,9 @@ public sealed partial class OperationGenerator
     /// <summary>
     /// The provider's actions as its stand-in answers them (<see cref="ProviderActionMethods"/>, a delivery's left to its
     /// capture): each typed by what its one send reads a 2xx as where that's Levee's read (<c>SendAsync&lt;T&gt;(request, ct)</c>,
-    /// or the once overload with its landed read) and the interface, beside the provider in its namespace, can name it; else the
-    /// wire's form, which the action's own read, its SDK or its stream takes as the vendor's, and Levee's read too.
+    /// or the once overload with its landed read) and the interface, beside the provider in its namespace, can name it, and a
+    /// platform's operation as <c>connect</c> writes it by its input too (<see cref="Connected"/>); else the wire's form,
+    /// which the action's own read, its SDK or its stream takes as the vendor's, and Levee's read too.
     /// </summary>
     internal static List<StandInMember> StandInMembers(Compilation compilation, INamedTypeSymbol provider, bool platform)
     {
@@ -148,7 +149,7 @@ public sealed partial class OperationGenerator
     /// <summary>
     /// Whether the generated file, at the assembly's namespace level and outside any type, can name <paramref name="type"/>:
     /// itself, each type argument, and the type it's nested in as constructed (<c>Box&lt;Wire&gt;.Place</c> names <c>Wire</c>).
-    /// A private nested record, a file-local one or a type parameter it can't.
+    /// A private nested record, a file-local or anonymous one or a type parameter it can't.
     /// </summary>
     private static bool Nameable(Compilation compilation, ITypeSymbol type) => type switch
     {
