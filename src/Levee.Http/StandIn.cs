@@ -125,6 +125,17 @@ public static class Vendor
     public static VendorFailure Refuses(HttpStatusCode status) => new(VendorFailureKind.Status, status);
 
     /// <summary>
+    /// Another Levee platform's refusal (<see cref="ProviderAttribute.Platform"/>), as it would answer <paramref name="error"/>:
+    /// <c>Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer."))</c>.
+    /// </summary>
+    public static VendorFailure Refuses(Error error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        var problem = ProblemView.From(error, "stand-in");
+        return new(VendorFailureKind.Status, (HttpStatusCode)problem.Status, error.RetryAfter, problem, typeof(ProblemView));
+    }
+
+    /// <summary>
     /// What <c>dotnet levee dev --record &lt;provider&gt;</c> saved for this request, replayed; nothing saved is refused, saying
     /// how to record it.
     /// </summary>

@@ -452,7 +452,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var undeclared = Unexpected(new InvalidOperationException($"{descriptor.Name} failed with {error.Code}, which its contract doesn't declare."), descriptor);
             return undeclared with
             {
-                Message = $"{descriptor.Name} failed with '{error.Code}', which it doesn't declare: add it to [Operation(..., Errors = [...])]. ({undeclared.Trace})",
+                Message = error.SaidBy is { } platform
+                    ? $"{descriptor.Name} failed with '{error.Code}', which {platform} answered and it doesn't declare. Fix: answer it in the app's own words where its adapter calls it, .MapRefusals(e => e.Code switch {{ \"{error.Code}\" => <YourError>, _ => null }}). ({undeclared.Trace})"
+                    : $"{descriptor.Name} failed with '{error.Code}', which it doesn't declare: add it to [Operation(..., Errors = [...])]. ({undeclared.Trace})",
             };
         }
         LogUndeclaredError(log, descriptor.Name, error.Code);

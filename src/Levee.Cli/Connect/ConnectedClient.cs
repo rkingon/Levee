@@ -187,6 +187,10 @@ internal sealed class ConnectedClient
                 var wire = Name(value.Wire);
                 var (held, converter) = (Free("Value", name), Free("Json", name));
                 var promised = string.Concat(new[] { ("Format", value.Format), ("Pattern", value.Pattern) }.Where(p => p.Item2 is not null).Select(p => $", {p.Item1} = {Literal(p.Item2!)}"));
+                if (promised.Length > 0)
+                {
+                    Doc(source, "", "remarks", $"Not held to its format here, which {_name} may widen: {_name} refuses one it doesn't take ({LeveeErrors.InvalidInput}).");
+                }
                 source.Append(CultureInfo.InvariantCulture, $$"""
                     [global::Levee.ValueObject(typeof({{wire}}){{promised}})]
                     [{{Json}}JsonConverter(typeof({{converter}}))]
@@ -240,7 +244,8 @@ internal sealed class ConnectedClient
     private string Member(MemberShape member, string property)
     {
         var named = JsonNamingPolicy.CamelCase.ConvertName(property) == member.Name ? "" : $"[property: {Json}JsonPropertyName({Literal(member.Name)})] ";
-        return $"{named}{Name(member.Type)} {property}{(member.Default is { } value ? $" = {Default(member.Type, value)}" : "")}";
+        var marks = $"{(member.Secret ? "[property: global::Levee.Secret] " : "")}{(member.Personal ? "[property: global::Levee.Personal] " : "")}";
+        return $"{named}{marks}{Name(member.Type)} {property}{(member.Default is { } value ? $" = {Default(member.Type, value)}" : "")}";
     }
 
     private string Default(TypeRef type, WireValue value)

@@ -1,5 +1,6 @@
 using Examples.Application;
 using Levee;
+using Levee.Http;
 
 namespace Examples.Adapters.Billing;
 
@@ -8,18 +9,17 @@ namespace Examples.Adapters.Billing;
 [Adapter]
 internal sealed class BillingInvoicing(BillingApi billing) : IInvoicing
 {
-    public async Task<Result<RaisedInvoice>> RaiseAsync(Guid id, string customer, long cents, [SendId] string sendId, CancellationToken ct)
+    public async Task<Result<RaisedInvoice>> RaiseAsync(Guid id, string customer, long cents, [SendId] Guid sendId, CancellationToken ct)
     {
-        var raised = await billing.InvoicesRaiseAsync(new InvoicesRaise(id, customer, cents, new KernelCurrency("USD")), sendId, ct);
-        return raised switch
+        var raised = await billing.InvoicesRaiseAsync(new InvoicesRaise(id, customer, cents, new KernelCurrency("USD")), sendId.ToString(), ct);
+        return raised.MapRefusals(refused => refused.Code switch
         {
-            { IsSuccess: true } => new RaisedInvoice(raised.Value.Id, raised.Value.State == InvoicesState.Paid),
-            { Error.Code: BillingErrors.CustomerUnknown } => Error.Validation("invoicing.no_account", "The customer has no billing account."),
-            _ => raised.Error!,
-        };
+            BillingErrors.CustomerUnknown => Error.Validation("invoicing.no_account", "The customer has no billing account."),
+            _ => null, // provider.unexpected_response: a code of theirs is none of this app's
+        }).Map(invoice => new RaisedInvoice(invoice.Id, invoice.State == InvoicesState.Paid));
     }
 
     public async Task<Result<IAsyncEnumerable<string>>> SupportAsync(string customer, CancellationToken ct) =>
-        (await billing.SupportWatchAsync(new SupportWatch(customer), ct)).Map(thread => thread.Select(message => message.Text));
+        (await billing.SupportWatchAsync(new SupportWatch(customer), ct)).MapRefusals().Map(thread => thread.Select(message => message.Text));
 }
 // end-snippet

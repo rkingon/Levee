@@ -1681,7 +1681,8 @@ what the adapter counts, how it prices and rounds it, whether it reads a report'
 Every provider says on its declaration what its sends reach in Development, so no handler branches on the environment
 (no `if (IsDevelopment())`, no `enabled` flag): the difference is declared once, where a reader, the build and a PR's diff
 see it. By default, a stand-in the adapter declares beside it, which Levee generates the interface of from the provider's
-actions, one member per action: an action without an answer doesn't build.
+actions, one member per action: an action without an answer doesn't build, but for
+[another Levee platform's](#another-levee-platform), whose stand-in answers only what it writes.
 
 <!-- snippet: provider-standin -->
 ```csharp
@@ -2015,7 +2016,11 @@ internal static class BillingSetup
 ```
 <!-- end-snippet -->
 
-The app's port stays in the app's words, and its adapter maps between the two, as with any vendor:
+The app's port stays in the app's words, and its adapter maps between the two, as with any vendor. Its refusals too:
+`MapRefusals` hands the adapter each failure the platform said, and one it answers null for is
+`provider.unexpected_response`, naming the code, so no code of theirs reaches the app's callers undeclared. What the call
+itself failed with (`provider.unavailable`, `provider.rate_limited`, `provider.credential_refused`) passes as it is, and a
+subscription's stream is held to it as it's read, so it's mapped before its items:
 
 <!-- snippet: platform-adapter -->
 ```csharp
@@ -2023,41 +2028,50 @@ The app's port stays in the app's words, and its adapter maps between the two, a
 [Adapter]
 internal sealed class BillingInvoicing(BillingApi billing) : IInvoicing
 {
-    public async Task<Result<RaisedInvoice>> RaiseAsync(Guid id, string customer, long cents, [SendId] string sendId, CancellationToken ct)
+    public async Task<Result<RaisedInvoice>> RaiseAsync(Guid id, string customer, long cents, [SendId] Guid sendId, CancellationToken ct)
     {
-        var raised = await billing.InvoicesRaiseAsync(new InvoicesRaise(id, customer, cents, new KernelCurrency("USD")), sendId, ct);
-        return raised switch
+        var raised = await billing.InvoicesRaiseAsync(new InvoicesRaise(id, customer, cents, new KernelCurrency("USD")), sendId.ToString(), ct);
+        return raised.MapRefusals(refused => refused.Code switch
         {
-            { IsSuccess: true } => new RaisedInvoice(raised.Value.Id, raised.Value.State == InvoicesState.Paid),
-            { Error.Code: BillingErrors.CustomerUnknown } => Error.Validation("invoicing.no_account", "The customer has no billing account."),
-            _ => raised.Error!,
-        };
+            BillingErrors.CustomerUnknown => Error.Validation("invoicing.no_account", "The customer has no billing account."),
+            _ => null, // provider.unexpected_response: a code of theirs is none of this app's
+        }).Map(invoice => new RaisedInvoice(invoice.Id, invoice.State == InvoicesState.Paid));
     }
 
     public async Task<Result<IAsyncEnumerable<string>>> SupportAsync(string customer, CancellationToken ct) =>
-        (await billing.SupportWatchAsync(new SupportWatch(customer), ct)).Map(thread => thread.Select(message => message.Text));
+        (await billing.SupportWatchAsync(new SupportWatch(customer), ct)).MapRefusals().Map(thread => thread.Select(message => message.Text));
 }
 ```
 <!-- end-snippet -->
 
 - **A read** is `Acts.Reads`. **A write** is `Acts.ByKey` whatever it declares there, so one whose answer was lost is
-  sent again under the same key and acts once; the platform keeps a key's answer for its `IdempotencyKeyLifetime` (24
-  hours unless it sets another), and one that carried a secret is answered `idempotency.replayed`, never given twice.
+  sent again under the same key and acts once. A send id the app carries as a `Guid` is passed as its text
+  (`sendId.ToString()`). The platform keeps a key's answer for its `IdempotencyKeyLifetime` (24 hours unless it sets
+  another), and one that carried a secret is answered `idempotency.replayed`, never given twice.
 - **A subscription** answers a `ProviderStream<T>` ([A streamed answer](#a-streamed-answer)), held to `StreamIdleTimeout` and
   `MaxStreamBytes`: a long one (a chat left open) raises both, and is opened again when it ends. Its platform runs Levee
   0.12.2 or later, which says when a stream is done.
-- **A failure** keeps its own code and kind (`BillingErrors.CustomerUnknown`), but for what every provider's does: a 429 is
-  `provider.rate_limited`, a quota's among them; a 5xx is `provider.unavailable`; a token refused twice is
-  `provider.credential_refused`.
+- **A failure** reaches the adapter under its own code and kind (`BillingErrors.CustomerUnknown`), but for what every
+  provider's does: a 429 is `provider.rate_limited`, a quota's among them; a 5xx is `provider.unavailable`; a token
+  refused twice is `provider.credential_refused`.
 - **Left out, and said:** an operation marked `Destructive`, since a person approves each call of it, and one whose input is
   a single value rather than a record. `--access WORD` and `--operation NAME` take less; both are kept in
   `Billing.connection.json`, so a rerun asks the same.
+- **A value's mark** is carried: what the platform's contract marks `[Secret]` or `[Personal]` is marked in the client, where
+  its catalog says so (a platform on an earlier Levee's says nothing).
+- **A value object's pattern** is written on its type and not held: `new KernelCurrency("dollars")` is made, and the
+  platform refuses it (`input.invalid`). Held here, one the platform has since widened would be refused by a client that's
+  behind, in a request or in an answer.
 - **A type's name** is its own published name less the platform's namespace (`Invoices.State` is `InvoicesState`), so what
   the platform adds later renames nothing the app calls.
+- **In Development** it sends nothing unless `Billing.cs` says otherwise. A stand-in of it answers the operations it
+  writes, `StandInAnswer.Json(HttpStatusCode.OK, <its record>)` or the platform's refusal,
+  `Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer."))`; a call to any other is refused, naming it.
 
 A platform whose Levee doesn't serve `/ops/catalog` yet is connected from its committed file, which says nothing of what the
 client was granted, so say it: `--catalog <its catalog.json> --access invoices --access support`. Giving `--url` again
-without `--catalog` asks the platform from then on.
+without `--catalog` asks the platform from then on. Keep that file in the repository: `--check` reads it in CI too, and
+`connect` says so where it's outside.
 
 **Held:** the client is a provider's, with all of the above: its writes leave only from an External operation's handler,
 keyed ([run-time checks](reference/run-time-checks.md#vendor-calls)); each answer is read as its contract has it, nulls

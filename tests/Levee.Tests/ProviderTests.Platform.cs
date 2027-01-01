@@ -194,6 +194,98 @@ public sealed partial class ProviderTests
     }
 
     [Fact]
+    public async Task A_platforms_refusal_is_mapped_or_is_the_providers_answer_unexpected()
+    {
+        _transport.Then(HttpStatusCode.NotFound, Problem(404, "note.missing", ErrorKind.NotFound)).Then(HttpStatusCode.Conflict, Problem(409, "note.taken", ErrorKind.Conflict))
+            .Then(HttpStatusCode.BadRequest, Problem(400, LeveeErrors.InvalidInput, ErrorKind.Validation)).Then(HttpStatusCode.Forbidden, Problem(403, "note.closed", ErrorKind.Forbidden))
+            .Then(HttpStatusCode.OK, """{"id":"1","state":"draft"}""");
+        var sister = Platform<Sister>();
+        async Task<Result<SisterNote>> Find() => (await sister.FindAsync<SisterNote>(null, Ct)).MapRefusals(e => e.Code switch
+        {
+            "note.missing" => Error.Validation("notes.unknown", "No such note."),
+            "note.closed" => e,
+            _ => null,
+        });
+
+        Assert.Equal(Error.Validation("notes.unknown", "No such note."), (await Find()).Error);
+        var taken = (await Find()).Error!;
+        Assert.Equal((LeveeErrors.ProviderUnexpectedResponse, "sister notes.find failed with note.taken, which its adapter doesn't map."), (taken.Code, taken.Message));
+        // The platform's word on what the adapter sent it, never on what this app's caller did.
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, (await Find()).Error!.Code);
+        Assert.Equal("note.closed", (await Find()).Error!.Code);
+        Assert.Equal("1", (await Find()).Value.Id);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, LeveeErrors.ProviderRateLimited)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, LeveeErrors.ProviderUnavailable)]
+    [InlineData(HttpStatusCode.Unauthorized, LeveeErrors.ProviderUnexpectedResponse)]
+    public async Task What_the_call_itself_failed_with_passes_unmapped(HttpStatusCode status, string code)
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            _transport.Then(status, "<html></html>", r => r.Headers.Add("Retry-After", "3600"));
+        }
+        var found = await Platform<Sister>().FindAsync<SisterNote>(null, Ct);
+
+        Assert.Equal(code, found.Error!.Code);
+        Assert.Equal(found.Error, found.MapRefusals(_ => throw new InvalidOperationException("Not the platform's to map.")).Error);
+    }
+
+    [Fact]
+    public async Task A_platforms_refusal_mid_stream_is_mapped_as_it_comes()
+    {
+        const string events = "data: 1\n\nevent: error\ndata: {\"title\":\"t\",\"status\":403,\"detail\":\"d\",\"code\":\"note.closed\",\"kind\":\"forbidden\",\"transient\":false,\"trace\":\"t\",\"errors\":null}\n\n";
+        _transport.Then((_, _) => Task.FromResult(EventStream(events))).Then((_, _) => Task.FromResult(EventStream(events)));
+        var sister = Platform<Sister>();
+        async Task<string> EndsWith(Func<Error, Error?>? map)
+        {
+            await using var stream = (await sister.WatchAsync<int>(null, Ct)).MapRefusals(map).Value;
+            return (await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct))).Error.Code;
+        }
+
+        Assert.Equal("notes.ended", await EndsWith(_ => Error.Conflict("notes.ended", "It ended.")));
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, await EndsWith(null));
+    }
+
+    /// <summary>A failure is mapped the same whether the platform said it before the stream opened or after.</summary>
+    [Fact]
+    public async Task A_refusal_mapped_twice_keeps_what_the_first_answered()
+    {
+        _transport.Then(HttpStatusCode.Forbidden, Problem(403, "note.closed", ErrorKind.Forbidden)).Then((_, _) => Task.FromResult(EventStream(
+            "event: error\ndata: {\"title\":\"t\",\"status\":403,\"detail\":\"d\",\"code\":\"note.closed\",\"kind\":\"forbidden\",\"transient\":false,\"trace\":\"t\",\"errors\":null}\n\n")));
+        var sister = Platform<Sister>();
+        async Task<Result<ProviderStream<int>>> Watch() =>
+            (await sister.WatchAsync<int>(null, Ct)).MapRefusals(_ => Error.Conflict("notes.ended", "It ended.")).MapRefusals();
+
+        Assert.Equal("notes.ended", (await Watch()).Error!.Code);
+        await using var stream = (await Watch()).Value;
+        Assert.Equal("notes.ended", (await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct))).Error.Code);
+    }
+
+    [Fact]
+    public async Task A_platforms_stand_in_refuses_by_code_and_an_operation_it_leaves_unanswered_is_named()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new DroppedProviderTests.Development());
+        services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
+        StandInRegistry.Add<Sister>(services, typeof(SisterStandIn), null, (_, action, _) =>
+            action == "notes.find" ? (StandInAnswer)Http.Vendor.Refuses(Error.NotFound("note.missing", "No such note.")) : null);
+        services.AddLeveeProvider<Sister>(http => http.BaseAddress = new Uri("https://sister.test/ops/")).ConfigurePrimaryHttpMessageHandler(() => _transport);
+        await using var built = services.BuildServiceProvider();
+        var sister = built.GetRequiredService<Sister>();
+
+        var missing = await sister.FindAsync<SisterNote>(null, Ct);
+        var unanswered = await Assert.ThrowsAsync<InvalidOperationException>(() => sister.WatchAsync<int>(null, Ct));
+
+        Assert.Equal(("note.missing", ErrorKind.NotFound, "No such note."), (missing.Error!.Code, missing.Error.Kind, missing.Error.Message));
+        Assert.Contains("sister notes.watch has no answer in SisterStandIn", unanswered.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
+    }
+
+    private sealed class SisterStandIn;
+
+    [Fact]
     public async Task Only_a_provider_declared_a_platform_is_read_or_asked_as_one()
     {
         _transport.Then(HttpStatusCode.OK, "1");

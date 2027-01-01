@@ -143,7 +143,11 @@ internal static partial class NewApp
     /// The catalog <c>new --sign-in</c> publishes: the scaffold's operation and sign-in's two, as its build serves them
     /// (ScaffoldCatalogTests proves it), so its first build changes nothing it published.
     /// </summary>
-    internal static string SignInCatalog(string name) => $$"""
+    internal static string SignInCatalog(string name) =>
+        Marked(Marked(Marked(SignInCatalog0200(name), "to", "personal"), "code", "secret"), "sendId", "personal");
+
+    /// <summary>The one 0.20.0 to 0.33.1 wrote, which an app they scaffolded may still hold.</summary>
+    internal static string SignInCatalog0200(string name) => $$"""
         {
           "operations": [
             {
@@ -296,6 +300,15 @@ internal static partial class NewApp
         }
 
         """;
+
+    private static string Marked(string catalog, string member, string mark) => catalog.Replace($"""
+                      "name": "{member}",
+                      "type": "string"
+        """, $"""
+                      "name": "{member}",
+                      "type": "string",
+                      "{mark}": true
+        """, StringComparison.Ordinal);
 }
 
 /// <summary>

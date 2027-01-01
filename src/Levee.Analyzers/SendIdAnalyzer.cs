@@ -10,7 +10,8 @@ namespace Levee.Analyzers;
 /// the method passing it was handed: a plain reference to a parameter of its own marked so, taken by value and never written
 /// there. Two edges take one unmarked: an Adapter's or Infrastructure's method implementing an interface's, passing on the
 /// parameter the interface's method marks; and an operation's handler in Application, passing a member of its operation, any
-/// depth, which the operation that decided to send made. A method implementing an interface's is held by the interface's
+/// depth, which the operation that decided to send made. Any of them that's a <c>Guid</c> is passed as its text too, the same
+/// every time it's written. A method implementing an interface's is held by the interface's
 /// mark, its callers' only one; and a method or lambda that marks one is never made a delegate that doesn't.
 /// </summary>
 /// <remarks>
@@ -63,7 +64,7 @@ public sealed class SendIdAnalyzer : DiagnosticAnalyzer
         }
         var method = ProviderAnalyzer.Caller(context.ContainingSymbol) as IMethodSymbol;
         var name = $"{method?.ContainingType?.Name}.{method?.Name}";
-        var value = Plain(argument.Value);
+        var value = Plain(Worded(Plain(argument.Value)) ?? argument.Value);
         var operation = Handled(method, role);
         if (value is IParameterReferenceOperation { Parameter: var from } && UnmarkedPort(from) is { } port)
         {
@@ -176,6 +177,23 @@ public sealed class SendIdAnalyzer : DiagnosticAnalyzer
             }
             members++;
         }
+    }
+
+    /// <summary>
+    /// The <c>Guid</c> whose text <paramref name="value"/> is and nothing more (<c>id.ToString()</c>, <c>$"{id}"</c>, either
+    /// in a constant format), or null. A Guid's alone: another type's text may turn on the culture of the run that writes it.
+    /// </summary>
+    private static IOperation? Worded(IOperation value)
+    {
+        static bool Constant(IOperation? format) => format is null || format.ConstantValue.HasValue;
+        var held = value switch
+        {
+            IInvocationOperation { TargetMethod.Name: "ToString", Instance: { } instance } written
+                when written.Arguments.All(a => a.Parameter?.Type.SpecialType != SpecialType.System_String || Constant(a.Value)) => instance,
+            IInterpolatedStringOperation { Parts.Length: 1 } text when text.Parts[0] is IInterpolationOperation { Alignment: null } part && Constant(part.FormatString) => part.Expression,
+            _ => null,
+        };
+        return held?.Type is INamedTypeSymbol { MetadataName: "Guid", ContainingType: null, ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } ? held : null;
     }
 
     /// <summary>A value as it's written, through the conversions the compiler adds that call nothing (a nullable's, an identity).</summary>

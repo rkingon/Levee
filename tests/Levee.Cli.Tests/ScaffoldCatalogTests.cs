@@ -46,7 +46,7 @@ public sealed class ScaffoldCatalogTests
                 """]);
 
         // Failing, the scaffold's catalog changed: add what its build serves now to NewApp.Placeholders, keeping the ones before
-        // (with sign-in, NewApp.SignInCatalog).
+        // (with sign-in, NewApp.SignInCatalog, the one before it named and added to NewApp.Scaffolded).
         Assert.Equal(files["src/Acme.Billing.Host/catalog.json"],
             CatalogFile.Serialize(served with { Tested = CatalogCommand.Tested(served, CatalogCommand.Assertions(new(tests, null))) }));
     }
@@ -56,6 +56,7 @@ public sealed class ScaffoldCatalogTests
     {
         Assert.All(NewApp.Placeholders, p => Assert.True(NewApp.Scaffolded(p("Acme.Billing"))));
         Assert.True(NewApp.Scaffolded(NewApp.SignInCatalog("Acme.Billing")));
+        Assert.True(NewApp.Scaffolded(NewApp.SignInCatalog0200("Acme.Billing")));
         Assert.True(NewApp.Scaffolded(NewApp.Placeholders[0]("Acme").ReplaceLineEndings("\r\n")));
         // Each a release's own: one derived from another that no longer matches what it replaced would be a copy.
         Assert.Equal(NewApp.Placeholders.Count, NewApp.Placeholders.Select(p => p("Acme")).Distinct(StringComparer.Ordinal).Count());

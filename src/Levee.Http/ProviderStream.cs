@@ -56,7 +56,7 @@ public sealed class ProviderEvent
 
     /// <summary>Its data as the failure a Levee subscription ended with, which names its own status.</summary>
     internal Error Problem() => PlatformWire.Problem(_data) is { } problem
-        ? ContractWire.ReadProblem(problem, problem.Status, null, Unexpected)
+        ? PlatformWire.Said(_call, problem, problem.Status, null, Unexpected)
         : Unexpected("an error that isn't a problem");
 
     /// <summary>Whether its data is exactly <paramref name="sentinel"/> (a vendor's <c>[DONE]</c>): compared, never read as text.</summary>
@@ -98,7 +98,7 @@ public sealed class ProviderEvent
     Index = "`StreamAsync<TEvent>(request, ct)`",
     Doc = "docs/providers.md#A streamed answer")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711", Justification = "A stream is what it is: a vendor's answer as it arrives, not a System.IO.Stream.")]
-public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDisposable, IHoldsAnswer
+public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDisposable, IHoldsAnswer, IMapsRefusals
 {
     // Flags of _state: a read is in flight, and the stream was stopped; either may be set while the other is.
     private const int Reading = 1;
@@ -110,6 +110,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
     private readonly bool _endsWithEvent;
     private readonly TimeSpan _idleAfter;
     private readonly CancellationTokenSource _stop = new();
+    private Func<Error, Error>? _refusals;
     private ITimer? _watch;
     private Action<AnswerEnd>? _ending;
     private AnswerEnd? _content;
@@ -133,6 +134,9 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
 
     /// <summary>When bytes last reached the reader, on the call's clock: what a test waits for before it moves that clock past the idle timeout.</summary>
     internal long Heard => Volatile.Read(ref _last);
+
+    // Mapped twice, the second has what the first answered, as a failure before the stream opened would.
+    void IMapsRefusals.Map(Func<Error, Error> refusals) => _refusals = _refusals is { } first ? e => refusals(first(e)) : refusals;
 
     public IAsyncEnumerator<TEvent> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
         Interlocked.Exchange(ref _enumerated, 1) == 0
@@ -242,7 +246,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
                         continue;
                     case EventWord.None:
                         Tell(new AnswerEnd(new StreamRefusedException(read.Read.Error)));
-                        throw new OperationFailedException(read.Read.Error);
+                        throw new OperationFailedException(_refusals?.Invoke(read.Read.Error) ?? read.Read.Error);
                     default:
                         throw new System.Diagnostics.UnreachableException();
                 }

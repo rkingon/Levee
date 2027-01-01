@@ -657,6 +657,11 @@ internal static class CatalogDiff
                 {
                     Judge($"{at}'s description {(current.Description is null ? "is gone" : member.Description is null ? "is new" : "changed")}", _ => null, "");
                 }
+                // Where a value is kept out of, never what the wire carries.
+                foreach (var (mark, had, has) in new[] { ("secret", member.Secret, current.Secret), ("personal", member.Personal, current.Personal) }.Where(m => m.Item2 != m.Item3))
+                {
+                    Judge($"{at} is {(has ? "now" : "no longer")} marked {mark}", _ => null, "");
+                }
                 Compare(member.Type, current.Type, at, member.Unit, current.Unit);
             }
             foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))

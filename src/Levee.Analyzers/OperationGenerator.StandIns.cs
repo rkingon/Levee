@@ -16,7 +16,9 @@ public sealed partial class OperationGenerator
     /// Beside each provider of the assembly's, the interface its stand-in implements (<c>I&lt;Client&gt;StandIn</c>): a member
     /// per action (a delivery's left to its capture), so an action without an answer doesn't build, and the dispatch from
     /// an action's name to its member, kept in the interface so nothing of it is the app's to write. Returns the lines the
-    /// assembly's registration adds, one per <c>[StandIn]</c> class.
+    /// assembly's registration adds, one per <c>[StandIn]</c> class. Another Levee platform's has every operation the app was
+    /// granted, most of them never called in Development, so each of its members answers nothing unless written, and a call
+    /// that reaches one is refused by name.
     /// </summary>
     private static List<string> StandIns(SourceProductionContext context, Compilation compilation, Role role, List<INamedTypeSymbol> own)
     {
@@ -27,6 +29,8 @@ public sealed partial class OperationGenerator
             && t.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ProviderAttribute)))
         {
             var members = StandInMembers(compilation, provider);
+            var platform = provider.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == ProviderAttribute).NamedArguments
+                .FirstOrDefault(a => a.Key == "Platform").Value.Value is true;
             var type = provider.ToDisplayString(Global);
             var name = StandInName(provider);
             // Public only where every type it names is: a public provider's internal record would make it inconsistent (CS0050).
@@ -44,7 +48,7 @@ public sealed partial class OperationGenerator
             {
                 var answer = member.Typed is { } typed ? $"global::Levee.Http.StandInAnswer<{typed.ToDisplayString(Argument)}>" : "global::Levee.Http.StandInAnswer";
                 source.AppendLine($"        /// <summary>{Xml(member.Action)}, as the vendor would answer it.</summary>")
-                    .AppendLine($"        {answer} {member.Member}(global::Levee.Http.StandInRequest request);")
+                    .AppendLine($"        {answer}{(platform ? "?" : "")} {member.Member}(global::Levee.Http.StandInRequest request){(platform ? " => null" : "")};")
                     .AppendLine();
             }
             source.AppendLine("        /// <summary>Generated: <typeparamref name=\"TStandIn\"/> registered as the provider's stand-in, or its scenario's.</summary>")
@@ -56,7 +60,9 @@ public sealed partial class OperationGenerator
             // An action's name two methods share is refused (LEVEE023); an arm for each would leave the second unreachable, a second error.
             foreach (var member in members.GroupBy(m => m.Action, StringComparer.Ordinal).Select(g => g.First()))
             {
-                source.AppendLine($"                {Literal(member.Action)} => (global::Levee.Http.StandInAnswer)(({name})standIn).{member.Member}(request),");
+                var call = $"(({name})standIn).{member.Member}(request)";
+                // A typed answer's conversion takes no null, so one not written is passed on before it.
+                source.AppendLine($"                {Literal(member.Action)} => {(platform ? $"{call} is {{ }} answer ? (global::Levee.Http.StandInAnswer)answer : null" : $"(global::Levee.Http.StandInAnswer){call}")},");
             }
             source.AppendLine("                _ => null,").AppendLine("            });").AppendLine("    }");
             if (ns is not null)

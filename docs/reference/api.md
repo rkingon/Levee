@@ -3668,6 +3668,10 @@ there to write it with.
 - `static AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 
+**`Levee.Http.PlatformRefusals`**: What another Levee platform refuses with, put in the app's own words by the adapter that calls it.
+
+- `static MapRefusals<T>(this Levee.Result<T> answer, System.Func<Levee.Error!, Levee.Error?>? map = null) -> Levee.Result<T>`
+
 **`Levee.Http.ProviderActionAttribute`**: On a method of a typed provider client: one of the vendor's actions, and what it does at the vendor. Every action is sent again, by Levee's retries, a job's, a process's next run, or a run after a crash, since each of them runs at least once, so what an action does is something a repeat does nothing twice to, or, where the vendor holds it to nothing, is held to one send by a marker of Levee's (`Acts.Once`). The method that sends is the action it sends as: no call restates it.
 
 - `Acts { get; } -> Levee.Http.Acts`
@@ -3889,6 +3893,7 @@ there to write it with.
 - `static NotFound() -> Levee.Http.VendorFailure!`: A 404: the action's read says what none means.
 - `static RateLimited(System.TimeSpan? retryAfter = null) -> Levee.Http.VendorFailure!`: A 429, naming its wait when `retryAfter` is given: the caller's to keep.
 - `static Recorded() -> Levee.Http.VendorFailure!`: What `dotnet levee dev --record <provider>` saved for this request, replayed; nothing saved is refused, saying how to record it.
+- `static Refuses(Levee.Error! error) -> Levee.Http.VendorFailure!`: Another Levee platform's refusal (`ProviderAttribute.Platform`), as it would answer `error`: `Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer."))`.
 - `static Refuses(System.Net.HttpStatusCode status) -> Levee.Http.VendorFailure!`: The vendor's refusal: `status`, with no body.
 - `static Refuses<TRecord>(System.Net.HttpStatusCode status, TRecord record) -> Levee.Http.VendorFailure!`
 - `static Timeout() -> Levee.Http.VendorFailure!`: No answer: the attempt's timeout ends it, and the provider's retries try again.

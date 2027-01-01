@@ -436,7 +436,7 @@ A type is named as the wire sees it:
 - a type of the app's by its full name (`Acme.Notes.Contracts.NoteView`; a nested one under its holder as it's closed,
   `Acme.Outer<int>.Row`; `global::Name` in the global namespace), described once in the entry's `types`: a record's
   members (each with its wire name, its type, its `default`, the JSON it's read as when left out, a member with no
-  `default` being required, its `description`, [below](#field-descriptions), and its `unit`, what its numbers are counted in,
+  `default` being required, its `description`, [below](#field-descriptions), its `secret` or `personal` where it's marked so, and its `unit`, what its numbers are counted in,
   [Product events](events.md#in-the-catalog)) and its `retired` names, an enum's values, a choice's cases by their `$type`, or a value object's
   scalar, format, pattern and `unit`;
 - `?` where the wire takes null, by the contract's annotation at every depth: a member, the result, a list's items, a

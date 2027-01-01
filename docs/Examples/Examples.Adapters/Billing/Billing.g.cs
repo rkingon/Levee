@@ -71,6 +71,7 @@ internal sealed record SupportMessageView(global::System.Guid Id, string From, s
 internal sealed record SupportWatch(string Customer);
 
 /// <summary>Contoso.Billing.Kernel.Currency, as Billing publishes it.</summary>
+/// <remarks>Not held to its format here, which Billing may widen: Billing refuses one it doesn't take (input.invalid).</remarks>
 [global::Levee.ValueObject(typeof(string), Pattern = "^[A-Z]{3}$")]
 [global::System.Text.Json.Serialization.JsonConverter(typeof(Json))]
 internal readonly record struct KernelCurrency(string Value)

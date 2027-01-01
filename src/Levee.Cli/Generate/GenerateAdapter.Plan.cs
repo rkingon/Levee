@@ -74,11 +74,16 @@ internal static partial class GenerateAdapter
         return text => addresses.Aggregate(text, (edited, a) => Choose([name, a.Key], a.Url)(edited));
     }
 
-    private static JsonObject? Parse(string text)
+    /// <summary>What a settings file says <paramref name="key"/> is (<c>Billing:Url</c>), or null where it doesn't.</summary>
+    internal static string? Setting(string settings, string key) =>
+        Plan.Utf8(settings) is { } text && Parse(text, new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) is { } document
+            ? Keys(document, "").FirstOrDefault(k => string.Equals(k.Key, key, StringComparison.OrdinalIgnoreCase)).Value?.ToString() : null;
+
+    private static JsonObject? Parse(string text, JsonDocumentOptions options = default)
     {
         try
         {
-            return JsonNode.Parse(text) as JsonObject;
+            return JsonNode.Parse(text, documentOptions: options) as JsonObject;
         }
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
         {

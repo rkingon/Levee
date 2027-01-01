@@ -158,6 +158,23 @@ public sealed class CatalogDiffTests
         { "an error, newly declared", false, true, "declares orders.empty" },
     };
 
+    [Fact]
+    public void A_member_marked_or_unmarked_is_said_and_breaks_no_one()
+    {
+        var op = Op();
+        var (label, record) = op.Types.Where(t => t.Key == op.Type).Select(t => (t.Key, (RecordShape)t.Value)).Single();
+        CatalogCommand.OperationView With(Func<MemberShape, MemberShape> mark) =>
+            op with { Types = op.Types.ToDictionary(t => t.Key, t => t.Key == label ? record with { Members = [mark(record.Members[0]), .. record.Members.Skip(1)] } : t.Value, StringComparer.Ordinal) };
+        var at = $"input.{record.Members[0].Name}";
+
+        var marked = Between([op], [With(m => m with { Secret = true, Personal = true })]);
+        var unmarked = Assert.Single(Between([With(m => m with { Secret = true })], [op]));
+
+        Assert.Equal([(false, $"{at} is now marked secret."), (false, $"{at} is now marked personal.")], marked.Select(c => (c.Breaking, c.Message)));
+        Assert.Equal((false, $"{at} is no longer marked secret."), (unmarked.Breaking, unmarked.Message));
+        Assert.DoesNotContain("secret", CatalogFile.Serialize(new([op])), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// An app's word beginning levee., which LEVEE261 refuses since 0.18, renamed: the fix grants the new word as the old was,
     /// never keeping the old, which no build accepts. A module's own operation keeps the usual fix.

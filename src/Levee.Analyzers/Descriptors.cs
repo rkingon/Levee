@@ -753,11 +753,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor SendIdMade = Rule(
         "LEVEE130", "A send id is made where the send is decided",
-        "{0} passes {1} as {2}'s send id {3}, and it isn't one {0} was handed: a send id made on its way to the action may be another each run of the send (a job's retry, a run after a crash), a new act at the vendor. Fix: take it as a parameter marked as one, [SendId] {4} {5}, and pass it on as handed, never written; an adapter passes on the one its port marks");
+        "{0} passes {1} as {2}'s send id {3}, and it isn't one {0} was handed: a send id made on its way to the action may be another each run of the send (a job's retry, a run after a crash), a new act at the vendor. Fix: take it as a parameter marked as one, [SendId] {4} {5}, and pass it on as handed (a Guid as its text, <yourSendId>.ToString(), where text is taken), never written; an adapter passes on the one its port marks");
 
     public static readonly DiagnosticDescriptor SendIdInHandler = Rule(
         "LEVEE130", "A send id is made where the send is decided",
-        "{0} passes {1} as {2}'s send id {3}, made in the handler that sends: each run of it (a job's retry, a run after a crash) may make another, and one of the entity's id alone takes the next send the app means for this one. Fix: carry it in {4}, made by the operation that decides to send, and pass {5}.<YourSendId>");
+        "{0} passes {1} as {2}'s send id {3}, made in the handler that sends: each run of it (a job's retry, a run after a crash) may make another, and one of the entity's id alone takes the next send the app means for this one. Fix: carry it in {4}, made by the operation that decides to send, and pass {5}.<YourSendId> (a Guid as its text, {5}.<YourSendId>.ToString(), where text is taken)");
 
     public static readonly DiagnosticDescriptor SendIdRewritten = Rule(
         "LEVEE130", "A send id is made where the send is decided",

@@ -18,7 +18,7 @@ public sealed class SendIdTests
         public sealed record SendMail(Guid Note, string SendId, Envelope Envelope) : IOperation<Unit>;
         """, "App.Contracts", GeneratorTests.Levee)).Reference();
 
-    private static async Task<Probe.Output> Application(string port, string handler) =>
+    private static async Task<Probe.Output> Application(string port, string handler, params MetadataReference[] others) =>
         await Probe.CompileAsync("Application", Usings + $$"""
             namespace App;
             [Port]
@@ -30,7 +30,7 @@ public sealed class SendIdTests
             {
                 {{handler}}
             }
-            """, "App.Application", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, await Contracts());
+            """, "App.Application", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, await Contracts(), .. others]);
 
     private static IEnumerable<string> Made(Probe.Output output) =>
         output.Errors.Where(d => d.Id == "LEVEE130").Select(d => d.GetMessage(CultureInfo.InvariantCulture));
@@ -45,6 +45,79 @@ public sealed class SendIdTests
             $"public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct) => {send};");
 
         Assert.Empty(output.Errors);
+    }
+
+    /// <summary>A Guid's text is the same each run, so an app whose operation carries one needn't change its contract to send it.</summary>
+    [Theory]
+    [InlineData("operation.Note.ToString()")]
+    [InlineData("operation.Note.ToString(\"N\")")]
+    [InlineData("operation.Note.ToString(\"D\", System.Globalization.CultureInfo.InvariantCulture)")]
+    [InlineData("$\"{operation.Note}\"")]
+    [InlineData("$\"{operation.Note:N}\"")]
+    public async Task A_guid_is_passed_as_its_text(string passed)
+    {
+        var handler = await Application("[SendId]",
+            $"public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct) => mailer.SendAsync(\"ada\", {passed}, ct);");
+        var helper = await Application("[SendId]", $$"""
+            public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct) => Mail("ada", operation.Note, ct);
+
+            private Task<Result<Unit>> Mail(string to, [SendId] Guid id, CancellationToken ct) => mailer.SendAsync(to, {{passed.Replace("operation.Note", "id", StringComparison.Ordinal)}}, ct);
+            """);
+
+        Assert.Empty(handler.Errors);
+        Assert.Empty(helper.Errors);
+    }
+
+    [Theory]
+    [InlineData("$\"{id}:1\"")]
+    [InlineData("$\"{id,40}\"")]
+    [InlineData("id.ToString(to)")]
+    [InlineData("id.ToString().Trim()")]
+    [InlineData("other.ToString()")]
+    [InlineData("at.ToString()")]
+    [InlineData("$\"{at}\"")]
+    [InlineData("Guid.NewGuid().ToString()")]
+    public async Task What_isnt_a_handed_guids_text_alone_is_refused(string passed)
+    {
+        var output = await Application("[SendId]", $$"""
+            public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct) => Mail("ada", operation.Note, context.Now, operation.Note, ct);
+
+            private Task<Result<Unit>> Mail(string to, [SendId] Guid id, [SendId] DateTimeOffset at, Guid other, CancellationToken ct) => mailer.SendAsync(to, {{passed}}, ct);
+            """);
+
+        Assert.Contains(Made(output), m => m.StartsWith($"SendMailHandler.Mail passes {passed} as IMailer.SendAsync's send id sendId", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Box.Guid", "id.ToString()")]
+    [InlineData("Box.Guid", "$\"{id}\"")]
+    [InlineData("System.Guid<int>", "id.ToString()")]
+    public async Task Another_type_named_guid_is_refused(string type, string passed)
+    {
+        var lookalikes = await Probe.CompileAsync("Contracts", "namespace System { public sealed class Box { public sealed class Guid; } public sealed class Guid<T>; }", "Lookalikes", GeneratorTests.Levee);
+        var output = await Application("[SendId]", $$"""
+            public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+
+            private Task<Result<Unit>> Mail(string to, [SendId] {{type}} id, CancellationToken ct) => mailer.SendAsync(to, {{passed}}, ct);
+            """, lookalikes.Reference());
+
+        Assert.Contains(Made(output), m => m.StartsWith($"SendMailHandler.Mail passes {passed} as", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_guid_written_before_its_text_is_passed_is_refused()
+    {
+        var output = await Application("[SendId]", """
+            public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct) => Mail("ada", operation.Note, ct);
+
+            private Task<Result<Unit>> Mail(string to, [SendId] Guid id, CancellationToken ct)
+            {
+                id = Guid.NewGuid();
+                return mailer.SendAsync(to, id.ToString(), ct);
+            }
+            """);
+
+        Assert.StartsWith("SendMailHandler.Mail passes on its send id id, which it writes", Assert.Single(Made(output)), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -109,7 +182,7 @@ public sealed class SendIdTests
 
         var refused = Assert.Single(Made(output));
         Assert.StartsWith("SendMailHandler.Mail passes key as IMailer.SendAsync's send id sendId, and it isn't one SendMailHandler.Mail was handed", refused, StringComparison.Ordinal);
-        Assert.Contains("Fix: take it as a parameter marked as one, [SendId] string key, and pass it on as handed, never written", refused, StringComparison.Ordinal);
+        Assert.Contains("Fix: take it as a parameter marked as one, [SendId] string key, and pass it on as handed (a Guid as its text, <yourSendId>.ToString(), where text is taken), never written", refused, StringComparison.Ordinal);
     }
 
     [Theory]
