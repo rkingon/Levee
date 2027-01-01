@@ -304,3 +304,11 @@ Levee.Http.ProviderRequest.Fresh() -> Levee.Http.ProviderRequest!
 static Levee.Http.Kept<T>.implicit operator Levee.Http.Kept<T>(Levee.Error! error) -> Levee.Http.Kept<T>
 static Levee.Http.Kept<T>.implicit operator Levee.Http.Kept<T>(Levee.Result<T> result) -> Levee.Http.Kept<T>
 static Levee.Http.ProviderKeeping.KeepFor<T>(this Levee.Result<T> result, System.TimeSpan time) -> Levee.Http.Kept<T>
+Levee.Http.ProviderAttribute.Platform.get -> bool
+Levee.Http.ProviderAttribute.Platform.set -> void
+Levee.Http.ProviderReply.Answer<T>(string? nulls = null) -> Levee.Result<T>
+Levee.Http.ProviderReply.Items<T>(string? nulls = null) -> Levee.Result<Levee.Http.ProviderStream<T>!>
+static Levee.Http.ProviderRequest.Watch<TInput>(string! operation, TInput input) -> Levee.Http.ProviderRequest!
+Levee.Http.PlatformRefusals
+static Levee.Http.PlatformRefusals.MapRefusals<T>(this Levee.Result<T> answer, System.Func<Levee.Error!, Levee.Error?>? map = null) -> Levee.Result<T>
+static Levee.Http.Vendor.Refuses(Levee.Error! error) -> Levee.Http.VendorFailure!
