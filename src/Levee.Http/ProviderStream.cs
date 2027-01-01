@@ -54,10 +54,19 @@ public sealed class ProviderEvent
         return read.IsSuccess ? EventRead<T>.Item(read.Value) : read.Error;
     }
 
-    /// <summary>Its data as the failure a Levee subscription ended with, which names its own status.</summary>
-    internal Error Problem() => PlatformWire.Problem(_data) is { } problem
-        ? PlatformWire.Said(_call, problem, problem.Status, null, Unexpected)
-        : Unexpected("an error that isn't a problem");
+    /// <summary>
+    /// Its data as the failure a Levee subscription ended with, which names its own status: one Levee answers itself on a call
+    /// (the platform's fault, its rate limit) is answered so here, as worth another try as it is there.
+    /// </summary>
+    internal Error Problem()
+    {
+        if (PlatformWire.Problem(_data) is not { } problem)
+        {
+            return Unexpected("an error that isn't a problem");
+        }
+        var said = PlatformWire.Said(_call, problem, problem.Status, null, Unexpected);
+        return said.SaidBy is null ? said : _call.Refused(problem.Status, null) ?? said;
+    }
 
     /// <summary>Whether its data is exactly <paramref name="sentinel"/> (a vendor's <c>[DONE]</c>): compared, never read as text.</summary>
     public bool DataIs(string sentinel)

@@ -202,6 +202,9 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
     /// <summary>How many times the listener has begun listening, for a test to wait on.</summary>
     internal int Connects => Volatile.Read(ref _connects);
 
+    /// <summary>Whether every drain it listens for has had the wake its start gives it, and a job covers each that arrived: until then one may yet be enqueued.</summary>
+    internal bool Settled => Connects > 0 && _drains.Values.All(w => Interlocked.Read(ref w.Arrived) > 0 && Volatile.Read(ref w.Active) == 0);
+
     /// <summary>Awaited before each resolution of a drain's wakes; a test's holds one to order it against a run.</summary>
     internal Func<string, CancellationToken, Task>? Resolving { get; set; }
 

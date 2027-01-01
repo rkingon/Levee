@@ -2054,7 +2054,8 @@ internal sealed class BillingInvoicing(BillingApi billing) : IInvoicing
   0.12.2 or later, which says when a stream is done.
 - **A failure** reaches the adapter under its own code and kind (`BillingErrors.CustomerUnknown`), but for what every
   provider's does: a 429 is `provider.rate_limited`, a quota's among them; a 5xx is `provider.unavailable`; a token
-  refused twice is `provider.credential_refused`.
+  refused twice is `provider.credential_refused`. A subscription that ends with one of the first two partway through is
+  the same failure, as worth opening again.
 - **Left out, and said:** an operation marked `Destructive`, since a person approves each call of it, and one whose input is
   a single value rather than a record. `--access WORD` and `--operation NAME` take less; both are kept in
   `Billing.connection.json`, so a rerun asks the same.

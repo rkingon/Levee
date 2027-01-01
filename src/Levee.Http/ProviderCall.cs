@@ -441,18 +441,16 @@ internal sealed partial class ProviderCall
     /// (408), and anything of the server's (5xx). Each is transient, with the wait the vendor names: every action is safe to
     /// send again, by nature or by its key, so trying again is what can help.
     /// </summary>
-    public Error? Refused(HttpResponseMessage response)
+    public Error? Refused(HttpResponseMessage response) => Refused((int)response.StatusCode, RetryAfter(response.Headers.RetryAfter));
+
+    /// <summary>As <see cref="Refused(HttpResponseMessage)"/>, of a status said in the answer: a subscription's last event names one past its 200.</summary>
+    public Error? Refused(int status, TimeSpan? wait) => status switch
     {
-        var status = (int)response.StatusCode;
-        var wait = RetryAfter(response.Headers.RetryAfter);
-        return status switch
-        {
-            429 => Unavailable(LeveeErrors.ProviderRateLimited, $"{Named} was refused by {Provider.Name}'s rate limit.", wait),
-            408 => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} wasn't received whole by {Provider.Name} (408).", wait),
-            >= 500 => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} failed at {Provider.Name} ({status}).", wait),
-            _ => null,
-        };
-    }
+        429 => Unavailable(LeveeErrors.ProviderRateLimited, $"{Named} was refused by {Provider.Name}'s rate limit.", wait),
+        408 => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} wasn't received whole by {Provider.Name} (408).", wait),
+        >= 500 => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} failed at {Provider.Name} ({status}).", wait),
+        _ => null,
+    };
 
     /// <summary>
     /// A send that ended in an exception of the exchange's (out of time, the transport's, an answer broken off): transient,

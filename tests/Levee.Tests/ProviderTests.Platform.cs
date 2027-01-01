@@ -64,7 +64,10 @@ public sealed partial class ProviderTests
     }
 
     private static string Problem(int status, string code, ErrorKind kind, string detail = "It said so.") =>
-        JsonSerializer.Serialize(new ProblemView("t", status, detail, code, kind, false, "abc", null), LeveeJson.Options);
+        JsonSerializer.Serialize(new ProblemView("t", status, detail, code, kind, kind is ErrorKind.Unavailable, "abc", null), LeveeJson.Options);
+
+    /// <summary>A subscription's last event, where it ends with a failure.</summary>
+    private static string Ended(int status, string code, ErrorKind kind) => $"event: error\ndata: {Problem(status, code, kind)}\n\n";
 
     [Theory]
     [InlineData("https://sister.test")]
@@ -99,15 +102,15 @@ public sealed partial class ProviderTests
     }
 
     [Theory]
-    [InlineData("null", "!")]
-    [InlineData("""{"id":null,"state":"draft"}""", "!")]
-    [InlineData("""{"id":"1","state":"gone"}""", "!")]
-    [InlineData("<html>signed out</html>", "!")]
-    public async Task An_answer_its_contract_doesnt_have_is_unexpected_and_never_quoted(string body, string nulls)
+    [InlineData("null")]
+    [InlineData("""{"id":null,"state":"draft"}""")]
+    [InlineData("""{"id":"1","state":"gone"}""")]
+    [InlineData("<html>signed out</html>")]
+    public async Task An_answer_its_contract_doesnt_have_is_unexpected_and_never_quoted(string body)
     {
         _transport.Then(HttpStatusCode.OK, body);
 
-        var found = await Platform<Sister>().FindAsync<SisterNote>(nulls, Ct);
+        var found = await Platform<Sister>().FindAsync<SisterNote>("!", Ct);
 
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, found.Error!.Code);
         Assert.DoesNotContain("signed out", found.Error.Message, StringComparison.Ordinal);
@@ -127,17 +130,6 @@ public sealed partial class ProviderTests
         Assert.Equal(("note.missing", ErrorKind.NotFound), (missing.Error!.Code, missing.Error.Kind));
         Assert.Equal(("note.taken", ErrorKind.Conflict), (taken.Error!.Code, taken.Error.Kind));
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, page.Error!.Code);
-    }
-
-    /// <summary>What a retry or a wait answers is the provider client's, as at any vendor, whatever the platform's body says.</summary>
-    [Fact]
-    public async Task A_platform_busy_or_down_is_a_provider_busy_or_down()
-    {
-        _transport.Then(HttpStatusCode.TooManyRequests, Problem(429, "quota.exceeded", ErrorKind.Unavailable), r => r.Headers.Add("Retry-After", "3600"));
-        Assert.Equal(LeveeErrors.ProviderRateLimited, (await Platform<Sister>().FindAsync<SisterNote>(null, Ct)).Error!.Code);
-
-        _transport.Then(HttpStatusCode.ServiceUnavailable, Problem(503, "vendor.busy", ErrorKind.Unavailable));
-        Assert.Equal(LeveeErrors.ProviderUnavailable, (await Platform<Sister>().FindAsync<SisterNote>(null, Ct)).Error!.Code);
     }
 
     [Fact]
@@ -168,7 +160,6 @@ public sealed partial class ProviderTests
 
     [Theory]
     [InlineData("data: 1\n\n", LeveeErrors.ProviderUnavailable)]
-    [InlineData("data: 1\n\nevent: error\ndata: {\"title\":\"t\",\"status\":403,\"detail\":\"d\",\"code\":\"note.closed\",\"kind\":\"forbidden\",\"transient\":false,\"trace\":\"t\",\"errors\":null}\n\n", "note.closed")]
     [InlineData("data: 1\n\nevent: error\ndata: signed out\n\n", LeveeErrors.ProviderUnexpectedResponse)]
     [InlineData("data: 1\n\ndata: null\n\nevent: completed\ndata: {}\n\n", LeveeErrors.ProviderUnexpectedResponse)]
     public async Task A_platforms_subscription_that_ends_short_fails_with_why(string events, string code)
@@ -181,6 +172,25 @@ public sealed partial class ProviderTests
         Assert.True(await items.MoveNextAsync());
         Assert.Equal(1, items.Current);
         Assert.Equal(code, (await Assert.ThrowsAsync<OperationFailedException>(async () => await items.MoveNextAsync())).Error.Code);
+    }
+
+    /// <summary>What a retry or a wait answers is the provider client's, as at any vendor, whatever the platform's body says, and the same after a stream's first item as answered to a call.</summary>
+    [Theory]
+    [InlineData(500, LeveeErrors.Internal, ErrorKind.Internal, LeveeErrors.ProviderUnavailable)]
+    [InlineData(503, "notes.down", ErrorKind.Unavailable, LeveeErrors.ProviderUnavailable)]
+    [InlineData(429, LeveeErrors.QuotaExceeded, ErrorKind.Unavailable, LeveeErrors.ProviderRateLimited)]
+    public async Task A_platforms_fault_mid_stream_is_the_one_a_call_answers(int status, string said, ErrorKind kind, string code)
+    {
+        // Too long a wait to send again within the call.
+        _transport.Then((HttpStatusCode)status, Problem(status, said, kind), r => r.Headers.Add("Retry-After", "3600"));
+        var called = (await Platform<Sister>().FindAsync<SisterNote>(null, Ct)).MapRefusals().Error!;
+        _transport.Then((_, _) => Task.FromResult(EventStream("data: 1\n\n" + Ended(status, said, kind))));
+
+        await using var stream = (await Platform<Sister>().WatchAsync<int>(null, Ct)).MapRefusals(_ => throw new InvalidOperationException("Not the platform's to map.")).Value;
+        var ended = (await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct))).Error;
+
+        Assert.Equal((code, ErrorKind.Unavailable, true), (ended.Code, ended.Kind, ended.Transient));
+        Assert.Equal((called.Code, called.Kind, called.Transient), (ended.Code, ended.Kind, ended.Transient));
     }
 
     [Fact]
@@ -222,10 +232,8 @@ public sealed partial class ProviderTests
     [InlineData(HttpStatusCode.Unauthorized, LeveeErrors.ProviderUnexpectedResponse)]
     public async Task What_the_call_itself_failed_with_passes_unmapped(HttpStatusCode status, string code)
     {
-        for (var i = 0; i < 4; i++)
-        {
-            _transport.Then(status, "<html></html>", r => r.Headers.Add("Retry-After", "3600"));
-        }
+        _transport.Then(status, "<html></html>", r => r.Headers.Add("Retry-After", "3600"));
+
         var found = await Platform<Sister>().FindAsync<SisterNote>(null, Ct);
 
         Assert.Equal(code, found.Error!.Code);
@@ -235,17 +243,21 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_platforms_refusal_mid_stream_is_mapped_as_it_comes()
     {
-        const string events = "data: 1\n\nevent: error\ndata: {\"title\":\"t\",\"status\":403,\"detail\":\"d\",\"code\":\"note.closed\",\"kind\":\"forbidden\",\"transient\":false,\"trace\":\"t\",\"errors\":null}\n\n";
-        _transport.Then((_, _) => Task.FromResult(EventStream(events))).Then((_, _) => Task.FromResult(EventStream(events)));
-        var sister = Platform<Sister>();
-        async Task<string> EndsWith(Func<Error, Error?>? map)
+        var events = "data: 1\n\n" + Ended(403, "note.closed", ErrorKind.Forbidden);
+        for (var i = 0; i < 3; i++)
         {
-            await using var stream = (await sister.WatchAsync<int>(null, Ct)).MapRefusals(map).Value;
+            _transport.Then((_, _) => Task.FromResult(EventStream(events)));
+        }
+        var sister = Platform<Sister>();
+        async Task<string> EndsWith(Func<Result<ProviderStream<int>>, Result<ProviderStream<int>>> mapped)
+        {
+            await using var stream = mapped(await sister.WatchAsync<int>(null, Ct)).Value;
             return (await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct))).Error.Code;
         }
 
-        Assert.Equal("notes.ended", await EndsWith(_ => Error.Conflict("notes.ended", "It ended.")));
-        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, await EndsWith(null));
+        Assert.Equal("note.closed", await EndsWith(watched => watched));
+        Assert.Equal("notes.ended", await EndsWith(watched => watched.MapRefusals(_ => Error.Conflict("notes.ended", "It ended."))));
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, await EndsWith(watched => watched.MapRefusals()));
     }
 
     /// <summary>A failure is mapped the same whether the platform said it before the stream opened or after.</summary>
@@ -253,7 +265,7 @@ public sealed partial class ProviderTests
     public async Task A_refusal_mapped_twice_keeps_what_the_first_answered()
     {
         _transport.Then(HttpStatusCode.Forbidden, Problem(403, "note.closed", ErrorKind.Forbidden)).Then((_, _) => Task.FromResult(EventStream(
-            "event: error\ndata: {\"title\":\"t\",\"status\":403,\"detail\":\"d\",\"code\":\"note.closed\",\"kind\":\"forbidden\",\"transient\":false,\"trace\":\"t\",\"errors\":null}\n\n")));
+            Ended(403, "note.closed", ErrorKind.Forbidden))));
         var sister = Platform<Sister>();
         async Task<Result<ProviderStream<int>>> Watch() =>
             (await sister.WatchAsync<int>(null, Ct)).MapRefusals(_ => Error.Conflict("notes.ended", "It ended.")).MapRefusals();

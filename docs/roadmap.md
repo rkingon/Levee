@@ -17,7 +17,3 @@ section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md
 - **A staff connection's length chosen on the consent page:** the app offers several lengths and a default
   (`s.Refreshes(offers, byDefault)`), and the staff member picks one as they connect a client:
   [a staff connection's length chosen as it's granted](decisions/a-staff-connections-length-chosen-as-its-granted.md).
-- **A connected platform's own fault partway through a subscription, as transient as on a call:** a 5xx answered to a call is
-  `provider.unavailable`, where the same fault after a stream's first item is the platform's `internal`, which `MapRefusals`
-  makes `provider.unexpected_response`, never worth another try. Aligned, or the reason they differ recorded:
-  [another Levee platform](decisions/another-levee-platform-connected-by-its-catalog.md).

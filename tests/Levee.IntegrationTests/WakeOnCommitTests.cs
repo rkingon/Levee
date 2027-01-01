@@ -56,6 +56,8 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
 
     private static string Name() => $"d{Guid.CreateVersion7():N}";
 
+    private static TaskCompletionSource Gate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private static string Queue() => $"q{Guid.CreateVersion7():N}"[..30];
 
     private static (string Tenant, Member Member) NewTenant()
@@ -89,9 +91,10 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
     /// <summary>Started, listening, its first scheduled run and the start's wake ended: nothing of the drain's is queued or running.</summary>
     private async Task QuietAsync(IHost host, string drain)
     {
-        await UntilAsync(() => host.Services.GetRequiredService<DrainWakeListener>().Connects > 0, TimeSpan.FromSeconds(10), "The listener never listened.");
         await UntilAsync(async () => await postgres.CountAsync("select count(*) from oxbow_periodic_job where name = $1 and last_run_at is not null",
             $"levee-events:{drain}") > 0, TimeSpan.FromSeconds(20), "The schedule never ran the drain.");
+        // The start's wake, met by the schedule's run, enqueues its own only once that run has ended: no job is live between the two.
+        await UntilAsync(() => host.Services.GetRequiredService<DrainWakeListener>().Settled, TimeSpan.FromSeconds(20), "The start's wake was never heard, or never resolved.");
         await UntilAsync(async () => await JobsAsync(drain, Live) == 0, TimeSpan.FromSeconds(10), "The drain's start runs never ended.");
     }
 
@@ -199,8 +202,8 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
     public async Task A_burst_behind_a_running_run_costs_one_run_after_it_and_what_committed_meanwhile_is_delivered_by_it()
     {
         var (name, queue) = (Name(), Queue());
-        var (first, firstGo) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
-        var (burst, burstGo) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var (first, firstGo) = (Gate(), Gate());
+        var (burst, burstGo) = (Gate(), Gate());
         var drain = new RecordingDrain();
         using var host = Build(name, drain, queue);
         await host.StartAsync(Ct);
@@ -262,8 +265,8 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
     public async Task A_resolver_that_waited_its_turn_sees_the_job_enqueued_meanwhile_and_enqueues_no_other()
     {
         var (name, queue) = (Name(), Queue());
-        var (first, firstGo) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
-        var (during, duringGo) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var (first, firstGo) = (Gate(), Gate());
+        var (during, duringGo) = (Gate(), Gate());
         var drain = new RecordingDrain();
         using var host = Build(name, drain, queue);
         await host.StartAsync(Ct);
@@ -586,8 +589,8 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
     public async Task A_woken_run_that_finds_the_drain_held_runs_once_its_holder_lets_go_with_no_further_commit()
     {
         var (name, queue) = (Name(), Queue());
-        var delivering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivering = Gate();
+        var release = Gate();
         var drain = new RecordingDrain();
         using var host = Build(name, drain, queue);
         await host.StartAsync(Ct);

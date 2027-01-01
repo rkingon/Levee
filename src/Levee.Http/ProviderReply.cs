@@ -147,7 +147,8 @@ public sealed class ProviderReply
     /// The items of another Levee platform's subscription as they arrive, sent as <see cref="ProviderRequest.Watch{TInput}"/>
     /// with <c>StreamAsync</c>: the platform's own events passed over (its keepalives, a resumable stream's marks), its failure
     /// ending the stream with the code it said, and one that stops before the platform says it's done cut off
-    /// (<see cref="LeveeErrors.ProviderUnavailable"/>). A refusal before it opened is read as <see cref="Answer{T}"/> reads one.
+    /// (<see cref="LeveeErrors.ProviderUnavailable"/>). A refusal before it opened is read as <see cref="Answer{T}"/> reads one,
+    /// and what Levee answers itself there (a 429, a 5xx) it answers itself as the stream's failure too.
     /// </summary>
     /// <param name="nulls">Where an item takes null, as <see cref="Answer{T}"/> takes it.</param>
     public Result<ProviderStream<T>> Items<T>(string? nulls = null)
