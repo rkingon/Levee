@@ -330,6 +330,8 @@ public sealed partial class ProviderTests
         IReadOnlyList<int> list = [1, 2];
         next = StandInAnswer<IReadOnlyList<int>>.Success(list);
         var listed = await sister.FindAsync<IReadOnlyList<int>>(null, Ct);
+        next = StandInAnswer<int?>.Success(null);
+        var noCount = await sister.FindAsync<int?>(null, Ct);
         next = null;
         var unanswered = await Assert.ThrowsAsync<InvalidOperationException>(() => sister.FindAsync<Unit>(null, Ct));
 
@@ -338,6 +340,8 @@ public sealed partial class ProviderTests
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, refused.Error!.Code);
         Assert.Equal(Unit.Value, done.Value);
         Assert.Equal([1, 2], listed.Value);
+        Assert.True(noCount.IsSuccess, noCount.Error?.Message);
+        Assert.Null(noCount.Value);
         Assert.Contains("sister notes.find has no answer in SisterStandIn", unanswered.Message, StringComparison.Ordinal);
     }
 

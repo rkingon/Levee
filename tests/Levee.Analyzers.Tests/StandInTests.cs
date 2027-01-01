@@ -202,6 +202,7 @@ public sealed class StandInTests
     [InlineData("SendAsync(ProviderRequest.Post(endpoint, input), static reply => reply.Answer<Invoice>(), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
     [InlineData("SendAsync(ProviderRequest.Post(\"invoices.find\"), static reply => reply.Answer<Invoice>(), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
     [InlineData("SendAsync(ProviderRequest.Watch(\"invoices.find\", input), static reply => reply.Answer<Invoice>(), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
+    [InlineData("SendAsync(ProviderRequest.Post(\"invoices.find\", input), reply => Read(reply), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
     public async Task A_platform_action_connect_doesnt_write_keeps_its_untyped_answer(string send, string member)
     {
         var output = await Compile($$"""
@@ -210,6 +211,8 @@ public sealed class StandInTests
             {
                 [ProviderAction("invoices.other", Acts.Reads)]
                 public Task<Result<Invoice>> OtherAsync(Find input, TenantEndpoint endpoint, CancellationToken ct) => platform.{{send}};
+
+                private static Result<Invoice> Read(ProviderReply reply) => reply.Answer<Invoice>();
             }
 
             internal sealed record Find(string Id);

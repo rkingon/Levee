@@ -2103,7 +2103,7 @@ nothing. A null the contract takes is `StandInAnswer<InvoicesInvoiceView?>.Succe
 its interface, and `Unit.Value` is written as the platform writes it. A choice's case is written as the choice, so it's
 read back as the case it was. A subscription answers its items, `StandInItems<T>.Of(...)`, then its end, or
 `.ThenFails(error)` for the failure it would end with, or `Vendor.Refuses(error)`, refused before it opens. An action of
-the app's own on the client keeps the wire's form (`StandInAnswer`). An answer in another shape than its member, written
+the app's own on the client is answered as any vendor's is, typed by Levee's read where it has one, else in the wire's form. An answer in another shape than its member, written
 against an earlier Levee or before a rerun of `connect` changed a type, fails the build
 ([LEVEE213](rules.md#levee213-a-stand-in-answers-as-its-interface-asks)).
 

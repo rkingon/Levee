@@ -674,6 +674,9 @@ by hand they're refused with a fix of their own, a `[Settings]` record
 ([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)). So are stand-ins: `StandInRegistry.Add` is the
 generated registration's, which adds only a `[StandIn]` class implementing the interface generated from its provider's
 actions; by hand it's refused, its fix that declaration ([LEVEE205](#levee205-a-provider-declares-what-it-uses-in-dev)).
+`StandInRegistry.WatchInput` is the generated dispatch's too, reading what a connected platform's subscription was asked
+with from its query; by hand it's refused, its fix the member's own `input` parameter, which the dispatch hands it
+([Another Levee platform](providers.md#another-levee-platform)).
 
 A module of Levee's own is composed the same way: by the one reference to its package, the root's generated
 `LeveeComposition.Modules` listing it and `AddLeveeOperations` registering it once
