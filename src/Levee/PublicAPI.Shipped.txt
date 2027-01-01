@@ -2361,3 +2361,7 @@ override Levee.ParentNamer.ToString() -> string!
 override sealed Levee.ParentNamer.Equals(Levee.Principal? other) -> bool
 static Levee.ParentNamer.operator !=(Levee.ParentNamer? left, Levee.ParentNamer? right) -> bool
 static Levee.ParentNamer.operator ==(Levee.ParentNamer? left, Levee.ParentNamer? right) -> bool
+Levee.SignInCodeVerdict
+Levee.SignInCodeVerdict.Expired = 2 -> Levee.SignInCodeVerdict
+Levee.SignInCodeVerdict.Right = 1 -> Levee.SignInCodeVerdict
+Levee.SignInCodeVerdict.Wrong = 0 -> Levee.SignInCodeVerdict

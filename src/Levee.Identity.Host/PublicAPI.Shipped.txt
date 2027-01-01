@@ -537,3 +537,40 @@ Levee.Identity.ConsentState.More.get -> Levee.Web.PostTarget?
 Levee.Identity.ConsentState.Omitted.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!
 Levee.Identity.LeveeThirdPartyClients.ParentConnections() -> Levee.Identity.LeveeThirdPartyClients!
 Levee.Identity.LeveeThirdPartyClients.ParentNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!
+Levee.Identity.CodeState.SixDigits.get -> bool
+Levee.Identity.SignInCodeAsk
+Levee.Identity.SignInCodeAsk.<Clone>$() -> Levee.Identity.SignInCodeAsk!
+Levee.Identity.SignInCodeAsk.Address.get -> string!
+Levee.Identity.SignInCodeAsk.Address.init -> void
+Levee.Identity.SignInCodeAsk.Deconstruct(out System.Guid Id, out string! Address, out System.DateTimeOffset Expires) -> void
+Levee.Identity.SignInCodeAsk.Equals(Levee.Identity.SignInCodeAsk? other) -> bool
+Levee.Identity.SignInCodeAsk.Expires.get -> System.DateTimeOffset
+Levee.Identity.SignInCodeAsk.Expires.init -> void
+Levee.Identity.SignInCodeAsk.Id.get -> System.Guid
+Levee.Identity.SignInCodeAsk.Id.init -> void
+Levee.Identity.SignInCodeAsk.SignInCodeAsk(System.Guid Id, string! Address, System.DateTimeOffset Expires) -> void
+Levee.Identity.SignInCodeTry
+Levee.Identity.SignInCodeTry.<Clone>$() -> Levee.Identity.SignInCodeTry!
+Levee.Identity.SignInCodeTry.Address.get -> string!
+Levee.Identity.SignInCodeTry.Address.init -> void
+Levee.Identity.SignInCodeTry.Code.get -> string!
+Levee.Identity.SignInCodeTry.Code.init -> void
+Levee.Identity.SignInCodeTry.Deconstruct(out System.Guid Id, out string! Address, out string! Reference, out string! Code) -> void
+Levee.Identity.SignInCodeTry.Equals(Levee.Identity.SignInCodeTry? other) -> bool
+Levee.Identity.SignInCodeTry.Id.get -> System.Guid
+Levee.Identity.SignInCodeTry.Id.init -> void
+Levee.Identity.SignInCodeTry.Reference.get -> string!
+Levee.Identity.SignInCodeTry.Reference.init -> void
+Levee.Identity.SignInCodeTry.SignInCodeTry(System.Guid Id, string! Address, string! Reference, string! Code) -> void
+Levee.Identity.SignInMethods.EmailCodes<TSend, TCheck>(System.Func<Levee.Identity.SignInCodeAsk!, TSend>! send, System.Func<Levee.Identity.SignInCodeTry!, TCheck>! check) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.SmsCodes<TSend, TCheck>(System.Func<Levee.Identity.SignInCodeAsk!, TSend>! send, System.Func<Levee.Identity.SignInCodeTry!, TCheck>! check) -> Levee.Identity.SignInMethods!
+override Levee.Identity.SignInCodeAsk.Equals(object? obj) -> bool
+override Levee.Identity.SignInCodeAsk.GetHashCode() -> int
+override Levee.Identity.SignInCodeAsk.ToString() -> string!
+override Levee.Identity.SignInCodeTry.Equals(object? obj) -> bool
+override Levee.Identity.SignInCodeTry.GetHashCode() -> int
+override Levee.Identity.SignInCodeTry.ToString() -> string!
+static Levee.Identity.SignInCodeAsk.operator !=(Levee.Identity.SignInCodeAsk? left, Levee.Identity.SignInCodeAsk? right) -> bool
+static Levee.Identity.SignInCodeAsk.operator ==(Levee.Identity.SignInCodeAsk? left, Levee.Identity.SignInCodeAsk? right) -> bool
+static Levee.Identity.SignInCodeTry.operator !=(Levee.Identity.SignInCodeTry? left, Levee.Identity.SignInCodeTry? right) -> bool
+static Levee.Identity.SignInCodeTry.operator ==(Levee.Identity.SignInCodeTry? left, Levee.Identity.SignInCodeTry? right) -> bool

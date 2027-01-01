@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.35.0 (2027-01-01)
+
+Sign-in codes a vendor makes and checks. An app hands its email or text codes to a verification service such as Twilio Verify, or to one of its own, through two operations: one has the code sent, the other asks whether what a person typed is right. The caps, the tries, lockout and single use stay Levee's.
+
+**Upgrading:**
+
+- **Sign-in's store has a migration** (`20261231000000_VendorCodes`): run the Tool before the Hosts, as on any release. An
+  app that turns a channel to its vendor's codes does so once every Host runs this release; a code sent before the switch,
+  either way, signs no one in, and its person asks for another.
+
+### Levee.Identity
+- **Sign-in codes a vendor makes and checks** (Twilio Verify, or a service of the app's own):
+  `o.SignIn.SmsCodes(ask => new <YourSend>(...), tried => new <YourCheck>(...))`, and `EmailCodes` the same. The first
+  operation answers the vendor's reference, the second a `SignInCodeVerdict`; the caps, tries, lockout and uniform
+  answers stay Levee's ([A code its vendor makes and checks](https://github.com/rkingon/Levee/blob/main/docs/sign-in.md#a-code-its-vendor-makes-and-checks)).
+- **`CodeState.SixDigits`:** whether a Code page's input may ask for six digits; a vendor's code has a form of its own.
+- **A code-delivery operation that's `[Cached]` refuses the Host's start:** a kept answer would be a code never sent.
+- A first-party check's `invalid_code` says "The code wasn't confirmed.", and Levee.Web's `sign_in.code_wrong` "That code
+  wasn't confirmed: check it, or send a new one."
+
 ## 0.34.0 (2026-12-31)
 
 One Levee platform connected to another. `dotnet levee connect` writes a typed client of the operations another platform grants this app, its failure codes and its subscriptions included, into the Adapter project, and its adapter answers in the app's own words.
@@ -39,21 +59,3 @@ No migration.
   is `provider.unexpected_response`.
 - **A platform's stand-in answers only the operations it writes,** and `Vendor.Refuses(Error.NotFound(code, message))` answers
   as the platform refusing would.
-
-## 0.33.1 (2026-12-31)
-
-A connection to a whole organization, picked by its member and usable from its first call. The consent page chooses nothing for them, an app may offer a partition's sub-scopes without the partition, and an MCP client connected to an organization isn't asked which one it is.
-
-**Upgrading:**
-
-- **An app's own consent page (`o.Pages.Consent<T>()`), where the Host calls `t.ParentConnections()`:** a member's state may now have no partition `Chosen`, with `Words` and `Omitted` empty. Render it as a choice still to make; a page that reads the chosen one with `First(p => p.Chosen)` throws. Levee's own page needs nothing.
-- **`t.SubscopesOnly(...)`, if you turn it on:** every Host serving sign-in on 0.33.1 first. No migration, and nothing else to run.
-
-### Levee.Identity.Host
-- **With `t.ParentConnections()` on, the consent page chooses nothing for the member.** They pick a project, one of its sub-scopes or an organization, and see what the client gets there before Allow appears. What they last connected the client to starts chosen when they connect it again. An Allow with nothing shown, from an app's own page, grants nothing and comes back with its choice shown ([the decision](https://github.com/rkingon/Levee/blob/main/docs/decisions/a-consent-that-chooses-nothing.md)).
-- **`t.SubscopesOnly("live", "test")`:** as `t.Subscopes(...)`, the partition itself never offered, for an app that runs no work there ([A sub-scope](https://github.com/rkingon/Levee/blob/main/docs/sign-in.md#a-sub-scope)).
-- **The consent page's own words:** an Allow for a choice the page hadn't shown says so, rather than that something changed; and projects reached through an organization are headed as one project each.
-- **Connected apps:** each Revoke button is named by where its connection acts, so a screen reader tells two of one client apart.
-
-### Levee.Mcp
-- **A client connected to a whole organization isn't asked which.** It needn't know the organization's key: a tool at an organization's level is listed to it without that input, and a call that names none runs at its connection's. One naming another organization is still refused (`scope.parent`), and every other caller sees the input as before ([MCP](https://github.com/rkingon/Levee/blob/main/docs/clients.md#mcp)).
