@@ -30,8 +30,9 @@ internal static class Connect
         var folder = Path.Combine(Path.GetDirectoryName(project)!, name);
         string At(string kind) => Path.Combine(folder, $"{name}.{kind}");
         var before = Connection.Read(At("connection.json"));
+        var first = before is null;
         var check = args.Flag("check");
-        if (check && before is null)
+        if (check && first)
         {
             throw new CliException($"{name} isn't connected: there's no {Path.GetRelativePath(root, At("connection.json"))}. Fix: dotnet levee connect {name} --url <where it serves its operations>.");
         }
@@ -39,7 +40,7 @@ internal static class Connect
         {
             throw new CliException($"--check holds the client to what it was connected with, and --{changing} would change that. Fix: run it with one or the other.");
         }
-        if (before is not null && args.Flag("sandbox"))
+        if (!first && args.Flag("sandbox"))
         {
             throw new CliException($"--sandbox is said as {name} is first connected. Fix: in {name}.cs, [Provider(..., Dev = DevUses.Sandbox)].");
         }
@@ -49,7 +50,7 @@ internal static class Connect
             : await FetchedAsync(name, connection, wire, environment ?? Environment.GetEnvironmentVariable, ct);
         var served = Parsed(text, connection);
         var (taken, left) = Taken(served, connection, name);
-        if (before is null)
+        if (first)
         {
             connection = connection with { LeftOut = ConnectedNames.Shared(taken.Operations.Select(o => o.Type)) };
         }
@@ -84,7 +85,6 @@ internal static class Connect
         Rewrite(At("catalog.json"), snapshot);
         Rewrite(At("g.cs"), client);
         // The app's from its first writing, to change, rename or fold into a file of its own.
-        var first = before is null;
         if (first)
         {
             plan.Create(At("cs"), Setup(name, $"{Files.RootNamespace(project)}.{name}", args.Flag("sandbox")));
@@ -101,24 +101,7 @@ internal static class Connect
         {
             await output.WriteLineAsync($"  left out  {operation}: {why}");
         }
-        List<string> remaining = [];
-        if (first)
-        {
-            remaining.Add($"Its client's credentials, where the app's other secrets are: {name}:ClientId and {name}:ClientSecret, never in a committed file.");
-        }
-        if (before is null || before.Url != connection.Url || before.TokenUrl != connection.TokenUrl)
-        {
-            remaining.AddRange(Unaddressed(root, name, connection));
-        }
-        if (first)
-        {
-            remaining.Add($"An adapter of the app's own port that takes {name}Api and maps its types and its refusals into the app's (docs/providers.md#Another Levee platform).");
-        }
-        if (connection.Catalog is { } kept && Outside(root, Path.GetFullPath(kept, folder)))
-        {
-            remaining.Add($"The catalog it's written from is outside this repository ({Path.GetFullPath(kept, folder)}), where neither --check in CI nor another checkout finds it. "
-                + $"Fix: keep a copy in the repository, --catalog <its path here>; or ask the platform itself, --url {connection.Url}.");
-        }
+        var remaining = Remaining(root, name, before, connection, folder).ToList();
         if (remaining.Count > 0)
         {
             await output.WriteLineAsync("\nLeft for you:");
@@ -128,6 +111,31 @@ internal static class Connect
             }
         }
         return 0;
+    }
+
+    /// <summary>What's the app's to do once it's written: on its first connection, and where a rerun moved or reads what it can't follow.</summary>
+    private static IEnumerable<string> Remaining(string root, string name, Connection? before, Connection connection, string folder)
+    {
+        if (before is null)
+        {
+            yield return $"Its client's credentials, where the app's other secrets are: {name}:ClientId and {name}:ClientSecret, never in a committed file.";
+        }
+        if (before is null || before.Url != connection.Url || before.TokenUrl != connection.TokenUrl)
+        {
+            foreach (var setting in Unaddressed(root, name, connection))
+            {
+                yield return setting;
+            }
+        }
+        if (before is null)
+        {
+            yield return $"An adapter of the app's own port that takes {name}Api and maps its types and its refusals into the app's (docs/providers.md#Another Levee platform).";
+        }
+        if (connection.Catalog is { } file && Path.GetFullPath(file, folder) is var kept && Outside(root, kept))
+        {
+            yield return $"The catalog it's written from is outside this repository ({kept}), where neither --check in CI nor another checkout finds it. "
+                + $"Fix: keep a copy in the repository, --catalog <its path here>; or ask the platform itself, --url {connection.Url}.";
+        }
     }
 
     /// <summary>Each Host's setting its calls would go elsewhere by, or nowhere: what it says now, and what it was connected at.</summary>
@@ -238,7 +246,7 @@ internal static class Connect
         }
         var asked = seen.Where(o => (connection.Access.Count == 0 || connection.Access.Contains(o.Access, StringComparer.Ordinal))
             && (connection.Operations.Count == 0 || connection.Operations.Contains(o.Name, StringComparer.Ordinal))).ToList();
-        var left = asked.Select(o => (o.Name, Why: Unattended(o))).Where(o => o.Why is not null).Select(o => (Operation: o.Name, Why: o.Why!)).ToList();
+        var left = (from o in asked let why = Unattended(o) where why is not null select (Operation: o.Name, Why: why)).ToList();
         var taken = asked.Where(o => Unattended(o) is null).ToList();
         if (taken.Count > 0)
         {
