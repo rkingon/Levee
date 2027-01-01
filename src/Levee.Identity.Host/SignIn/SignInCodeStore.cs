@@ -377,8 +377,7 @@ internal sealed partial class SignInCodeStore(
                 await using (var connection = await identity.OpenConnectionAsync(CancellationToken.None))
                 await using (var transaction = await connection.BeginTransactionAsync(CancellationToken.None))
                 {
-                    // The code's row, then the account's, as a wrong guess takes them: the other way round, each could wait on the other.
-                    var redeemed = await UnspentAsync(connection, transaction, challenge, CancellationToken.None)
+                    var redeemed = await UnspentAsync(connection, transaction, challenge, address, reference!, CancellationToken.None)
                         ? await SpendAsync(connection, transaction, challenge, address, Purpose(channel, purpose), proved, CancellationToken.None, reference)
                         : Redeemed.NoLiveCode;
                     await transaction.CommitAsync(CancellationToken.None);
@@ -388,7 +387,7 @@ internal sealed partial class SignInCodeStore(
                 await using (var connection = await identity.OpenConnectionAsync(CancellationToken.None))
                 await using (var transaction = await connection.BeginTransactionAsync(CancellationToken.None))
                 {
-                    var locked = guess is not null && await UnspentAsync(connection, transaction, challenge, CancellationToken.None)
+                    var locked = guess is not null && await UnspentAsync(connection, transaction, challenge, address, reference!, CancellationToken.None)
                         && await guess.CountAsync(connection, transaction, time.GetUtcNow(), CancellationToken.None);
                     await transaction.CommitAsync(CancellationToken.None);
                     return locked ? Redeemed.Locked : Redeemed.Wrong;
@@ -419,20 +418,29 @@ internal sealed partial class SignInCodeStore(
     }
 
     /// <summary>
-    /// Whether the code is still unspent, its row locked in <paramref name="transaction"/>: a wrong try answered after a right one
-    /// signed in counts against no one, since that sign-in ended the tries before it.
+    /// Whether neither the challenge nor the vendor's code it was tried under is spent, in the address's turn until
+    /// <paramref name="transaction"/> ends: a wrong try answered after a right one signed in counts against no one, since that
+    /// sign-in ended the tries before it, and the reference may have gone to a newer challenge that spent it
+    /// (<see cref="AttachAsync"/>). A right answer and a wrong one both take the turn first, so neither waits on the other's rows.
     /// </summary>
-    public static async Task<bool> UnspentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid challenge, CancellationToken ct)
+    public static async Task<bool> UnspentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid challenge, string address, string reference,
+        CancellationToken ct)
     {
-        await using var unspent = new NpgsqlCommand("select 1 from identity.levee_sign_in_codes where id = $1 and consumed_at is null for update", connection, transaction);
-        unspent.Parameters.Add(new() { Value = challenge });
-        return await unspent.ExecuteScalarAsync(ct) is not null;
+        await TurnAsync(connection, transaction, address, ct);
+        await using var spent = new NpgsqlCommand("""
+            select 1 from identity.levee_sign_in_codes where address = $2 and (id = $1 or reference = $3) and consumed_at is not null limit 1
+            """, connection, transaction);
+        spent.Parameters.Add(new() { Value = challenge });
+        spent.Parameters.Add(new() { Value = address });
+        spent.Parameters.Add(new() { Value = reference });
+        return await spent.ExecuteScalarAsync(ct) is null;
     }
 
     /// <summary>A code its vendor judged right spent, in <paramref name="transaction"/>: false where it's no longer the live one under <paramref name="reference"/>.</summary>
     public async Task<bool> SpendJudgedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid challenge, CodeChannel channel, string address,
         CodePurpose purpose, string reference, CancellationToken ct) =>
-        await SpendAsync(connection, transaction, challenge, address, Purpose(channel, purpose), null, ct, reference) == Redeemed.Yes;
+        await UnspentAsync(connection, transaction, challenge, address, reference, ct)
+        && await SpendAsync(connection, transaction, challenge, address, Purpose(channel, purpose), null, ct, reference) == Redeemed.Yes;
 
     /// <summary>
     /// A try at <paramref name="account"/>'s second-factor challenge (<see cref="ChallengeAsync"/>), its code judged by

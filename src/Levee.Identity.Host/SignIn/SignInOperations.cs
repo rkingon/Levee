@@ -36,7 +36,7 @@ internal static class SignInCaller
 /// that fails is logged and answered as one that didn't, so the page says the same either way. Where the app's vendor makes the
 /// code, it's asked to send one, and asked again about what a person typed.
 /// </summary>
-internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher dispatcher, SignInCodeStore codes, ILogger<CodeDeliveries> log)
+internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher dispatcher, SignInCodeStore codes, TimeProvider time, ILogger<CodeDeliveries> log)
 {
     /// <summary>How long a vendor is waited for: its answer is kept whether or not the browser still waits, so never forever.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
@@ -52,7 +52,7 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
 
     private async Task AskAsync(SignInMethods.VendorCodes vendors, IssuedCode issued)
     {
-        using var patience = new CancellationTokenSource(Patience);
+        using var patience = new CancellationTokenSource(Patience, time);
         try
         {
             var operation = vendors.Ask(new SignInCodeAsk(issued.Challenge, issued.Address, issued.Expires));
@@ -89,7 +89,7 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
     /// </summary>
     public async Task<SignInCodeVerdict?> JudgeAsync(SignInMethods.VendorCodes vendors, string address, string reference, string code)
     {
-        using var patience = new CancellationTokenSource(Patience);
+        using var patience = new CancellationTokenSource(Patience, time);
         try
         {
             var tried = new SignInCodeTry(Guid.CreateVersion7(), address, reference, code);
@@ -105,6 +105,10 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
                 // Never its message, which may quote the code back.
                 LogUnjudged(log, vendors.Check.Name, $"answered {judged.Error.Code}");
                 return null;
+            }
+            if (judged.Value == SignInCodeVerdict.Expired)
+            {
+                LogExpired(log, vendors.Check.Name);
             }
             return judged.Value;
         }
@@ -153,6 +157,9 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
 
     [LoggerMessage(LogLevel.Error, "A sign-in code wasn't judged, so it signed no one in, and the person was told it wasn't confirmed: {Operation} {Why}.")]
     private static partial void LogUnjudged(ILogger logger, string operation, string why);
+
+    [LoggerMessage(LogLevel.Information, "A sign-in code was tried that its vendor no longer holds, so it signed no one in: {Operation} answered Expired.")]
+    private static partial void LogExpired(ILogger logger, string operation);
 
     [LoggerMessage(LogLevel.Warning, "A sign-in code's send failed: {Operation} answered {Code}: {Message}")]
     private static partial void LogFailed(ILogger logger, string operation, string code, string message);
@@ -398,6 +405,12 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             return "doesn't carry the code a person typed";
         }
+        // By the address alone, the vendor could answer for a code this browser never asked for.
+        if (JsonSerializer.Serialize(one, vendors.Check, LeveeJson.Options)
+            == JsonSerializer.Serialize(vendors.Try(tried with { Code = "000000", Reference = tried.Reference + "-other" }), vendors.Check, LeveeJson.Options))
+        {
+            return "doesn't carry the vendor's reference to the code";
+        }
         // [Secret] and not [Personal], which a job's stored input keeps whole.
         string? Kept(object made) => LeveeJson.WithoutSecrets(made, vendors.Check)?.GetRawText();
         return Kept(one) is { } kept && kept == Kept(other) && kept == Kept(operation)
@@ -506,6 +519,6 @@ internal static class SignInChecks
         + "Fix: carry the code in one member marked secret, public sealed record {0}(string To, [property: Secret] string Code), and put it nowhere else.");
 
     public static readonly StartupCheck TryUnsealed = new(Area,
-        "{0}, the check named by o.SignIn.{1}, {2}, so the vendor couldn't be asked about a code without the audit keeping it, or couldn't be asked at all. "
-        + "Fix: carry what the person typed in one member marked secret, public sealed record {0}(string Reference, [property: Secret] string Code), and put it nowhere else.");
+        "{0}, the check named by o.SignIn.{1}, {2}, so the vendor couldn't be asked about the very code it sent, or not without the audit keeping what was typed. "
+        + "Fix: carry what the person typed in one member marked secret, public sealed record {0}(string Reference, [property: Secret] string Code), put the code nowhere else, and ask the vendor by the reference.");
 }

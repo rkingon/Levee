@@ -230,7 +230,7 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
                     ? await VerifiedAsync(connection, transaction, challenge, now, CancellationToken.None)
                     : new(Verified.Wrong);
             }
-            if (guess is not null && await SignInCodeStore.UnspentAsync(connection, transaction, codeId!.Value, CancellationToken.None))
+            if (guess is not null && await SignInCodeStore.UnspentAsync(connection, transaction, codeId!.Value, challenge.Address, reference!, CancellationToken.None))
             {
                 await guess.CountAsync(connection, transaction, now, CancellationToken.None);
             }

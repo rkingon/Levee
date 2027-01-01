@@ -1546,7 +1546,7 @@ The resource … offers staff access words (.LeveeStaffAccess), and the Host's s
 ### Try unsealed
 
 ```text wrap
-…, the check named by o.SignIn.…, …, so the vendor couldn't be asked about a code without the audit keeping it, or couldn't be asked at all. Fix: carry what the person typed in one member marked secret, public sealed record …(string Reference, [property: Secret] string Code), and put it nowhere else.
+…, the check named by o.SignIn.…, …, so the vendor couldn't be asked about the very code it sent, or not without the audit keeping what was typed. Fix: carry what the person typed in one member marked secret, public sealed record …(string Reference, [property: Secret] string Code), put the code nowhere else, and ask the vendor by the reference.
 ```
 
 ### Undeclared at start

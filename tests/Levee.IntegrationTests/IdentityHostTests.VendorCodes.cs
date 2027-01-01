@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 using System.Net;
 using Levee.Identity;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -217,6 +219,102 @@ public sealed partial class IdentityHostTests
         Assert.True(WritesIdentitysCookie(right));
         Assert.False(WritesIdentitysCookie(wrong));
         Assert.Equal(0, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_wrong_try_answered_after_its_reference_signed_in_from_a_newer_request_counts_against_no_one(bool firstParty)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, VendorCodes);
+        var address = await VendorHeldAsync(app);
+        CodeVendor.Reusing[address] = true;
+        using var older = Client(app);
+        using var newer = Client(app);
+        // The vendor's own reference, unspent: the account's was spent as it was made.
+        CodeVendor.Sent[address].Enqueue(($"VE{Guid.NewGuid():N}", "K7-fresh"));
+        Func<Task> trying;
+        if (firstParty)
+        {
+            var session = (await FirstSendAsync(older, address)).Body.GetProperty("auth_session").GetString()!;
+            trying = () => FirstVerifyAsync(older, session, "not-it");
+        }
+        else
+        {
+            using var sent = await SendCodeAsync(older, address);
+            var token = await FormTokenAsync(older, "Identity/Account/Login");
+            trying = () => PostTokenAsync(older, token, "Identity/Account/Code", "Verify", ("Code", "not-it"));
+        }
+        var gate = new Outbox.Gate();
+        CodeVendor.Checking[address] = () =>
+        {
+            gate.Entered.TrySetResult();
+            return gate.Released.Task;
+        };
+
+        var wrong = Task.Run(trying, Ct);
+        await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        CodeVendor.Checking.TryRemove(address, out _);
+        using var again = await SendCodeAsync(newer, address);
+        using var right = await EnterAsync(newer, CodeVendor.Last(address).Code);
+        gate.Released.SetResult();
+        await wrong;
+
+        Assert.True(WritesIdentitysCookie(right));
+        Assert.Equal(0, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
+    }
+
+    [Fact]
+    public async Task A_vendor_that_never_answers_a_check_is_given_up_on_and_its_try_is_no_ones_guess()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await HostAsync(db, VendorCodes, services: s =>
+        {
+            s.AddSingleton<TimeProvider>(clock);
+            NoHostedSweep(s);
+        });
+        var address = await VendorHeldAsync(app);
+        using var http = Client(app);
+        using var sent = await SendCodeAsync(http, address);
+        var gate = new Outbox.Gate();
+        CodeVendor.Checking[address] = () =>
+        {
+            gate.Entered.TrySetResult();
+            return gate.Released.Task;
+        };
+
+        var trying = Task.Run(() => EnterAsync(http, CodeVendor.Last(address).Code), Ct);
+        await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        clock.Advance(TimeSpan.FromSeconds(31));
+        using var given = await trying.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        Assert.Contains(NotConfirmed, await TextAsync(given), StringComparison.Ordinal);
+        Assert.Equal(0, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
+        Assert.Equal((1, false), await CodeRowAsync(db, address));
+    }
+
+    [Fact]
+    public async Task A_phone_signs_in_by_its_vendors_code_beside_Levees_emailed_ones()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m =>
+        {
+            Codes(m);
+            m.SmsCodes(ask => new AskVendorCode(ask.Id, ask.Address), tried => new CheckVendorCode(tried.Address, tried.Reference, tried.Code));
+        });
+        using var http = Client(app);
+        using var emailing = Client(app);
+        var (phone, email) = (Phone(), Address());
+
+        using var texted = await PostAsync(http, "Identity/Account/Code", "Send", ("Via", "sms"), ("Address", phone), ("ReturnUrl", "/"));
+        using var byPhone = await EnterAsync(http, CodeVendor.Last(phone).Code);
+        using var emailed = await SendCodeAsync(emailing, email);
+        using var byEmail = await VerifyAsync(emailing, email);
+
+        Assert.True(WritesIdentitysCookie(byPhone));
+        Assert.True(WritesIdentitysCookie(byEmail));
     }
 
     [Fact]
@@ -483,6 +581,7 @@ public sealed partial class IdentityHostTests
         [
             (m => m.EmailCodes(ask => new AskVendorCode(ask.Id, ask.Address), tried => new CheckVendorCodeOpenly(tried.Reference, tried.Code)), "[Secret]"),
             (m => m.EmailCodes(ask => new AskVendorCode(ask.Id, ask.Address), tried => new CheckVendorCode(tried.Address, tried.Reference, "")), "doesn't carry the code"),
+            (m => m.EmailCodes(ask => new AskVendorCode(ask.Id, ask.Address), tried => new CheckVendorCode(tried.Address, "", tried.Code)), "doesn't carry the vendor's reference"),
             (m => m.EmailCodes(ask => new AskVendorCode(ask.Id, ask.Address), tried => new CheckVendorCodePublicly(tried.Code)), "internal operation"),
             (m => m.EmailCodes(ask => new AnonymousPing(), tried => new CheckVendorCode(tried.Address, tried.Reference, tried.Code)), "internal operation"),
         ];
@@ -550,7 +649,7 @@ internal sealed class CheckVendorCodeHandler : IOperationHandler<CheckVendorCode
         CodeVendor.Checks.GetOrAdd(operation.To, _ => new()).Enqueue((operation.Reference, operation.Code));
         if (CodeVendor.Checking.TryGetValue(operation.To, out var checking))
         {
-            await checking();
+            await checking().WaitAsync(ct);
         }
         if (CodeVendor.Unreachable.ContainsKey(operation.To))
         {

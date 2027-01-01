@@ -522,9 +522,10 @@ services.AddLeveeDelivery<AcmeVerifyApi, AcmeVerificationRequest, AcmeVerificati
 Everything around the code is as above, and Levee's: the hour's caps, ten minutes, five tries, single use, the browser
 it's redeemed in, lockout, a second factor bound to its password's account, a first-party client's three steps. Levee keeps
 the reference and no code. A try is counted before the vendor is asked, with no connection of sign-in's held while it
-answers (30 seconds at most), and judged whether or not the browser waits. Only `Wrong` counts towards the account's
+answers (its operation is cancelled after 30 seconds), and judged whether or not the browser waits. Only `Wrong` counts towards the account's
 lockout. A wrong code, an expired one, one never sent and a vendor that couldn't be asked are told the person alike, since
-each told apart would say whether the address was sent one; the operator reads which in the log, by its error's code.
+each told apart would say whether the address was sent one; the operator reads which in the log, by its error's code. An
+exception either operation throws is logged whole, as any operation's is, so an adapter never puts the code in one's message.
 
 What the vendor's own rules change:
 
@@ -538,7 +539,7 @@ What the vendor's own rules change:
   person sends another. Declare it once every Host runs a release that has it, and sign-ins under way in the ten minutes
   around the change ask again.
 
-**Held:** at start, both operations internal, unscoped, handled and never `[Cached]`, the check carrying the typed code in a
+**Held:** at start, both operations internal, unscoped, handled and never `[Cached]`, the check carrying the reference, and the typed code in a
 `[Secret]` member alone; the caps, the tries, single use and the answers that say nothing. **You decide:** which channels
 a vendor checks, the vendor and its adapter, and whether a code sent again is a new one.
 
@@ -3933,7 +3934,7 @@ leads are later; it's pending until its first token, as any client is, and read 
   provider named with no second factor or none Identity makes under that name, guests with no way to verify, external logins with no scheme added and none supplied, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a vendor's check that carries no
-  typed code, keeps it in a member not `[Secret]`, or is `[Cached]`; a sign-in decision that writes, is
+  reference or no typed code, keeps it in a member not `[Secret]`, or is `[Cached]`; a sign-in decision that writes, is
   scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; a provisioning declared with no supplied scheme, or that isn't an idempotent write in its partition; an address's route
   that writes, is scoped to a caller or an input, or is `[Cached]`, or is declared with no code or no external login; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
   ([startup checks](reference/startup-checks.md#security)).
