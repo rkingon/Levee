@@ -146,6 +146,7 @@ one, with what a Host calls of it, as their packages declare them:
 | `Levee.Invitations` | 6 | · | · | · |
 | `Levee.Organizations` | none | · | · | · |
 | `Levee.Plans` | 1 | · | · | · |
+| `Levee.Sandbox` | 1 | · | · | · |
 | `Levee.Webhooks` | 3 | · | · | · |
 <!-- end-generated -->
 

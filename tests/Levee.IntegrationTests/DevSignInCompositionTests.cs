@@ -21,7 +21,7 @@ public sealed class DevSignInCompositionTests
     };
 
     /// <summary>Composed as AddLeveeIdentity composes dev: <paramref name="before"/>, the authentication, dev's sign-in, then <paramref name="after"/>.</summary>
-    private static ServiceProvider Composed(Action<IServiceCollection> before, Action<IServiceCollection>? after = null)
+    private static ServiceProvider Composed(Action<IServiceCollection> before, Action<IServiceCollection>? after = null, string environment = "Development")
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -32,7 +32,7 @@ public sealed class DevSignInCompositionTests
         before(services);
         services.AddAuthentication().AddGoogle(google => (google.ClientId, google.ClientSecret) = ("app-client", "app-secret"));
         DevSignInComposition.Add(services, new ConfigurationBuilder().Build(),
-            new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = "Development" }, identity.SignIn, Handed);
+            new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = environment }, identity.SignIn, Handed);
         after?.Invoke(services);
         return services.BuildServiceProvider();
     }
@@ -253,6 +253,15 @@ public sealed class DevSignInCompositionTests
         Assert.Empty(await StartAsync(services));
         Assert.Equal("acme-client", services.GetRequiredService<IOptionsMonitor<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>>()
             .Get("Acme").TokenValidationParameters.ValidAudience);
+    }
+
+    [Fact]
+    public void A_sandbox_handed_the_collector_composes_no_dev_provider()
+    {
+        using var services = Composed(_ => { }, environment: "Sandbox");
+
+        Assert.Null(services.GetService<DevSignIn>());
+        Assert.Null(services.GetService<DevSink>());
     }
 
     [Fact]

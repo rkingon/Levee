@@ -422,6 +422,15 @@ stand-in's `Vendor.Recorded()` replays what was kept on any later run; nothing k
 to record it. A replayed answer's trace step reads `replayed`: in JSON its disposition stays `captured`, with `replayed:
 true` beside it, so a collector before 0.17.1 still reads it, as `captured`.
 
+Under `dotnet levee dev` the stand-ins' state lives in the collector, one copy for every Host of the run: each
+provider's chosen scenario and generation, and each test person's stand-in state. Each Host reads it over its own
+credential, so a worker Host that listens for nothing, and one `dotnet watch` restarted, see what's current with no change
+fanned out to it. A scenario and a person's state are cached for a second. A provider's generation is never cached, and
+it keys the provider's kept answers, so a reset is asked of the stand-in again on the next read. A Host handed the
+collector never answers from state of its own when the collector fails: the read fails, as a vendor's would. A Host run
+in Development without it (a test's) keeps its own. A deployed sandbox keeps the same state in its database
+([in a deployed sandbox](providers.md#in-a-deployed-sandbox)).
+
 A dropped provider's sends are logged as `dropped in Development` with what each would have sent: its method, its path
 with credentials left out, and the record it carried with its secrets replaced, or `a body, not shown` where the record
 isn't the type its action declares, or holds a value of a type that isn't sealed (one a converter writes whole included), or a member its own converter writes, whose

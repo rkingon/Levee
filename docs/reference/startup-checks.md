@@ -1768,6 +1768,12 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 … is registered with both one client of its own (AddLeveeClientCredentials) and a client per connection (AddLeveeConnectionClientCredentials), so a send couldn't be told which. Fix: one of them: the provider's own client where the platform calls as itself, or a client per connection where each tenant brings its own.
 ```
 
+### Credential in sandbox
+
+```text wrap
+… is stood in or captured in the sandbox, and … configured for it (…): a real credential has no place where nothing is sent to its vendor. Fix: unset … in the sandbox's configuration (appsettings.Sandbox.json, its environment, its secret store); the registration stays, and Levee doesn't ask for the value there.
+```
+
 ### Endpoint cleartext
 
 ```text wrap
@@ -1978,6 +1984,12 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ….… acts Once and names where a key goes, …: an Acts.Once action's key is held by Levee's marker, and the vendor reads none. Fix: take … off; if the vendor reads a key there, declare it [ProviderAction("<your-action>", Acts.ByKey)] instead.
 ```
 
+### Opaque client in sandbox
+
+```text wrap
+… is stood in or captured in the sandbox, and its client-credentials client is made by a projection of … Levee can't read (…), so whether a real client is configured for it can't be told. Fix: name the client's members, AddLeveeClientCredentials<…, <YourKey>>(s => s.<TokenUrl>, k => k.ClientId, k => k.Secret), the id and secret on a key record of …'s ([Settings("<Section>", KeyOf = typeof(<YourProvider>))]), which Levee reads itself.
+```
+
 ### Outside development
 
 ```text wrap
@@ -2020,6 +2032,12 @@ The Host is handed … in …, outside Development: a provider would be answered
 … keyed, and the runtime role holds a privilege on … itself, where only levee_vendor_key_secret() should read it. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the function alone, and take the role out of any predefined role that reads or writes every table (pg_read_all_data, pg_write_all_data, pg_maintain).
 ```
 
+### Real vendor in sandbox
+
+```text wrap
+… reaches the vendor itself (Dev = DevUses.Real), and the Host runs in the sandbox, where every provider is answered as in Development and nothing reaches a real vendor. Fix: stand it in, [StandIn(typeof(…))], or point it at the vendor's test environment or an emulator, [Provider("…", Dev = DevUses.Sandbox)] (or Local), its settings in appsettings.Sandbox.json naming it.
+```
+
 ### Resource unregistered
 
 ```text wrap
@@ -2042,6 +2060,12 @@ The Host is handed … in …, outside Development: a provider would be answered
 
 ```text wrap
 … by each connection's OAuth grant, but the Data Protection key ring doesn't open what it seals: …. Fix: make the ring readable and writable by every node (its key store reachable, its keys' protection, a KMS key or a certificate, available here).
+```
+
+### Sandbox handed
+
+```text wrap
+The Host is handed … in the sandbox: a run's choices are Development's, made by dotnet levee dev for a Host it runs there. Fix: unset LEVEE_DEV_PROVIDERS and LEVEE_DEV_RECORDINGS in the sandbox's environment; a provider's way there is its declaration's (Dev =).
 ```
 
 ### Send id header is the keys

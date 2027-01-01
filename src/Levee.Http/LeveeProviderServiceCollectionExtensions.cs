@@ -104,6 +104,7 @@ public static class LeveeProviderServiceCollectionExtensions
         }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ProviderDev>();
+        services.TryAddSingleton<IStandInStore>(StandInStores.Make);
         services.TryAddSingleton<ProviderKeys>();
         services.TryAddSingleton<IProviderKeys>(s => s.GetRequiredService<ProviderKeys>());
         StartChecks.Add(services, ProviderDevAtStart.Instance);
@@ -115,11 +116,11 @@ public static class LeveeProviderServiceCollectionExtensions
             // longer one short, on a clock the pipeline doesn't keep.
             http.Timeout = Timeout.InfiniteTimeSpan;
             // Made with the client, so a client that can't be made is refused as it's resolved; but never where Development
-            // answers the provider itself, which has no token and never reads its client.
+            // answers the provider itself, which has no token and never reads its client, nor in a sandbox that captures any of its sends.
             var tokens = s.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(typeof(ProviderClientCredentials), provider.ClientName) == true
                 ? new Lazy<ProviderClientCredentials>(() => s.GetRequiredKeyedService<ProviderClientCredentials>(provider.ClientName))
                 : null;
-            if (tokens is not null && !s.GetRequiredService<ProviderDev>().InProcess(provider))
+            if (tokens is not null && s.GetRequiredService<ProviderDev>() is var dev && !dev.InProcess(provider) && !dev.Captures(provider))
             {
                 _ = tokens.Value;
             }
@@ -184,6 +185,7 @@ public static class LeveeProviderServiceCollectionExtensions
         }
         var (endpoint, options) = ClientCredentialsEndpointOf(builder, provider, configure);
         ClientCredentials Client(IServiceProvider services) => client(services.GetRequiredService<TSettings>());
+        builder.Services.AddSingleton(new ClientProjection(provider.Name, typeof(TSettings), settings => client((TSettings)settings)));
         builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderClientCredentials(provider, options, endpoint, Client(s), s));
         builder.Services.AddHttpClient(endpoint.ClientName)
             .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Client(services).TokenEndpoint))

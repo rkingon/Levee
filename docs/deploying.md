@@ -1407,6 +1407,47 @@ that's built but never started (a test resolving the dispatcher).
 or its fix throws as it's made, and every problem refuses the start in one refusal, before any hosted service runs.
 **You decide:** what the part can't work without, and the fix each problem names.
 
+## A sandbox
+
+A sandbox is a deployment of the app where providers answer from the same stand-ins and scenarios as under
+`dotnet levee dev`, and every delivery is captured in its database
+([in a deployed sandbox](providers.md#in-a-deployed-sandbox)). Three steps:
+
+- Reference `Levee.Sandbox` from the project that declares the app's context, beside its other modules. The Tool then
+  installs and upgrades its schema on each deploy (`LeveeSchema.Modules(LeveeComposition.Modules)`), and the runtime
+  role's grants give it what it reads.
+- Run every Host and job Host with `ASPNETCORE_ENVIRONMENT=Sandbox` (`DOTNET_ENVIRONMENT` for a worker).
+- Put in `appsettings.Sandbox.json` what a `Sandbox` or `Local` provider reaches there. A stood-in or captured provider's
+  registration needs nothing set:
+
+<!-- snippet: mail-key -->
+```csharp
+// Its key on each send that reaches Acme Mail, none in Development, which captures every one.
+services.AddLeveeProvider<AcmeMailApi>(http => http.BaseAddress = new Uri(configuration["AcmeMail:Url"] ?? "https://mail.acme.example/"),
+        options => configuration.GetSection("AcmeMail:Calls").Bind(options))
+    .AddLeveeKey(ProviderKey.Bearer<AcmeMailKey>(key => key.Key));
+```
+<!-- end-snippet -->
+
+The package installs its tables in every environment's database. Only a Host in `Sandbox` writes them, and anywhere else
+the package changes nothing.
+
+The sandbox refuses to start when:
+
+- a run's choices are handed to it;
+- a provider reaches the vendor itself (`DevUses.Real`);
+- a credential is configured for a provider it stands in for or captures;
+- its schema isn't installed or granted.
+
+Its dev pages stay off: no Development sign-in, no dev provider page, no developer exception page.
+
+Who may use the sandbox is the app's access policy's. Levee's controls of it (switching a scenario, resetting a test
+person, revealing a code) are operations the pipeline authorizes, never a Levee login or a bare endpoint.
+
+Captured deliveries are kept a week, then swept by the jobs' periodic sweep, or by the owner's `LeveeSchema.SweepExpiredKeys`
+where no process works a queue. The sweep reaches them only after 0.36's `UpgradeLeveeSchema` has run. Until then expired
+deliveries are hidden from every read, just not removed.
+
 ## What holds it
 
 - [LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed): a `[Secret]` setting in any appsettings file is
@@ -1419,6 +1460,8 @@ or its fix throws as it's made, and every problem refuses the start in one refus
 - The Host's composition: a path Levee maps (`o.Paths` on `AddLeveeOperations` and in `host.Identity(o => …)`) that isn't one of
   the Host's own, or that would answer another's requests, is refused, naming the override
   ([startup checks](reference/startup-checks.md)).
+- A sandbox's start: a run's choices, a real vendor, or a credential of a provider it stands in for or captures refuses
+  it ([a sandbox](#a-sandbox)).
 - The Tool's own exit code, which the release's task reads.
 - Each Host's readiness, asked at every probe: a role that doesn't reach the database, a queue its producers can't work
   or sign-in's store out of reach answers 503, and the rollout waits ([a Host's health](#a-hosts-health)).

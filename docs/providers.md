@@ -1790,8 +1790,8 @@ the development credential the provider's settings give and keeps the answer in 
 
 Where it holds: a Host whose environment is Development, and a pipeline test's Host run as Development
 (`WebApplicationFactory`'s default), which therefore uses the stand-ins; a test that fakes a provider's wire
-(`AddLeveeVendorWire`) has its fake alone, nothing of Development's meeting its sends. Anywhere else every provider reaches
-its vendor, and a Host handed a run's choices refuses to start.
+(`AddLeveeVendorWire`) has its fake alone, nothing of Development's meeting its sends; and a [sandbox](#in-a-deployed-sandbox).
+Anywhere else every provider reaches its vendor, and a Host handed a run's choices refuses to start.
 
 A provider whose sends are authorized by a user's OAuth grant isn't stood in: the grant's refresh would spend a real
 token for a send that never leaves, so `Sandbox`, `Local` or `Real` is its choice, and a stand-in, `Off` or `Drop` is refused
@@ -1805,8 +1805,49 @@ a vendor is usually `Local`.
 implement its generated interface, a platform's answer in another shape than its member is refused
 ([LEVEE213](rules.md#levee213-a-stand-in-answers-as-its-interface-asks)), and one registered by hand is refused
 ([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); outside Development a Host handed a run's choices
-doesn't start. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
+doesn't start, nor does a sandbox with a real vendor or a credential of a provider it stands in for. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
 Sandbox, Local or Real provider's Development settings.
+
+### In a deployed sandbox
+
+A sandbox is a deployment where a team tries the product against the same stand-ins and scenarios as under
+`dotnet levee dev`, with nothing reaching a real vendor. The app composes `Levee.Sandbox` (a package reference from the
+project that declares its context) and runs every Host in the environment named `Sandbox`. That environment is never
+Development: it has no developer exception page, no Development sign-in and no dev provider page. Without the package,
+`Sandbox` is an ordinary environment, and every provider reaches its vendor.
+
+In the sandbox each provider is answered as its declaration says, as in Development: its stand-in, `Off` or `Drop`, and
+`Sandbox` or `Local` at whatever `appsettings.Sandbox.json` names (a vendor's test mode, an emulator). Three things differ:
+
+- **Every delivery is captured, whatever its provider's way.** A Sandbox or Local provider's `[Delivers]` action is
+  answered by its capture and never sent. An Off provider's delivery fails as the vendor down, and is kept as refused.
+- **A run's choices are refused.** Those are `LEVEE_DEV_PROVIDERS` (`--real`, `--off`, `--record`, `--scenario`) and
+  `LEVEE_DEV_RECORDINGS`.
+- **`DevUses.Real` is refused,** at start and again on each call, so a Host built and never started sends nothing to the
+  vendor either.
+
+What the stand-ins read, and what the sandbox captured, live in the sandbox's database, shared by every replica and job
+Host and kept across restarts:
+
+- each provider's chosen scenario, and its generation;
+- each test person's stand-in state;
+- each captured delivery, kept a week, a code's content shown only to its recipient.
+
+A stood-in provider's kept answer is keyed by its generation, read afresh at each lookup, so a reset is asked of the
+stand-in again on the very next read, on every Host.
+
+The sandbox holds no real credential for a provider it stands in for or captures any send of. It refuses to start when a
+value is configured in a source Levee registered for one:
+
+- its key record (`AddLeveeKey`, a keyed client's id or secret);
+- the members a projected client reads (`AddLeveeClientCredentials<TSettings>`).
+
+The registration itself is never refused, so the [mail adapter's](#a-port-and-its-adapters) `AddLeveeKey` starts as it is,
+with nothing set. A projection whose members Levee can't tell is refused with the keyed overload as its fix. Such a
+provider's key isn't sent there either, so one whose reads reach an emulator reaches it without its key.
+
+A key the app reads through its own settings, beside the address, is the app's to keep out. Setting one up is in
+[deploying](deploying.md#a-sandbox).
 
 ## Testing an adapter
 

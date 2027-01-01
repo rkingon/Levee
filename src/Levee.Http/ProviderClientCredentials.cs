@@ -315,8 +315,15 @@ internal sealed class ClientCredentialsAtStart : ILeveeStartCheck
         var problems = new List<string>();
         var registrations = services.GetServices<ClientCredentialsRegistration>().Select(r => (r.ClientName, r.Provider, Connected: false))
             .Concat(services.GetServices<ConnectionClientsRegistration>().Select(r => (r.ClientName, r.Provider, Connected: true)));
+        var dev = services.GetService<ProviderDev>();
+        var providers = services.GetServices<ProviderRegistration>().ToList();
         foreach (var registered in registrations)
         {
+            // The sandbox asks for no client of a provider it stands in for or captures: what it refuses is one configured.
+            if (dev is { Sandbox: true } && providers.FirstOrDefault(p => p.Name == registered.Provider) is { } provider && (dev.InProcess(provider) || dev.Captures(provider)))
+            {
+                continue;
+            }
             try
             {
                 _ = registered.Connected

@@ -34,6 +34,25 @@ internal static class DevShapes
 
     public const string SignInTake = "/signin/take";
 
+    /// <summary>
+    /// The stand-ins' state under dev, which every Host of the run reads and writes over its own credential: a provider's
+    /// scenario and generation, a person's state, a control's choice and reset. What's under it is the collector's alone.
+    /// </summary>
+    public const string StandIns = "/standins";
+
+    public static string StandIn(string provider) => $"{StandIns}/{Uri.EscapeDataString(provider)}";
+
+    public static string StandInScenario(string provider) => $"{StandIn(provider)}/scenario";
+
+    public static string StandInPerson(string provider, string person) => $"{StandIn(provider)}/people/{Uri.EscapeDataString(person)}";
+
+    public static string StandInReset(string provider) => $"{StandIn(provider)}/reset";
+
+    /// <summary>A stand-in's state for one person, serialized, at most; a provider's name, a person's and a scenario's, in characters.</summary>
+    public const int StandInBytes = 64 * 1024;
+
+    public const int StandInName = 200;
+
     /// <summary>A record bigger than this, serialized, is dropped: one call's capture can't crowd the others out of the ring.</summary>
     public const int TraceBytes = 64 * 1024;
 
@@ -315,6 +334,54 @@ internal sealed record DevSignInTake(string Scheme, string? Partition, string? C
 
 /// <summary>An arm as the collector holds it: until when.</summary>
 internal sealed record DevSignInArmed(DevSignInArm Arm, DateTimeOffset Expires)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+}
+
+/// <summary>A provider's stand-in as the collector holds it: its scenario (null, its default) and its generation.</summary>
+internal sealed record DevStandIn(string? Scenario, string Generation)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+}
+
+/// <summary>A control's choice of a provider's scenario, null for its default stand-in.</summary>
+internal sealed record DevStandInChoice(string? Scenario)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+}
+
+/// <summary>A person's stand-in state (null, none kept) and the provider's generation it was read under.</summary>
+internal sealed record DevStandInPerson(string? State, string Generation)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+}
+
+/// <summary>What a stand-in keeps of a person, only while the provider's generation is still <c>Generation</c>.</summary>
+internal sealed record DevStandInKeep(string State, string Generation)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+}
+
+/// <summary>Whether a keep was kept, and the provider's generation as it is now.</summary>
+internal sealed record DevStandInKept(bool Kept, string Generation)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+}
+
+/// <summary>A control's reset of one person's stand-in state, or every person's where null: the provider's generation moves.</summary>
+internal sealed record DevStandInReset(string? Person)
 {
     [JsonRequired]
     [JsonPropertyOrder(-1)]

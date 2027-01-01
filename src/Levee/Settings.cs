@@ -145,6 +145,18 @@ internal sealed class BoundSettings(SettingsRecord record, IConfiguration? confi
     /// <summary>The record as bound, or null where it doesn't hold.</summary>
     public object? Bound => _bound.Value.Value;
 
+    /// <summary>The keys of <paramref name="members"/> (every member, where null) that are set to anything: their names alone, never a value.</summary>
+    public IReadOnlyList<string> ConfiguredKeys(IEnumerable<string>? members = null) =>
+        [.. Record.Members.Where(m => members is null || members.Contains(m.Name, StringComparer.Ordinal))
+            .Select(m => $"{Record.Section}:{m.Name}").Where(key => !string.IsNullOrWhiteSpace(configuration?[key]))];
+
+    /// <summary>
+    /// The record made with no value of the configuration's: each member <paramref name="value"/> names, or its default, so what
+    /// reads a record can be asked what it reads without ever being handed a setting.
+    /// </summary>
+    public object Probe(Func<Setting, object?> value) =>
+        Record.Make([.. Record.Members.Select(m => value(m) ?? m.Fallback ?? (m.Type.IsValueType ? Activator.CreateInstance(m.Type) : null))]);
+
     /// <summary>
     /// A provider's key as bound, its values by member, or the refusal naming what it lacks: never the record, which nothing
     /// makes, so no code of the app's (an initializer, a getter) runs with the key.

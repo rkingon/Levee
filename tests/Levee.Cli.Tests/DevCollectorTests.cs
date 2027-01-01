@@ -94,6 +94,8 @@ public sealed class DevCollectorTests : IAsyncLifetime
         { "GET", "/signin/arm" }, { "POST", "/signin/arm" }, { "DELETE", "/signin/arm" }, { "POST", "/signin/take" },
         { "GET", "/ui/app.js" }, { "GET", "/ui/mermaid.min.js" }, { "GET", "/sends/x/html" }, { "POST", "/playground" }, { "POST", "/inbound/replay" },
         { "GET", "/jobs" }, { "GET", "/jobs/1" }, { "POST", "/jobs/1/retry" },
+        { "GET", "/standins/acme" }, { "POST", "/standins/acme/scenario" }, { "GET", "/standins/acme/people/ada" }, { "POST", "/standins/acme/people/ada" },
+        { "POST", "/standins/acme/reset" },
     };
 
     [Theory]
@@ -122,7 +124,7 @@ public sealed class DevCollectorTests : IAsyncLifetime
 
         var status = (await Send(Request(new HttpMethod(method), path, body: method == "GET" ? null : "[]", token: credential))).StatusCode;
 
-        if (path is DevShapes.TracesIngest or DevShapes.SendsIngest or DevShapes.SignInTake)
+        if (path is DevShapes.TracesIngest or DevShapes.SendsIngest or DevShapes.SignInTake || path.StartsWith(DevShapes.StandIns + "/", StringComparison.Ordinal))
         {
             Assert.NotEqual(HttpStatusCode.Unauthorized, status);
             Assert.NotEqual(HttpStatusCode.Forbidden, status);
@@ -131,6 +133,57 @@ public sealed class DevCollectorTests : IAsyncLifetime
         {
             Assert.Equal(HttpStatusCode.Forbidden, status);
         }
+    }
+
+    [Fact]
+    public async Task One_Hosts_stand_in_state_is_read_by_another_Host_of_the_run()
+    {
+        var api = HostCredential("one", "/app/Api/Api.csproj");
+        var worker = HostCredential("two", "/app/Worker/Worker.csproj");
+
+        var chose = await Send(Request(HttpMethod.Post, "/standins/acme/scenario", body: """{"v":1,"scenario":"rate_limited"}""", token: api));
+        var read = JsonSerializer.Deserialize<DevStandIn>(await (await Send(Request(HttpMethod.Get, "/standins/acme", token: worker))).Content.ReadAsStringAsync(Ct), DevJson.Wire)!;
+        var kept = JsonSerializer.Deserialize<DevStandInKept>(await (await Send(Request(HttpMethod.Post, "/standins/acme/people/ada",
+            body: $$"""{"v":1,"state":"{\"step\":2}","generation":"{{read.Generation}}"}""", token: worker))).Content.ReadAsStringAsync(Ct), DevJson.Wire)!;
+        var person = JsonSerializer.Deserialize<DevStandInPerson>(await (await Send(Request(HttpMethod.Get, "/standins/acme/people/ada", token: api))).Content.ReadAsStringAsync(Ct), DevJson.Wire)!;
+
+        Assert.Equal(HttpStatusCode.OK, chose.StatusCode);
+        Assert.Equal("rate_limited", read.Scenario);
+        Assert.True(kept.Kept);
+        Assert.Equal(("""{"step":2}""", read.Generation), (person.State, person.Generation));
+    }
+
+    [Fact]
+    public async Task A_reset_moves_the_providers_generation_and_a_keep_read_under_the_one_before_is_refused()
+    {
+        var host = HostCredential();
+        var before = JsonSerializer.Deserialize<DevStandIn>(await (await Send(Request(HttpMethod.Get, "/standins/acme", token: host))).Content.ReadAsStringAsync(Ct), DevJson.Wire)!;
+        await Send(Request(HttpMethod.Post, "/standins/acme/people/ada", body: $$"""{"v":1,"state":"old","generation":"{{before.Generation}}"}""", token: host));
+
+        var reset = JsonSerializer.Deserialize<DevStandIn>(await (await Send(Request(HttpMethod.Post, "/standins/acme/reset", body: """{"v":1,"person":"ada"}""", token: host)))
+            .Content.ReadAsStringAsync(Ct), DevJson.Wire)!;
+        var stale = JsonSerializer.Deserialize<DevStandInKept>(await (await Send(Request(HttpMethod.Post, "/standins/acme/people/ada",
+            body: $$"""{"v":1,"state":"old","generation":"{{before.Generation}}"}""", token: host))).Content.ReadAsStringAsync(Ct), DevJson.Wire)!;
+        var person = JsonSerializer.Deserialize<DevStandInPerson>(await (await Send(Request(HttpMethod.Get, "/standins/acme/people/ada", token: host))).Content.ReadAsStringAsync(Ct), DevJson.Wire)!;
+
+        Assert.NotEqual(before.Generation, reset.Generation);
+        Assert.False(stale.Kept);
+        Assert.Null(person.State);
+        // The collector's own epoch, so one started again repeats no generation a kept answer was keyed by.
+        Assert.Matches("^[0-9a-f]{8}:1$", reset.Generation);
+    }
+
+    [Fact]
+    public async Task The_stand_ins_state_is_refused_to_a_browsers_session_and_to_a_name_no_provider_has()
+    {
+        var (cookie, antiforgery) = await Session();
+        var browsed = Request(HttpMethod.Get, "/standins/acme", bearer: false, cookie: cookie, host: Browser);
+        var changed = Request(HttpMethod.Post, "/standins/acme/reset", bearer: false, cookie: cookie, host: Browser, origin: _collector.BrowserOrigin, body: """{"v":1,"person":null}""");
+        changed.Headers.Add(DevCollector.Antiforgery, antiforgery);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(browsed)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(changed)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(Request(HttpMethod.Get, $"/standins/{new string('a', DevShapes.StandInName + 1)}"))).StatusCode);
     }
 
     [Fact]

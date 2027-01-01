@@ -327,8 +327,20 @@ public sealed partial class ProviderClient<TClient>
             && (fresh.Seen.Account, fresh.Seen.Request) == (read.Value.Account, read.Value.Request)
                 ? fresh.Fresh
                 : read.Value;
-        var key = KeptKeys.Key(secret.Value, requestKey, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept, action.Billed, _dev?.Source(_provider) ?? "vendor", tokens);
-        kept.Lookup = new KeptLookup(key, accountKey, requestKey, tokens, read.Value, secret.Value);
+        string source;
+        try
+        {
+            source = _dev is { } dev ? await dev.SourceAsync(_provider, ct) : "vendor";
+        }
+        // A stand-in's generation unread: what's kept can't be told from what a reset left behind, so it's asked afresh.
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            LogKeptUnread(_log, _provider.Name, action.Name, $"standins.{e.GetType().Name}");
+            kept.Off = true;
+            return null;
+        }
+        var key = KeptKeys.Key(secret.Value, requestKey, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept, action.Billed, source, tokens);
+        kept.Lookup = new KeptLookup(key, accountKey, requestKey, tokens, read.Value, secret.Value, source);
         if (request.IsFresh)
         {
             kept.Fill = _kept.Fills.Fence(key);
@@ -415,7 +427,7 @@ public sealed partial class ProviderClient<TClient>
                 }
                 var tokens = lookup.Tokens with { Request = fresh };
                 Refreshed.GetOrCreateValue(context)[Convert.ToHexString(lookup.Request)] = (lookup.Read, tokens);
-                key = KeptKeys.Key(lookup.Secret, lookup.Request, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept!, action.Billed, _dev?.Source(_provider) ?? "vendor", tokens);
+                key = KeptKeys.Key(lookup.Secret, lookup.Request, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept!, action.Billed, lookup.Source, tokens);
             }
             var sealedAnswer = KeptEntries.Seal(_protection!, key, kept.Value(_provider.Wire), sendId is { } id ? new SavedSend(id, _provider.Name, action.Name) : null);
             if (kept.Fill is { } fill && !request.IsFresh)

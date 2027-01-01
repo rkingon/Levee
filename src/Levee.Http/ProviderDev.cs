@@ -27,6 +27,9 @@ internal interface IProviderDevWire
 
     /// <summary>Per attempt: the answer, as the wire would carry it, or null where it isn't this one's to answer.</summary>
     ValueTask<HttpResponseMessage?> AnswerAsync(DevWireCall call, CancellationToken ct);
+
+    /// <summary>Per attempt its provider refuses (<see cref="DevUses.Off"/>): what's kept of a send that wasn't made.</summary>
+    ValueTask RefusedAsync(DevWireCall call, CancellationToken ct) => ValueTask.CompletedTask;
 }
 
 /// <summary>One attempt at the edge, as an <see cref="IProviderDevWire"/> sees it.</summary>
@@ -47,6 +50,9 @@ internal sealed class DevWireCall(ProviderCall call, HttpRequestMessage request)
 
     /// <summary><paramref name="status"/> with no body (<c>Unit</c> reads nothing).</summary>
     public HttpResponseMessage Answer(HttpStatusCode status = HttpStatusCode.NoContent) => ProviderDev.Answered(status, null, null, null, request);
+
+    /// <summary>A record already written on the provider's wire, as its answer.</summary>
+    public HttpResponseMessage Written(byte[] json) => ProviderDev.Answered(HttpStatusCode.OK, json, "application/json", null, request);
 }
 
 /// <summary>A provider whose wire a test fakes (<c>AddLeveeVendorWire</c>): nothing of Development's meets its sends.</summary>
@@ -71,10 +77,35 @@ internal enum DevWay
 }
 
 /// <summary>
-/// What a provider's sends reach in Development: the run's choice (<see cref="DevProviders"/>) or the provider's
-/// declaration (<see cref="ProviderAttribute.Dev"/>), answered at the transport's edge, after every hold of Levee's, so the
-/// pipeline above it runs as it does for the vendor. Active only where the container's host environment is Development:
-/// anywhere else, and for a provider a test fakes, nothing of it meets a send.
+/// Where a Host answers providers as in Development: Development itself, or the sandbox, the environment named
+/// <c>Sandbox</c> where the app composes Levee.Sandbox, which is never Development (no dev page, dev sign-in or run's
+/// choice there) and captures every delivery. Anywhere else, nowhere.
+/// </summary>
+internal enum StandInPlace
+{
+    None,
+    Development,
+    Sandbox,
+}
+
+/// <summary>The store the stand-ins read through where a Host stands: the sandbox's database, the collector dev handed it, or its own.</summary>
+internal static class StandInStores
+{
+    public static IStandInStore Make(IServiceProvider services) => ProviderDev.PlaceOf(services) switch
+    {
+        StandInPlace.Sandbox => services.GetRequiredService<SandboxDeclared>().Store(services),
+        StandInPlace.Development => services.GetService<DevHandoff>() is { } handoff
+            ? new CollectorStandInStore(handoff, services.GetService<DevSink>(), services.GetService<TimeProvider>() ?? TimeProvider.System)
+            : new MemoryStandInStore(),
+        _ => null!,
+    };
+}
+
+/// <summary>
+/// What a provider's sends reach in Development and the sandbox: the run's choice (<see cref="DevProviders"/>, in Development
+/// alone) or the provider's declaration (<see cref="ProviderAttribute.Dev"/>), answered at the transport's edge, after every
+/// hold of Levee's, so the pipeline above it runs as it does for the vendor. Anywhere else, and for a provider a test fakes,
+/// nothing of it meets a send.
 /// </summary>
 internal sealed partial class ProviderDev
 {
@@ -82,30 +113,52 @@ internal sealed partial class ProviderDev
     private readonly Dictionary<string, ProviderRegistration> _providers;
     private readonly HashSet<string> _faked;
     private readonly List<StandInRegistration> _standIns;
+    private readonly Dictionary<Type, DeliveredActions> _delivered;
     private readonly ILogger _log;
     private readonly Lazy<IReadOnlyList<IProviderDevWire>> _answerers;
+    private readonly Lazy<IStandInStore?> _store;
 
     public ProviderDev(IServiceProvider services)
     {
         _services = services;
         var variables = services.GetService<DevProviderVariables>()?.Read ?? Environment.GetEnvironmentVariable;
-        Active = IsDevelopment(services);
-        (Run, Problem) = DevProviders.Parse(variables(DevProviders.Variable));
-        Recordings = variables(DevProviders.RecordingsVariable) is { Length: > 0 } recordings ? recordings : null;
+        Place = PlaceOf(services);
+        // The run's choices are Development's alone: the sandbox refuses them at start, and never reads them.
+        if (Place == StandInPlace.Development)
+        {
+            (Run, Problem) = DevProviders.Parse(variables(DevProviders.Variable));
+            Recordings = variables(DevProviders.RecordingsVariable) is { Length: > 0 } recordings ? recordings : null;
+        }
         _providers = services.GetServices<ProviderRegistration>().GroupBy(p => p.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _faked = [.. services.GetServices<FakedWire>().Select(f => f.Provider)];
         _standIns = [.. services.GetServices<StandInRegistration>()];
+        _delivered = services.GetServices<DeliveredActions>().GroupBy(d => d.Client).ToDictionary(g => g.Key, g => g.First());
         _log = services.GetService<ILoggerFactory>()?.CreateLogger("Levee.Http") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         _answerers = new(() => [.. services.GetServices<IProviderDevWire>()]);
+        _store = new(services.GetService<IStandInStore>);
     }
 
     /// <summary>Whether the container's host environment is Development: none (a bare collection, a unit test's) isn't.</summary>
     public static bool IsDevelopment(IServiceProvider services) =>
         services.GetService<IHostEnvironment>()?.EnvironmentName is { } name && string.Equals(name, Environments.Development, StringComparison.OrdinalIgnoreCase);
 
-    public bool Active { get; }
+    /// <summary>Where the container's Host stands: the sandbox only where its environment is named so and the app composes Levee.Sandbox.</summary>
+    public static StandInPlace PlaceOf(IServiceProvider services) =>
+        IsDevelopment(services) ? StandInPlace.Development
+        : services.GetService<IHostEnvironment>()?.EnvironmentName is { } name && string.Equals(name, StandIns.SandboxEnvironment, StringComparison.OrdinalIgnoreCase)
+            && services.GetService<SandboxDeclared>() is not null ? StandInPlace.Sandbox
+        : StandInPlace.None;
 
-    /// <summary>The run's choices, or null where the variable can't be read (<see cref="Problem"/>), which refuses the start.</summary>
+    public StandInPlace Place { get; }
+
+    public bool Active => Place != StandInPlace.None;
+
+    public bool Sandbox => Place == StandInPlace.Sandbox;
+
+    /// <summary>The store the stand-ins read through here, or null where none is (anywhere but Development and the sandbox).</summary>
+    public IStandInStore? Store => Active ? _store.Value : null;
+
+    /// <summary>The run's choices, or null where the variable can't be read (<see cref="Problem"/>), which refuses the start, and outside Development.</summary>
     public DevProviders? Run { get; }
 
     public string? Problem { get; }
@@ -142,6 +195,10 @@ internal sealed partial class ProviderDev
         };
     }
 
+    /// <summary>Whether <paramref name="action"/> is a delivery (<see cref="DeliversAttribute"/>) of <paramref name="provider"/>'s.</summary>
+    public bool Delivers(ProviderRegistration provider, string action) =>
+        _delivered.TryGetValue(provider.Client, out var delivered) && delivered.ByAction.ContainsKey(action);
+
     /// <summary>
     /// Whether Development meets <paramref name="provider"/>'s sends at the edge. A token endpoint's never: its provider,
     /// answered itself, has no token, and its transport refuses what would reach it.
@@ -149,18 +206,34 @@ internal sealed partial class ProviderDev
     public bool Answers(ProviderRegistration provider) =>
         Active && !_faked.Contains(provider.Name) && provider.Owner is null && Way(provider) != DevWay.Vendor;
 
-    /// <summary>
-    /// Where an answer to <paramref name="provider"/> comes from, as a kept answer is keyed by it: the vendor; a test's wire,
-    /// which fakes it; or what Development answers in its place, by its way and its scenario. One never answers for another.
-    /// </summary>
-    public string Source(ProviderRegistration provider) =>
-        _faked.Contains(provider.Name) ? "faked"
-        : Answers(provider) ? $"dev:{Way(provider)}:{Run?.Scenarios.GetValueOrDefault(provider.Name) ?? ""}"
-        : "vendor";
+    /// <summary>As <see cref="Answers(ProviderRegistration)"/>, for one action: in the sandbox, every delivery is met, whatever its provider's way.</summary>
+    public bool Answers(ProviderRegistration provider, ProviderAction action) =>
+        Answers(provider) || (Sandbox && !_faked.Contains(provider.Name) && provider.Owner is null && Delivers(provider, action.Name));
 
     /// <summary>
-    /// Whether Development answers <paramref name="provider"/> itself, sending nothing to the vendor: a token endpoint where
-    /// its provider is, which then has none.
+    /// Where an answer to <paramref name="provider"/> comes from, as a kept answer is keyed by it: the vendor; a test's wire,
+    /// which fakes it; or what Development answers in its place, by its way, its scenario and, for a stand-in, the generation
+    /// its store is at now, read afresh, so no answer kept before a reset is found again. One never answers for another.
+    /// </summary>
+    public async ValueTask<string> SourceAsync(ProviderRegistration provider, CancellationToken ct)
+    {
+        if (_faked.Contains(provider.Name))
+        {
+            return "faked";
+        }
+        if (!Answers(provider))
+        {
+            return "vendor";
+        }
+        var way = Way(provider);
+        var source = $"dev:{way}:{Run?.Scenarios.GetValueOrDefault(provider.Name) ?? ""}";
+        return way == DevWay.StandIn && Store is { } store ? $"{source}:g{await store.GenerationAsync(provider.Name, ct)}" : source;
+    }
+
+    /// <summary>
+    /// Whether Development answers every send of <paramref name="provider"/> itself, sending nothing to the vendor, so it has
+    /// no transport and no credential: a token endpoint where its provider is, which then has none; in the sandbox, a provider
+    /// whose every action is a delivery.
     /// </summary>
     public bool InProcess(ProviderRegistration provider)
     {
@@ -172,18 +245,50 @@ internal sealed partial class ProviderDev
         {
             return _providers.TryGetValue(owner, out var owning) && InProcess(owning);
         }
-        return Way(provider) is DevWay.StandIn or DevWay.Off or DevWay.Drop;
+        return Way(provider) is DevWay.StandIn or DevWay.Off or DevWay.Drop || (Sandbox && provider.AllDelivered);
+    }
+
+    /// <summary>As <see cref="InProcess(ProviderRegistration)"/>, for one action: in the sandbox, a delivery of any provider's, which has no credential had for it.</summary>
+    public bool InProcess(ProviderRegistration provider, ProviderAction action) =>
+        InProcess(provider) || (Sandbox && !_faked.Contains(provider.Name) && provider.Owner is null && Delivers(provider, action.Name));
+
+    /// <summary>
+    /// Whether the sandbox stands in for or captures any of <paramref name="provider"/>'s sends, so no credential of its may be
+    /// configured there: its stand-in, off or dropped, or any delivery it declares.
+    /// </summary>
+    public bool Captures(ProviderRegistration provider) =>
+        Sandbox && !_faked.Contains(provider.Name) && provider.Owner is null
+        && (Way(provider) is DevWay.StandIn or DevWay.Off or DevWay.Drop || _delivered.ContainsKey(provider.Client));
+
+    /// <summary>
+    /// Refuses a send the sandbox may not make: the vendor itself (<see cref="DevUses.Real"/>), which the start refuses too, held
+    /// here for a Host built and never started. Asked before anything of the call is had, claimed, recorded or sent.
+    /// </summary>
+    public void HoldReal(ProviderRegistration provider, string action)
+    {
+        var owning = provider.Owner is { } owner && _providers.TryGetValue(owner, out var found) ? found : provider;
+        if (Sandbox && !_faked.Contains(owning.Name) && owning.Dev == DevUses.Real)
+        {
+            throw new InvalidOperationException(ProviderDevChecks.RealInSandbox.Format(owning.Name, action));
+        }
     }
 
     /// <summary>Asked once per call before anything is claimed, recorded or sent: what answers a delivery may refuse it here.</summary>
     public void Hold(ProviderRegistration provider, ProviderAction action, object? body, bool sdk)
     {
-        if (!Answers(provider) || Way(provider) is not (DevWay.StandIn or DevWay.Drop))
+        HoldReal(provider, action.Name);
+        if (!Answers(provider, action))
+        {
+            return;
+        }
+        var way = Way(provider);
+        // In the sandbox a delivery is prepared whatever the way, an Off one's too, which it captures as refused.
+        if (way is not (DevWay.StandIn or DevWay.Drop) && !(Sandbox && Delivers(provider, action.Name)))
         {
             return;
         }
         // An SDK reads its answer itself: an empty 200 is no answer it can be held to read as sent.
-        if (sdk && Way(provider) == DevWay.Drop)
+        if (sdk && way == DevWay.Drop)
         {
             throw new InvalidOperationException(ProviderDevChecks.DropSdk.Format(provider.Name, action.Name));
         }
@@ -241,6 +346,10 @@ internal sealed partial class ProviderDev
         }
         if (way == DevWay.Off)
         {
+            foreach (var answerer in _answerers.Value)
+            {
+                await answerer.RefusedAsync(new DevWireCall(call, request), ct);
+            }
             call.DevDisposition = DevDisposition.Refused;
             return Answered(HttpStatusCode.ServiceUnavailable, null, null, null, request);
         }
@@ -251,6 +360,12 @@ internal sealed partial class ProviderDev
                 call.DevDisposition = DevDisposition.Captured;
                 return delivered;
             }
+        }
+        // A provider sent to its vendor is met here only for a delivery, which its capture answers: nothing else of it is made up.
+        if (way == DevWay.Vendor)
+        {
+            call.DevDisposition = DevDisposition.Refused;
+            throw new InvalidOperationException(ProviderDevChecks.NoAnswer.Format(call.Provider.Name, call.Action.Name, "the sandbox's capture"));
         }
         if (way == DevWay.Drop)
         {
@@ -825,6 +940,29 @@ internal static class ProviderDevChecks
         + "spending a real refresh token for a send that never leaves. Fix: say what it uses instead, [Provider(\"{0}\", Dev = DevUses.Sandbox)], "
         + "or DevUses.Real with Because = \"<why>\"; a test fakes its wire, services.AddLeveeVendorWire(\"{0}\").");
 
+    public static readonly RunTimeCheck RealInSandbox = new("Vendor calls",
+        "{0} {1} would reach the vendor itself (Dev = DevUses.Real), and the Host runs in the sandbox, where every provider is answered as in Development and nothing reaches a real vendor. "
+        + "Fix: stand it in, [StandIn(typeof(<YourProvider>))], or point it at the vendor's test environment or an emulator, [Provider(\"{0}\", Dev = DevUses.Sandbox)] (or Local), "
+        + "its settings in appsettings.Sandbox.json naming it.");
+
+    public static readonly StartupCheck RealVendorInSandbox = new("Vendor calls",
+        "{0} reaches the vendor itself (Dev = DevUses.Real), and the Host runs in the sandbox, where every provider is answered as in Development and nothing reaches a real vendor. "
+        + "Fix: stand it in, [StandIn(typeof({1}))], or point it at the vendor's test environment or an emulator, [Provider(\"{0}\", Dev = DevUses.Sandbox)] (or Local), "
+        + "its settings in appsettings.Sandbox.json naming it.");
+
+    public static readonly StartupCheck CredentialInSandbox = new("Vendor calls",
+        "{0} is stood in or captured in the sandbox, and {1} configured for it ({2}): a real credential has no place where nothing is sent to its vendor. "
+        + "Fix: unset {3} in the sandbox's configuration (appsettings.Sandbox.json, its environment, its secret store); the registration stays, and Levee doesn't ask for the value there.");
+
+    public static readonly StartupCheck OpaqueClientInSandbox = new("Vendor calls",
+        "{0} is stood in or captured in the sandbox, and its client-credentials client is made by a projection of {1} Levee can't read ({2}), so whether a real client is configured for it can't be told. "
+        + "Fix: name the client's members, AddLeveeClientCredentials<{1}, <YourKey>>(s => s.<TokenUrl>, k => k.ClientId, k => k.Secret), "
+        + "the id and secret on a key record of {0}'s ([Settings(\"<Section>\", KeyOf = typeof(<YourProvider>))]), which Levee reads itself.");
+
+    public static readonly StartupCheck SandboxHanded = new("Vendor calls",
+        "The Host is handed {0} in the sandbox: a run's choices are Development's, made by dotnet levee dev for a Host it runs there. "
+        + "Fix: unset " + DevProviders.Variable + " and " + DevProviders.RecordingsVariable + " in the sandbox's environment; a provider's way there is its declaration's (Dev =).");
+
     public static readonly StartupCheck OutsideDevelopment = new("Vendor calls",
         "The Host is handed {0} in {1}, outside Development: a provider would be answered by a stand-in, or not sent at all, where its vendor is meant. "
         + "Fix: unset " + DevProviders.Variable + " and " + DevProviders.RecordingsVariable + " in this environment; only dotnet levee dev sets them, for a Host it runs in Development.");
@@ -840,7 +978,10 @@ internal static class ProviderDevChecks
         + "Fix: declare one beside it, [StandIn(typeof({1}))] internal sealed class {1}StandIn : I{1}StandIn, a member per action; or choose another way, Dev = DevUses.Sandbox (Local, Off, Drop, or Real with Because).");
 }
 
-/// <summary>Development's providers checked as the Host starts: the run's choices readable and its own, a declared stand-in there, nothing of it outside Development.</summary>
+/// <summary>
+/// Development's and the sandbox's providers checked as the Host starts: the run's choices readable, its own and Development's
+/// alone, a declared stand-in there, in the sandbox no real vendor and no credential of a provider it stands in for.
+/// </summary>
 internal sealed class ProviderDevAtStart : ILeveeStartCheck
 {
     public static readonly ProviderDevAtStart Instance = new();
@@ -852,14 +993,16 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
         var dev = services.GetRequiredService<ProviderDev>();
         var problems = new List<string>();
         var variables = services.GetService<DevProviderVariables>()?.Read ?? Environment.GetEnvironmentVariable;
+        // Each by its presence alone, read or not: the sandbox never parses them.
         var handed = new[] { DevProviders.Variable, DevProviders.RecordingsVariable }.Where(v => !string.IsNullOrEmpty(variables(v))).ToList();
+        if (dev.Place != StandInPlace.Development && handed.Count > 0)
+        {
+            problems.Add(dev.Sandbox
+                ? ProviderDevChecks.SandboxHanded.Format(string.Join(" and ", handed))
+                : ProviderDevChecks.OutsideDevelopment.Format(string.Join(" and ", handed), services.GetService<IHostEnvironment>()?.EnvironmentName ?? "a process with no host environment"));
+        }
         if (!dev.Active)
         {
-            if (handed.Count > 0)
-            {
-                problems.Add(ProviderDevChecks.OutsideDevelopment.Format(string.Join(" and ", handed),
-                    services.GetService<IHostEnvironment>()?.EnvironmentName ?? "a process with no host environment"));
-            }
             return Task.FromResult<IReadOnlyList<string>>(problems);
         }
         if (dev.Problem is { } unreadable)
@@ -868,21 +1011,31 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
             return Task.FromResult<IReadOnlyList<string>>(problems);
         }
         var standIns = services.GetServices<StandInRegistration>().ToList();
+        var granted = services.GetService<IServiceProviderIsKeyedService>();
         foreach (var provider in services.GetServices<ProviderRegistration>().Where(p => p.Owner is null))
         {
             var own = standIns.Where(s => s.Client == provider.Client).ToList();
-            if (dev.Run!.Scenarios.TryGetValue(provider.Name, out var scenario) && !own.Any(s => s.Scenario == scenario))
+            var scenario = dev.Run?.Scenarios.GetValueOrDefault(provider.Name);
+            if (scenario is not null && !own.Any(s => s.Scenario == scenario))
             {
                 var known = own.Where(s => s.Scenario is not null).Select(s => $"'{s.Scenario}'").ToList();
                 problems.Add(ProviderDevChecks.UnknownScenario.Format(provider.Name, scenario, provider.Client.Name, known.Count == 0 ? "none" : string.Join(", ", known)));
             }
-            if (dev.InProcess(provider) && services.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(typeof(ProviderGrants), provider.ClientName) == true)
+            if (granted?.IsKeyedService(typeof(ProviderGrants), provider.ClientName) == true && (dev.InProcess(provider) || dev.Captures(provider)))
             {
                 problems.Add(ProviderDevChecks.GrantStoodIn.Format(provider.Name, "(every action)", $"DevUses.{dev.Way(provider)}"));
             }
-            if (dev.Way(provider) == DevWay.StandIn && provider.NeedsStandIn && !own.Any(s => s.Scenario is null) && !dev.Run.Scenarios.ContainsKey(provider.Name))
+            if (dev.Way(provider) == DevWay.StandIn && provider.NeedsStandIn && !own.Any(s => s.Scenario is null) && scenario is null)
             {
                 problems.Add(ProviderDevChecks.StandInMissing.Format(provider.Name, provider.Client.Name));
+            }
+            if (dev.Sandbox && provider.Dev == DevUses.Real && !services.GetServices<FakedWire>().Any(f => f.Provider == provider.Name))
+            {
+                problems.Add(ProviderDevChecks.RealVendorInSandbox.Format(provider.Name, provider.Client.Name));
+            }
+            if (dev.Captures(provider))
+            {
+                problems.AddRange(SandboxCredentials.Problems(services, provider));
             }
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);

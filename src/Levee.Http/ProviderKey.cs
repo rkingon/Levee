@@ -193,8 +193,11 @@ internal sealed class ProviderKeys(IServiceProvider services) : IProviderKeys
         .Where(p => p.Owner is null && !Reaches(p) && !_registrations.Value.Any(r => r.Provider == p))
         .Select(p => p.Name)];
 
-    /// <summary>Whether <paramref name="provider"/>'s sends may reach its vendor here: anywhere but where Development answers each itself.</summary>
-    public bool Reaches(ProviderRegistration provider) => _dev.Value?.InProcess(provider) != true;
+    /// <summary>
+    /// Whether <paramref name="provider"/>'s key is sent here: anywhere but where Development answers each send itself, and the
+    /// sandbox, for a provider it stands in for or captures any send of, which no credential of its reaches.
+    /// </summary>
+    public bool Reaches(ProviderRegistration provider) => _dev.Value is not { } dev || (!dev.InProcess(provider) && !dev.Captures(provider));
 
     /// <summary>Whether <paramref name="endpoint"/> is a token endpoint whose client is read from its provider's key record.</summary>
     public bool ReadsClient(ProviderRegistration endpoint) =>

@@ -21,6 +21,7 @@ never edited: `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` rewrites i
 | `Levee.Invitations` | `invitations` | 6 | · | · | `IInvitations` |
 | `Levee.Organizations` | `organizations` | none | · | · | · |
 | `Levee.Plans` | `plans` | 1 | · | · | `IPlans` |
+| `Levee.Sandbox` | `sandbox` | 1 | · | · | · |
 | `Levee.Webhooks` | `webhooks` | 3 | · | ✓ | `IWebhooks` |
 <!-- end-generated -->
 
