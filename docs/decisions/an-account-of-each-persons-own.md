@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.35.1
 from: the maintainer
 ---
 

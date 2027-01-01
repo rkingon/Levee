@@ -1104,8 +1104,11 @@ a slug), who may found by the policy, and what the founding write writes.
 ### An account of each person's own
 
 An app people just sign in to, with no organizations, has tenants all the same: each person's account is one, with one
-member. Its key is its person's subject, so nothing looks it up, and two first sign-ins at once open one account. It's
-opened by a founding write ([above](#a-tenant-founded-by-a-person)):
+member. Its key is its person's subject, so nothing looks it up, and two first sign-ins at once open one account. Its
+person is the app's signed-in record on Levee.Identity (`Person` here, the scaffold's `Member`), and its one role
+`o.Membership(m => m.Role("owner", "member"))`; a Host still on Development's stand-in moves to Levee.Identity first
+([From the scaffold](sign-in.md#from-the-scaffold)). It's opened by a founding write
+([above](#a-tenant-founded-by-a-person)):
 
 <!-- snippet: own-account-contract -->
 ```csharp
@@ -1143,8 +1146,9 @@ internal sealed class OwnAccountPolicy : IAccessPolicy
 ```
 <!-- end-snippet -->
 
-- **Opened after the first sign-in.** The app's sign-in decision admits a person who has no account yet
-  ([Sign-in](sign-in.md#staff-and-who-signs-into-which-web); the scaffold's refuses everyone until it's written), and the
+- **Opened after the first sign-in.** A person with no account yet signs in: with no sign-in decision declared every
+  account signs in as a person, and one the app declares admits them with no membership
+  ([Sign-in](sign-in.md#staff-and-who-signs-into-which-web); `--sign-in`'s refuses everyone until it's written). The
   web sends `accounts.open` as them before it reads the account. Sent again it's `scope.taken`, which says the key is
   occupied (a member, or anything ever written there), not by whom: go on to the read, which answers `scope.member` where
   the account isn't theirs. A lost answer is sent again under its idempotency key.
