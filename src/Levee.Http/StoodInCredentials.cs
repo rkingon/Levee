@@ -42,28 +42,55 @@ internal static class StoodInCredentials
     }
 
     /// <summary>
-    /// The members the projection reads its client's id and secret from, found by handing it a record of stand-in values
-    /// alone (a mark per text member, an address per URI member) and seeing which marks come back: the configuration's values
-    /// never reach it. Opaque where it fails on them or hands back none.
+    /// The members the projection reads its client's id and secret from, found by handing it records of stand-in values alone
+    /// (a mark per text member, an address per URI member), so the configuration's values never reach it. Each of the id and
+    /// the secret must come back as one member's mark, unchanged; then, for each, the member found is left unset and it's
+    /// asked again, so one read only where another is unset (a fallback) is found too, until the answer holds no mark.
+    /// Opaque, and so refused, where the first answer isn't two marks or any answer holds a mark changed.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Whatever the app's projection throws on stand-in values, it's told by its kind alone.")]
     private static (IReadOnlyList<string> Members, string? Opaque) Read(BoundSettings bound, ClientProjection projection)
     {
         var marks = bound.Record.Members.Where(m => m.Type == typeof(string)).ToDictionary(m => m.Name, _ => "levee-probe-" + Guid.NewGuid().ToString("N"), StringComparer.Ordinal);
-        ClientCredentials client;
-        try
+        ClientCredentials? Asked(IReadOnlyCollection<string> unset)
         {
-            client = projection.Client(bound.Probe(m =>
-                m.Type == typeof(string) ? marks[m.Name]
-                : m.Type == typeof(Uri) ? new Uri($"https://levee.invalid/{Uri.EscapeDataString(m.Name)}")
-                : null));
+            try
+            {
+                return projection.Client(bound.Probe(m =>
+                    m.Type == typeof(string) ? (unset.Contains(m.Name) ? null : marks[m.Name])
+                    : m.Type == typeof(Uri) ? new Uri($"https://levee.invalid/{Uri.EscapeDataString(m.Name)}")
+                    : null));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
-        catch (Exception e)
+        string? Member(string value) => marks.FirstOrDefault(m => m.Value == value).Key;
+        bool Changed(string value) => Member(value) is null && marks.Values.Any(mark => value.Contains(mark, StringComparison.Ordinal));
+        if (Asked([]) is not { } first)
         {
-            return ([], $"it throws {e.GetType().Name} on a record of stand-in values");
+            return ([], "it throws on a record of stand-in values");
         }
-        var read = marks.Where(m => client.ClientId.Contains(m.Value, StringComparison.Ordinal) || client.Secret.Contains(m.Value, StringComparison.Ordinal))
-            .Select(m => m.Key).ToList();
-        return read.Count == 0 ? ([], "it reads the client's id and secret from none of the record's members") : (read, null);
+        if (Member(first.ClientId) is null || Member(first.Secret) is null)
+        {
+            return ([], Changed(first.ClientId) || Changed(first.Secret) ? "it reads the client's id or its secret from one of the record's members, changed"
+                : "it doesn't read the client's id and its secret each as one of the record's members, unchanged");
+        }
+        var read = new List<string>();
+        foreach (var of in new Func<ClientCredentials, string>[] { c => c.ClientId, c => c.Secret })
+        {
+            var unset = new List<string>();
+            for (var answer = first; answer is not null && Member(of(answer)) is { } member && !unset.Contains(member); answer = Asked(unset))
+            {
+                read.Add(member);
+                unset.Add(member);
+            }
+            if (Asked(unset) is { } last && Changed(of(last)))
+            {
+                return ([], "it reads the client's id or its secret from one of the record's members, changed");
+            }
+        }
+        return ([.. read.Distinct()], null);
     }
 }

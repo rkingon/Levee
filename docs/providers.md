@@ -1840,7 +1840,9 @@ A provider left `Real` reaches its vendor with its credentials, its deliveries i
 The start is refused, with a `Fix:`, when:
 
 - a configured name is no provider the Host registers;
-- `Uses` isn't one of the four, or is `StandIn` for a provider that has no stand-in;
+- `Uses` isn't one of the four, is `StandIn` for a provider that has no stand-in, or is `Drop` for one with an action
+  that answers something;
+- two providers' names differ only by case, so one section names both;
 - a `Scenario` isn't one the provider declares, or is set without `StandIn`;
 - a credential value is configured for a provider Levee answers itself, in a source Levee registered (its key record, a
   keyed client's id or secret, the members a projected client reads). The registration stays as it is, so the
@@ -1853,6 +1855,7 @@ The setting is never read in Development, where each provider's declaration and 
 run's choices (`LEVEE_DEV_PROVIDERS`, `--record`'s recordings) read outside Development, and dev sign-in and the dev
 provider page stay Development's alone. Setting one up is in [deploying](deploying.md#stand-ins-in-staging).
 
+## Testing an adapter
 
 The vendor's wire is the one thing faked, and only its provider's: compose as the app does
 (`AddLeveeOperations(configuration)`), and fake the wire of the provider its typed client names,

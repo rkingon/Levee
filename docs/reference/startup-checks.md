@@ -1768,6 +1768,12 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 … is registered with both one client of its own (AddLeveeClientCredentials) and a client per connection (AddLeveeConnectionClientCredentials), so a send couldn't be told which. Fix: one of them: the provider's own client where the platform calls as itself, or a client per connection where each tenant brings its own.
 ```
 
+### Configured drop answers
+
+```text wrap
+Levee:Providers:…:Uses is Drop, and ….… answers …: a dropped send is answered as sent, with nothing for the action's read to take. Fix: set Uses to StandIn, Off or Real; Drop is for a provider none of whose actions answers anything (a beacon, a pixel).
+```
+
 ### Configured scenario unknown
 
 ```text wrap
@@ -1999,7 +2005,7 @@ Levee:Providers:…:Uses is StandIn, and … has no stand-in. Fix: declare one b
 ### Opaque client stood in
 
 ```text wrap
-… is answered by Levee itself here (Levee:Providers:…:Uses is …), and its client-credentials client is made by a projection of … Levee can't read (…), so whether a client is configured for it can't be told. Fix: name the client's members, AddLeveeClientCredentials<…, <YourKey>>(s => s.<TokenUrl>, k => k.ClientId, k => k.Secret), its id and secret on a key record of the provider's ([Settings("<Section>", KeyOf = typeof(<YourProvider>))]), which Levee reads itself.
+… is answered by Levee itself here (Levee:Providers:…:Uses is …), and its client-credentials client is made by a projection of … Levee can't read (…), so whether a client is configured for it can't be told. Fix: name the client's members, AddLeveeClientCredentials<…, YourKey>(s => s.TokenUrl, k => k.ClientId, k => k.Secret), its id and secret on a key record of the provider's ([Settings("<Section>", KeyOf = typeof(<YourProvider>))]), which Levee reads itself.
 ```
 
 ### Outside development
@@ -2024,6 +2030,12 @@ The Host is handed … in …, outside Development: a provider would be answered
 
 ```text wrap
 … by each connection's OAuth grant, and grants would be sealed by an IDataProtectionProvider, …, that doesn't use the key ring the app keeps: every grant it seals is lost with it, at the latest as the process ends. Fix: leave grants to the ring services.AddDataProtection() keeps: remove UseEphemeralDataProtectionProvider(), or the IDataProtectionProvider registered in place of Data Protection's own.
+```
+
+### Provider named twice
+
+```text wrap
+Levee:Providers:… names …, whose names differ only by case, and configuration reads its keys case aside. Fix: name the providers apart, [Provider("<name>")], so each has a section of its own.
 ```
 
 ### Provider unconfigurable

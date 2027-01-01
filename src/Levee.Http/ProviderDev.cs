@@ -926,6 +926,14 @@ internal static class ProviderDevChecks
         "The configuration names Levee:Providers:{0}, and the Host registers no provider named {0} ({1}). "
         + "Fix: name the provider as its declaration does, [Provider(\"<name>\")], or remove the section.");
 
+    public static readonly StartupCheck ProviderNamedTwice = new("Vendor calls",
+        "Levee:Providers:{0} names {1}, whose names differ only by case, and configuration reads its keys case aside. "
+        + "Fix: name the providers apart, [Provider(\"<name>\")], so each has a section of its own.");
+
+    public static readonly StartupCheck ConfiguredDropAnswers = new("Vendor calls",
+        "Levee:Providers:{0}:Uses is Drop, and {1}.{2} answers {3}: a dropped send is answered as sent, with nothing for the action's read to take. "
+        + "Fix: set Uses to StandIn, Off or Real; Drop is for a provider none of whose actions answers anything (a beacon, a pixel).");
+
     public static readonly StartupCheck ScenarioWithoutStandIn = new("Vendor calls",
         "Levee:Providers:{0}:Scenario is '{1}', and {0} isn't answered by its stand-in (Uses is {2}): a scenario is a stand-in's. "
         + "Fix: set Levee:Providers:{0}:Uses to StandIn, or remove its Scenario.");
@@ -948,7 +956,7 @@ internal static class ProviderDevChecks
 
     public static readonly StartupCheck OpaqueClientStoodIn = new("Vendor calls",
         "{0} is answered by Levee itself here (Levee:Providers:{0}:Uses is {1}), and its client-credentials client is made by a projection of {2} Levee can't read ({3}), "
-        + "so whether a client is configured for it can't be told. Fix: name the client's members, AddLeveeClientCredentials<{2}, <YourKey>>(s => s.<TokenUrl>, k => k.ClientId, k => k.Secret), "
+        + "so whether a client is configured for it can't be told. Fix: name the client's members, AddLeveeClientCredentials<{2}, YourKey>(s => s.TokenUrl, k => k.ClientId, k => k.Secret), "
         + "its id and secret on a key record of the provider's ([Settings(\"<Section>\", KeyOf = typeof(<YourProvider>))]), which Levee reads itself.");
 
     public static readonly StartupCheck OutsideDevelopment = new("Vendor calls",
@@ -1039,6 +1047,23 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
 
+    /// <summary>An action of <paramref name="client"/>'s that answers something (a <c>Result&lt;T&gt;</c> of anything but <c>Unit</c>), as LEVEE206 reads a declared Drop.</summary>
+    private static (string Action, string Answer)? Answering(Type client)
+    {
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.DeclaredOnly;
+        foreach (var method in client.GetMethods(all).Where(m => m.IsDefined(typeof(ProviderActionAttribute), inherit: false)))
+        {
+            if (method.ReturnType is { IsGenericType: true } task && (task.GetGenericTypeDefinition() == typeof(Task<>) || task.GetGenericTypeDefinition() == typeof(ValueTask<>))
+                && task.GetGenericArguments()[0] is { IsGenericType: true } result && result.GetGenericTypeDefinition() == typeof(Result<>)
+                && result.GetGenericArguments()[0] is var answer && answer != typeof(Unit))
+            {
+                return (method.Name, answer.Name);
+            }
+        }
+        return null;
+    }
+
     private static string Known(List<StandInRegistration> own) =>
         own.Where(s => s.Scenario is not null).Select(s => $"'{s.Scenario}'").ToList() is { Count: > 0 } known ? string.Join(", ", known) : "none";
 
@@ -1048,7 +1073,13 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
         var standIns = services.GetServices<StandInRegistration>().ToList();
         foreach (var configured in dev.Configured.All.Values.OrderBy(c => c.Name, StringComparer.Ordinal))
         {
-            if (providers.FirstOrDefault(p => string.Equals(p.Name, configured.Name, StringComparison.OrdinalIgnoreCase)) is not { } provider)
+            var named = providers.Where(p => string.Equals(p.Name, configured.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (named.Count > 1)
+            {
+                yield return ProviderDevChecks.ProviderNamedTwice.Format(configured.Name, string.Join(" and ", named.Select(p => p.Name).Order(StringComparer.Ordinal)));
+                continue;
+            }
+            if (named is not [var provider])
             {
                 yield return ProviderDevChecks.ProviderUnconfigurable.Format(configured.Name,
                     providers.Count == 0 ? "it registers none" : string.Join(", ", providers.Select(p => p.Name).Order(StringComparer.Ordinal)));
@@ -1058,6 +1089,10 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
             {
                 yield return ProviderDevChecks.UsesUnknown.Format(configured.Name, configured.Uses);
                 continue;
+            }
+            if (way == DevWay.Drop && Answering(provider.Client) is { } answering)
+            {
+                yield return ProviderDevChecks.ConfiguredDropAnswers.Format(configured.Name, provider.Client.Name, answering.Action, answering.Answer);
             }
             var own = standIns.Where(s => s.Client == provider.Client).ToList();
             if (configured.Scenario is { } scenario)

@@ -47,6 +47,20 @@ internal sealed class StagedProjected(ProviderClient<StagedProjected> vendor)
         vendor.SendAsync<Unit>(ProviderRequest.Post("notes", note).WithIdempotencyKey(key), ct);
 }
 
+[Provider("staged_case", Dev = DevUses.Off)]
+internal sealed class StagedLower(ProviderClient<StagedLower> vendor)
+{
+    [ProviderAction("pings.send", Acts.Idempotently)]
+    public Task<Result<Unit>> PingAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Put("pings/1", new StagedPart("p", 1m)), ct);
+}
+
+[Provider("Staged_Case", Dev = DevUses.Off)]
+internal sealed class StagedUpper(ProviderClient<StagedUpper> vendor)
+{
+    [ProviderAction("pings.send", Acts.Idempotently)]
+    public Task<Result<Unit>> PingAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Put("pings/1", new StagedPart("p", 1m)), ct);
+}
+
 internal sealed record StagedPart(string Number, decimal Price);
 
 internal sealed record StagedNote(string To, [property: Secret] string Code);
@@ -318,14 +332,54 @@ public sealed class ConfiguredStandInTests : IDisposable
     }
 
     [Fact]
+    public async Task A_projected_clients_fallback_member_configured_alone_refuses_the_start()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging",
+            s => Projected(s, p => new ClientCredentials(p.TokenUrl!, p.ClientId!, p.ClientSecret ?? p.Signing!)),
+            new(Uses("staged_projected", "StandIn")) { ["StagedProjected:TokenUrl"] = "https://auth.test/oauth/token", ["StagedProjected:Signing"] = "legacy-secret" }));
+
+        Assert.Contains("its client is configured for it (StagedProjectedSettings): a credential has no place where nothing is sent to its vendor. Fix: unset StagedProjected:Signing",
+            refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_projected_client_that_changes_a_member_it_reads_refuses_the_start()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging",
+            s => Projected(s, p => new ClientCredentials(p.TokenUrl!, p.ClientId!, $"prefix-{p.ClientSecret}")), Uses("staged_projected", "StandIn")));
+
+        Assert.Contains("Levee can't read (it reads the client's id or its secret from one of the record's members, changed)", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Drop_configured_for_a_provider_whose_action_answers_something_refuses_the_start()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging", Parts, Uses("staged_parts", "Drop")));
+
+        Assert.Contains("Levee:Providers:staged_parts:Uses is Drop, and StagedParts.PartAsync answers StagedPart", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_section_naming_two_providers_apart_only_by_case_refuses_the_start()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging", s =>
+        {
+            s.AddLeveeProvider<StagedLower>(http => http.BaseAddress = new Uri("https://lower.test/"));
+            s.AddLeveeProvider<StagedUpper>(http => http.BaseAddress = new Uri("https://upper.test/"));
+        }, new() { ["Levee:Providers:staged_case:Uses"] = "Off" }));
+
+        Assert.Contains("Levee:Providers:staged_case names Staged_Case and staged_case, whose names differ only by case", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_projected_client_whose_members_cant_be_told_refuses_the_start_with_the_keyed_overload_as_its_fix()
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging",
             s => Projected(s, p => new ClientCredentials(p.TokenUrl!, "fixed-client", "fixed-secret")), Uses("staged_projected", "StandIn")));
 
         Assert.Contains("its client-credentials client is made by a projection of StagedProjectedSettings Levee can't read "
-            + "(it reads the client's id and secret from none of the record's members)", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: name the client's members, AddLeveeClientCredentials<StagedProjectedSettings, <YourKey>>", refused.Message, StringComparison.Ordinal);
+            + "(it doesn't read the client's id and its secret each as one of the record's members, unchanged)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: name the client's members, AddLeveeClientCredentials<StagedProjectedSettings, YourKey>", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

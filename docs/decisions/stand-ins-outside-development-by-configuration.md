@@ -24,9 +24,11 @@ The start is refused, with a `Fix:`, when:
 - a way is none of the four;
 - a scenario isn't declared, or is set without `StandIn`;
 - a stood-in provider has no stand-in;
+- a dropped provider has an action that answers something (as LEVEE206 holds a declared `Drop`);
+- one section names two providers whose names differ only by case;
 - a credential value is configured in a source Levee registered for a provider Levee answers itself: its key record, a
-  keyed client's members, or the members a projected client reads. A projection whose members can't be told is refused
-  with the keyed overload as its fix. The registration itself is never refused.
+  keyed client's members, or the members a projected client reads, fallbacks included. A projection whose members
+  can't be told (a constant, a value changed) is refused with the keyed overload as its fix. The registration itself is never refused.
 
 Production refuses any `Uses` but `Real`, and any `Scenario`, and never reads the setting.
 
