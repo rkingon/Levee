@@ -32,6 +32,7 @@ public sealed class ProviderRequest
     private long? _started;
     private SdkCall? _sdk;
     private bool _fresh;
+    private bool _watches;
     private KeptCall? _kept;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
@@ -72,7 +73,24 @@ public sealed class ProviderRequest
         _sdk = _sdk,
         _fresh = _fresh,
         _kept = _kept,
+        _watches = _watches,
     };
+
+    /// <summary>
+    /// Opens the stream of <paramref name="operation"/>, a subscription of another Levee platform's
+    /// (<see cref="ProviderAttribute.Platform"/>), asked with <paramref name="input"/>: sent with <c>StreamAsync</c>, its answer
+    /// read with <see cref="ProviderReply.Items{T}"/>. The input goes in the address, so nothing secret goes in it.
+    /// </summary>
+    public static ProviderRequest Watch<TInput>(string operation, TInput input)
+        where TInput : notnull
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+        ArgumentNullException.ThrowIfNull(input);
+        VendorRecords.Hold(typeof(TInput));
+        var request = Get($"{Uri.EscapeDataString(operation)}/events").WithQuery("input", JsonSerializer.Serialize(input, LeveeJson.Answers));
+        request._watches = true;
+        return request;
+    }
 
     /// <summary>A GET of <paramref name="path"/>, relative to the base address the provider was registered with.</summary>
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
@@ -294,6 +312,9 @@ public sealed class ProviderRequest
 
     /// <summary>The SDK call it was made in; null for a request of Levee's own making (a typed one, a token's exchange).</summary>
     internal SdkCall? Sdk => _sdk;
+
+    /// <summary>Asks for a Levee platform's subscription (<see cref="Watch{TInput}"/>).</summary>
+    internal bool Watches => _watches;
 
     /// <summary>The record the action handed as its body, before it's written; null for none, for a document's bytes or parts, and for a taken request.</summary>
     internal object? TypedBody => _taken is null && _body is not ProviderContent ? _body : null;

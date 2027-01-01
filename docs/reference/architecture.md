@@ -95,105 +95,108 @@ flowchart LR
   p18{{"Examples.Application.IInbox"}}
   a1 -->|declares port| p18
   a0 -->|implements| p18
-  p19{{"Examples.Application.IKeywordRoutes"}}
+  p19{{"Examples.Application.IInvoicing"}}
   a1 -->|declares port| p19
   a0 -->|implements| p19
-  p20{{"Examples.Application.ILedgers"}}
+  p20{{"Examples.Application.IKeywordRoutes"}}
   a1 -->|declares port| p20
   a0 -->|implements| p20
-  p21{{"Examples.Application.IMailer"}}
+  p21{{"Examples.Application.ILedgers"}}
   a1 -->|declares port| p21
-  a0 -->|implements as acme| p21
-  a0 -->|implements as outbox| p21
-  p22{{"Examples.Application.INoteCounts"}}
+  a0 -->|implements| p21
+  p22{{"Examples.Application.IMailer"}}
   a1 -->|declares port| p22
-  a0 -->|implements| p22
-  p23{{"Examples.Application.INoteFeed"}}
+  a0 -->|implements as acme| p22
+  a0 -->|implements as outbox| p22
+  p23{{"Examples.Application.INoteCounts"}}
   a1 -->|declares port| p23
   a0 -->|implements| p23
-  p24{{"Examples.Application.INoteViews"}}
+  p24{{"Examples.Application.INoteFeed"}}
   a1 -->|declares port| p24
   a0 -->|implements| p24
-  p25{{"Examples.Application.INotes"}}
+  p25{{"Examples.Application.INoteViews"}}
   a1 -->|declares port| p25
   a0 -->|implements| p25
-  p26{{"Examples.Application.INumbers"}}
+  p26{{"Examples.Application.INotes"}}
   a1 -->|declares port| p26
   a0 -->|implements| p26
-  p27{{"Examples.Application.IOperatorAccounts"}}
+  p27{{"Examples.Application.INumbers"}}
   a1 -->|declares port| p27
   a0 -->|implements| p27
-  p28{{"Examples.Application.IOrganizationDirectory"}}
+  p28{{"Examples.Application.IOperatorAccounts"}}
   a1 -->|declares port| p28
   a0 -->|implements| p28
-  p29{{"Examples.Application.IOrganizationProfiles"}}
+  p29{{"Examples.Application.IOrganizationDirectory"}}
   a1 -->|declares port| p29
   a0 -->|implements| p29
-  p30{{"Examples.Application.IPayments"}}
+  p30{{"Examples.Application.IOrganizationProfiles"}}
   a1 -->|declares port| p30
-  a0 -->|implements as acme| p30
-  p31{{"Examples.Application.IReceiptPrinter"}}
+  a0 -->|implements| p30
+  p31{{"Examples.Application.IPayments"}}
   a1 -->|declares port| p31
-  a0 -->|implements| p31
-  p32{{"Examples.Application.IReminderChannels"}}
+  a0 -->|implements as acme| p31
+  p32{{"Examples.Application.IReceiptPrinter"}}
   a1 -->|declares port| p32
-  a0 -->|implements as sandbox| p32
-  p33{{"Examples.Application.IReminders"}}
+  a0 -->|implements| p32
+  p33{{"Examples.Application.IReminderChannels"}}
   a1 -->|declares port| p33
-  a0 -->|implements| p33
-  p34{{"Examples.Application.IReplies"}}
+  a0 -->|implements as sandbox| p33
+  p34{{"Examples.Application.IReminders"}}
   a1 -->|declares port| p34
   a0 -->|implements| p34
-  p35{{"Examples.Application.IRestoreAttempts"}}
+  p35{{"Examples.Application.IReplies"}}
   a1 -->|declares port| p35
   a0 -->|implements| p35
-  p36{{"Examples.Application.ISentMessages"}}
+  p36{{"Examples.Application.IRestoreAttempts"}}
   a1 -->|declares port| p36
   a0 -->|implements| p36
-  p37{{"Examples.Application.IShippingRates"}}
+  p37{{"Examples.Application.ISentMessages"}}
   a1 -->|declares port| p37
-  a0 -->|implements as acme| p37
-  a0 -->|implements as embedded| p37
-  a0 -->|implements as fixed| p37
-  p38{{"Examples.Application.ISignOnDomains"}}
+  a0 -->|implements| p37
+  p38{{"Examples.Application.IShippingRates"}}
   a1 -->|declares port| p38
-  a0 -->|implements| p38
-  p39{{"Examples.Application.ISignOnProviders"}}
+  a0 -->|implements as acme| p38
+  a0 -->|implements as embedded| p38
+  a0 -->|implements as fixed| p38
+  p39{{"Examples.Application.ISignOnDomains"}}
   a1 -->|declares port| p39
   a0 -->|implements| p39
-  p40{{"Examples.Application.ISubscriptions"}}
+  p40{{"Examples.Application.ISignOnProviders"}}
   a1 -->|declares port| p40
   a0 -->|implements| p40
-  p41{{"Examples.Application.ITeams"}}
+  p41{{"Examples.Application.ISubscriptions"}}
   a1 -->|declares port| p41
   a0 -->|implements| p41
-  p42{{"Examples.Application.ITenantConnections"}}
+  p42{{"Examples.Application.ITeams"}}
   a1 -->|declares port| p42
   a0 -->|implements| p42
-  p43{{"Examples.Application.ITenantNames"}}
+  p43{{"Examples.Application.ITenantConnections"}}
   a1 -->|declares port| p43
   a0 -->|implements| p43
-  p44{{"Examples.Application.ITenantSignOns"}}
+  p44{{"Examples.Application.ITenantNames"}}
   a1 -->|declares port| p44
   a0 -->|implements| p44
-  p45{{"Examples.Application.ITenantStanding"}}
+  p45{{"Examples.Application.ITenantSignOns"}}
   a1 -->|declares port| p45
   a0 -->|implements| p45
-  p46{{"Examples.Application.ITenantWebhooks"}}
+  p46{{"Examples.Application.ITenantStanding"}}
   a1 -->|declares port| p46
   a0 -->|implements| p46
-  p47{{"Examples.Application.ITenants"}}
+  p47{{"Examples.Application.ITenantWebhooks"}}
   a1 -->|declares port| p47
   a0 -->|implements| p47
-  p48{{"Examples.Application.ITexter"}}
+  p48{{"Examples.Application.ITenants"}}
   a1 -->|declares port| p48
   a0 -->|implements| p48
-  p49{{"Examples.Application.IWebhookDeliveries"}}
+  p49{{"Examples.Application.ITexter"}}
   a1 -->|declares port| p49
   a0 -->|implements| p49
-  p50{{"Examples.Onboarding.Application.IChecklists"}}
-  a9 -->|declares port| p50
-  a8 -->|implements| p50
+  p50{{"Examples.Application.IWebhookDeliveries"}}
+  a1 -->|declares port| p50
+  a0 -->|implements| p50
+  p51{{"Examples.Onboarding.Application.IChecklists"}}
+  a9 -->|declares port| p51
+  a8 -->|implements| p51
   v0[/"acme"/]
   v1[/"acme_agent_drive"/]
   v2[/"acme_auth"/]
@@ -213,7 +216,8 @@ flowchart LR
   v16[/"avm"/]
   v17[/"aws_s3"/]
   v18[/"aws_ses"/]
-  v19[/"tenant_webhooks"/]
+  v19[/"billing"/]
+  v20[/"tenant_webhooks"/]
   a0 -->|declares provider| v0
   a0 -->|declares provider| v1
   a0 -->|declares provider| v2
@@ -234,6 +238,7 @@ flowchart LR
   a0 -->|declares provider| v17
   a0 -->|declares provider| v18
   a0 -->|declares provider| v19
+  a0 -->|declares provider| v20
   m0 -->|references| m1
   a0 -.->|maps its model| m1
   classDef solution stroke-dasharray: 4 4
@@ -591,7 +596,8 @@ C4Container
   System_Ext(v16, "avm", "a vendor")
   System_Ext(v17, "aws_s3", "a vendor")
   System_Ext(v18, "aws_ses", "a vendor")
-  System_Ext(v19, "tenant_webhooks", "a vendor")
+  System_Ext(v19, "billing", "a vendor")
+  System_Ext(v20, "tenant_webhooks", "a vendor")
   Rel(a6, db, "migrations in Examples.Adapters")
   Rel(a15, a6, "references Examples.Contracts")
   Rel(a6, v0, "declares provider")
@@ -614,4 +620,5 @@ C4Container
   Rel(a6, v17, "declares provider")
   Rel(a6, v18, "declares provider")
   Rel(a6, v19, "declares provider")
+  Rel(a6, v20, "declares provider")
 ```

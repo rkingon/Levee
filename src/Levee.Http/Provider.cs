@@ -30,6 +30,14 @@ public sealed class ProviderAttribute(string name) : Attribute
     public JsonKnownNamingPolicy Naming { get; set; }
 
     /// <summary>
+    /// The provider is another Levee platform, its client written by <c>dotnet levee connect</c>: its wire is the contract's
+    /// (each operation posted by its name under the platform's operations path), so its actions read what an operation answers
+    /// with <see cref="ProviderReply.Answer{T}"/> and <see cref="ProviderReply.Items{T}"/>. Its registered address is where the
+    /// platform serves its operations; one with no path of its own means <c>/ops</c> there. Never with <see cref="Naming"/>.
+    /// </summary>
+    public bool Platform { get; set; }
+
+    /// <summary>
     /// What its sends reach in Development: unset, the stand-in its adapter declares (<see cref="StandInAttribute"/>), so a
     /// handler holds no branch on the environment and a reader sees the difference here.
     /// </summary>

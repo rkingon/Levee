@@ -1,0 +1,8 @@
+{
+  "url": "https://billing.contoso.example/ops/",
+  "tokenUrl": "https://billing.contoso.example/connect/token",
+  "catalog": null,
+  "access": [],
+  "operations": [],
+  "leftOut": "Contoso.Billing.Contracts"
+}

@@ -1975,6 +1975,96 @@ mapped; nothing is written until `--write` or overwritten; a `bykey` or `once` p
 refused. **You decide:** each action's request and answer, the mapping, where a key goes, the authentication if not a
 bearer key, whether it's `--billed`, and what each test holds.
 
+## Another Levee platform
+
+A platform built on Levee, called from another one's Adapter project, is a provider whose contract is already published: its
+catalog. `connect` names it, asks it what the app's OAuth client there was granted, and writes the typed client:
+
+```sh
+export Billing__ClientId=<id> Billing__ClientSecret=<secret>               # the client that platform issued this app
+dotnet levee connect Billing --url https://billing.contoso.example/ops     # its operations, typed, in Billing/
+dotnet levee connect Billing                                               # again: what changed there, said and taken
+dotnet levee connect Billing --check                                       # CI: fails once the platform serves another shape
+```
+
+It exchanges the client's credentials (`--token-url`, `/connect/token` beside the operations unless named), reads
+`GET /ops/catalog` as that client, and writes four files in the Adapter project's `Billing/`, all committed: `Billing.g.cs`, an action
+per operation with every type it reaches and its failure codes; `Billing.catalog.json`, what it was written from;
+`Billing.connection.json`, what was asked; and, once, `Billing.cs`, the app's to change:
+
+<!-- snippet: platform-client -->
+```csharp
+// Development sends nothing, each call failing as the platform down would: DevUses.Sandbox once Development's settings name
+// a test environment of the platform's, or a client it issued for one; dotnet levee dev --real billing for one run.
+[Provider("billing", Platform = true, Dev = DevUses.Off)]
+internal sealed partial class BillingApi(ProviderClient<BillingApi> platform);
+
+[Settings("Billing")]
+internal sealed partial record BillingSettings(Uri Url, Uri TokenUrl);
+
+[Settings("Billing", KeyOf = typeof(BillingApi))]
+internal sealed partial record BillingKey(string ClientId, [property: Secret] string ClientSecret);
+
+internal static class BillingSetup
+{
+    [AdapterSetup]
+    internal static void AddBilling(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<BillingApi, BillingSettings>(settings => settings.Url)
+            .AddLeveeClientCredentials<BillingSettings, BillingKey>(settings => settings.TokenUrl, key => key.ClientId, key => key.ClientSecret);
+}
+```
+<!-- end-snippet -->
+
+The app's port stays in the app's words, and its adapter maps between the two, as with any vendor:
+
+<!-- snippet: platform-adapter -->
+```csharp
+// The other platform's types stop here: the app's port answers in the app's own words, and its own codes.
+[Adapter]
+internal sealed class BillingInvoicing(BillingApi billing) : IInvoicing
+{
+    public async Task<Result<RaisedInvoice>> RaiseAsync(Guid id, string customer, long cents, [SendId] string sendId, CancellationToken ct)
+    {
+        var raised = await billing.InvoicesRaiseAsync(new InvoicesRaise(id, customer, cents, new KernelCurrency("USD")), sendId, ct);
+        return raised switch
+        {
+            { IsSuccess: true } => new RaisedInvoice(raised.Value.Id, raised.Value.State == InvoicesState.Paid),
+            { Error.Code: BillingErrors.CustomerUnknown } => Error.Validation("invoicing.no_account", "The customer has no billing account."),
+            _ => raised.Error!,
+        };
+    }
+
+    public async Task<Result<IAsyncEnumerable<string>>> SupportAsync(string customer, CancellationToken ct) =>
+        (await billing.SupportWatchAsync(new SupportWatch(customer), ct)).Map(thread => thread.Select(message => message.Text));
+}
+```
+<!-- end-snippet -->
+
+- **A read** is `Acts.Reads`. **A write** is `Acts.ByKey` whatever it declares there, so one whose answer was lost is
+  sent again under the same key and acts once; the platform keeps a key's answer for its `IdempotencyKeyLifetime` (24
+  hours unless it sets another), and one that carried a secret is answered `idempotency.replayed`, never given twice.
+- **A subscription** answers a `ProviderStream<T>` ([A streamed answer](#a-streamed-answer)), held to `StreamIdleTimeout` and
+  `MaxStreamBytes`: a long one (a chat left open) raises both, and is opened again when it ends. Its platform runs Levee
+  0.12.2 or later, which says when a stream is done.
+- **A failure** keeps its own code and kind (`BillingErrors.CustomerUnknown`), but for what every provider's does: a 429 is
+  `provider.rate_limited`, a quota's among them; a 5xx is `provider.unavailable`; a token refused twice is
+  `provider.credential_refused`.
+- **Left out, and said:** an operation marked `Destructive`, since a person approves each call of it, and one whose input is
+  a single value rather than a record. `--access WORD` and `--operation NAME` take less; both are kept in
+  `Billing.connection.json`, so a rerun asks the same.
+- **A type's name** is its own published name less the platform's namespace (`Invoices.State` is `InvoicesState`), so what
+  the platform adds later renames nothing the app calls.
+
+A platform whose Levee doesn't serve `/ops/catalog` yet is connected from its committed file, which says nothing of what the
+client was granted, so say it: `--catalog <its catalog.json> --access invoices --access support`. Giving `--url` again
+without `--catalog` asks the platform from then on.
+
+**Held:** the client is a provider's, with all of the above: its writes leave only from an External operation's handler,
+keyed ([run-time checks](reference/run-time-checks.md#vendor-calls)); each answer is read as its contract has it, nulls
+included, a member added there passed over; both addresses are https; the credentials come from the environment and no
+command prints them, the token or a body; nothing is written where nothing was granted. **You decide:** the port and the
+mapping, which operations to take, `--sandbox` or `Dev` in `Billing.cs`, and when to take what changed.
+
 ## An email's templates
 
 A mail port takes what an email says (who's invited, to what, until when), never its markup: Application decides that, and

@@ -1,0 +1,279 @@
+[
+  {
+    "name": "invoices.list",
+    "access": "invoices",
+    "effects": "read",
+    "idempotency": "safe",
+    "platform": false,
+    "scope": "caller",
+    "internal": false,
+    "streams": false,
+    "handled": false,
+    "summary": "A customer's invoices, newest first.",
+    "type": "Contoso.Billing.Contracts.Invoices.List",
+    "result": "list<Contoso.Billing.Contracts.Invoices.InvoiceView>",
+    "replayable": true,
+    "errors": [],
+    "refusals": [],
+    "types": {
+      "Contoso.Billing.Contracts.Invoices.BankTransfer": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "reference",
+            "type": "string"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.Card": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "last4",
+            "type": "string"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.InvoiceView": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "id",
+            "type": "Guid"
+          },
+          {
+            "name": "customer",
+            "type": "string"
+          },
+          {
+            "name": "amount",
+            "type": "long",
+            "unit": "cent"
+          },
+          {
+            "name": "currency",
+            "type": "Contoso.Billing.Kernel.Currency"
+          },
+          {
+            "name": "state",
+            "type": "Contoso.Billing.Contracts.Invoices.State"
+          },
+          {
+            "name": "paidBy",
+            "type": "Contoso.Billing.Contracts.Invoices.Payment?"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.List": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "customer",
+            "type": "string"
+          },
+          {
+            "name": "state",
+            "type": "Contoso.Billing.Contracts.Invoices.State?",
+            "default": null
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.Payment": {
+        "kind": "choice",
+        "cases": [
+          {
+            "discriminator": "card",
+            "type": "Contoso.Billing.Contracts.Invoices.Card"
+          },
+          {
+            "discriminator": "bankTransfer",
+            "type": "Contoso.Billing.Contracts.Invoices.BankTransfer"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.State": {
+        "kind": "enum",
+        "values": [
+          "draft",
+          "sent",
+          "paid"
+        ]
+      },
+      "Contoso.Billing.Kernel.Currency": {
+        "kind": "value",
+        "wire": "string",
+        "format": null,
+        "pattern": "^[A-Z]{3}$"
+      }
+    }
+  },
+  {
+    "name": "invoices.raise",
+    "access": "invoices",
+    "effects": "write",
+    "idempotency": "conflicts",
+    "platform": false,
+    "scope": "caller",
+    "internal": false,
+    "streams": false,
+    "handled": false,
+    "summary": "Raises an invoice for a customer.",
+    "type": "Contoso.Billing.Contracts.Invoices.Raise",
+    "result": "Contoso.Billing.Contracts.Invoices.InvoiceView",
+    "replayable": true,
+    "errors": [
+      "customer.unknown",
+      "invoice.id_taken"
+    ],
+    "refusals": [],
+    "types": {
+      "Contoso.Billing.Contracts.Invoices.BankTransfer": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "reference",
+            "type": "string"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.Card": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "last4",
+            "type": "string"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.InvoiceView": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "id",
+            "type": "Guid"
+          },
+          {
+            "name": "customer",
+            "type": "string"
+          },
+          {
+            "name": "amount",
+            "type": "long",
+            "unit": "cent"
+          },
+          {
+            "name": "currency",
+            "type": "Contoso.Billing.Kernel.Currency"
+          },
+          {
+            "name": "state",
+            "type": "Contoso.Billing.Contracts.Invoices.State"
+          },
+          {
+            "name": "paidBy",
+            "type": "Contoso.Billing.Contracts.Invoices.Payment?"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.Payment": {
+        "kind": "choice",
+        "cases": [
+          {
+            "discriminator": "card",
+            "type": "Contoso.Billing.Contracts.Invoices.Card"
+          },
+          {
+            "discriminator": "bankTransfer",
+            "type": "Contoso.Billing.Contracts.Invoices.BankTransfer"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.Raise": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "id",
+            "type": "Guid",
+            "description": "The caller's own id for it."
+          },
+          {
+            "name": "customer",
+            "type": "string"
+          },
+          {
+            "name": "amount",
+            "type": "long",
+            "unit": "cent"
+          },
+          {
+            "name": "currency",
+            "type": "Contoso.Billing.Kernel.Currency"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Invoices.State": {
+        "kind": "enum",
+        "values": [
+          "draft",
+          "sent",
+          "paid"
+        ]
+      },
+      "Contoso.Billing.Kernel.Currency": {
+        "kind": "value",
+        "wire": "string",
+        "format": null,
+        "pattern": "^[A-Z]{3}$"
+      }
+    }
+  },
+  {
+    "name": "support.watch",
+    "access": "support",
+    "effects": "read",
+    "idempotency": "safe",
+    "platform": false,
+    "scope": "caller",
+    "internal": false,
+    "streams": true,
+    "handled": false,
+    "summary": "A customer's support thread: what it holds, then each message as it's written.",
+    "type": "Contoso.Billing.Contracts.Support.Watch",
+    "result": "Contoso.Billing.Contracts.Support.MessageView",
+    "replayable": true,
+    "errors": [],
+    "refusals": [],
+    "types": {
+      "Contoso.Billing.Contracts.Support.MessageView": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "id",
+            "type": "Guid"
+          },
+          {
+            "name": "from",
+            "type": "string"
+          },
+          {
+            "name": "text",
+            "type": "string"
+          },
+          {
+            "name": "at",
+            "type": "DateTimeOffset"
+          }
+        ]
+      },
+      "Contoso.Billing.Contracts.Support.Watch": {
+        "kind": "record",
+        "members": [
+          {
+            "name": "customer",
+            "type": "string"
+          }
+        ]
+      }
+    }
+  }
+]

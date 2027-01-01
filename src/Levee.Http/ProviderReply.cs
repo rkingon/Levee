@@ -118,6 +118,67 @@ public sealed class ProviderReply
     }
 
     /// <summary>
+    /// What an operation of another Levee platform's (<see cref="ProviderAttribute.Platform"/>) answered: a 2xx as its result,
+    /// whatever the contract language has at its root (a record, a list, a value), and anything else as the failure the
+    /// platform said, its code, kind, fields and wait kept. An answer that's neither is
+    /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. What Levee answers itself is never read here: a 429 is
+    /// <see cref="LeveeErrors.ProviderRateLimited"/>, a 5xx <see cref="LeveeErrors.ProviderUnavailable"/>, and a credential
+    /// refused twice <see cref="LeveeErrors.ProviderCredentialRefused"/>.
+    /// </summary>
+    /// <param name="nulls">
+    /// Where the result takes null at every depth (<c>!&lt;?&gt;</c>: a list whose items may be null), which
+    /// <typeparamref name="T"/> alone loses for a reference; unset, its own place takes none and a reference below it may.
+    /// </param>
+    public Result<T> Answer<T>(string? nulls = null)
+    {
+        Platformed<T>(nameof(Answer));
+        var body = _body ?? throw new InvalidOperationException($"{_call.Provider.Name} {_call.Action.Name}'s answer is streamed: a subscription's items are read with reply.Items<YourItem>().");
+        if ((int)Status is < 200 or >= 300)
+        {
+            return PlatformWire.Problem(body) is { } problem
+                ? ContractWire.ReadProblem(problem, (int)Status, _call.RetryAfter(_response.Headers.RetryAfter), Unexpected)
+                : Unexpected();
+        }
+        return PlatformWire.Read<T>(_call, body, PlatformWire.NullsOf<T>(nulls), Unexpected);
+    }
+
+    /// <summary>
+    /// The items of another Levee platform's subscription as they arrive, sent as <see cref="ProviderRequest.Watch{TInput}"/>
+    /// with <c>StreamAsync</c>: the platform's own events passed over (its keepalives, a resumable stream's marks), its failure
+    /// ending the stream with the code it said, and one that stops before the platform says it's done cut off
+    /// (<see cref="LeveeErrors.ProviderUnavailable"/>). A refusal before it opened is read as <see cref="Answer{T}"/> reads one.
+    /// </summary>
+    /// <param name="nulls">Where an item takes null, as <see cref="Answer{T}"/> takes it.</param>
+    public Result<ProviderStream<T>> Items<T>(string? nulls = null)
+    {
+        Platformed<T>(nameof(Items));
+        if ((int)Status is < 200 or >= 300)
+        {
+            return Answer<Unit>() is { IsSuccess: false } refused ? refused.Error : Unexpected();
+        }
+        var held = PlatformWire.NullsOf<T>(nulls);
+        return Events<T>(e => e.Name switch
+        {
+            "message" => e.Item<T>(held),
+            "error" => e.Problem(),
+            SubscriptionCompleted.Event => e.End(),
+            _ => e.Skip(),
+        }, endsWithEvent: true);
+    }
+
+    private void Platformed<T>(string read)
+    {
+        if (!_call.Provider.Platform)
+        {
+            throw new InvalidOperationException(ProviderChecks.PlatformRead.Format(_call.Provider.Name, _call.Action.Name, $"reply.{read}"));
+        }
+        if (OperationCatalog.Unreadable(typeof(T)) is { } outside)
+        {
+            throw new InvalidOperationException(ProviderChecks.PlatformUnheld.Format(_call.Provider.Name, _call.Action.Name, $"reply.{read}<{typeof(T).Name}>", outside));
+        }
+    }
+
+    /// <summary>
     /// The body as the vendor sent it, a document or an image that's no record, held to <paramref name="expectedMediaType"/> (a bare
     /// <c>type/subtype</c>, <c>application/pdf</c>): an answer of another media type, or none, is
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. Read whole within <see cref="ProviderOptions.MaxAnswerBytes"/>,

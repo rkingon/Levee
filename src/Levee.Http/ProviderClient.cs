@@ -327,6 +327,10 @@ public sealed partial class ProviderClient<TClient>
     {
         // Before a token is had or anything is recorded: a filter's send reaches nothing of the vendor's.
         HoldFromFilter(action);
+        if (request.Watches && !_provider.Platform)
+        {
+            throw new InvalidOperationException(ProviderChecks.PlatformRead.Format(_provider.Name, action.Name, "ProviderRequest.Watch"));
+        }
         if (Reconciling.Active && action.Acts != Acts.Reads)
         {
             throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name} {action.Name} (Acts.{action.Acts})"));

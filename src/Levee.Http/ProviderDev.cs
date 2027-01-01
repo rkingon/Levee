@@ -469,6 +469,11 @@ internal sealed partial class ProviderDev
         {
             return "no body";
         }
+        // Another platform's shapes were written from its catalog, which says nothing of what's secret or personal in them.
+        if (call.Provider.Platform)
+        {
+            return "a body, not shown";
+        }
         // Its marks read from the declared contract hold only where the record is that type, and every value in it its own
         // declared type: an override of a getter's a derived type marks would otherwise be written as the base's unmarked one.
         if (call.Request.TypedType is { } type && call.Request.Typed?.GetType() == type && LeveeJson.Closed(type, call.Provider.Wire))
@@ -678,11 +683,18 @@ internal sealed partial class ProviderDev
 
     private static string Safe(string name) => string.Concat(name.Select(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' ? c : '_'));
 
-    /// <summary>The address as a log may show it: under the provider's base, a credential's path slot as written, a credential's query part left out.</summary>
+    /// <summary>
+    /// The address as a log may show it: under the provider's base, a credential's path slot as written, a credential's query
+    /// part left out. Another platform's has no query, which is a subscription's input: a body, wherever it's sent.
+    /// </summary>
     internal static string Shown(ProviderCall call)
     {
         var shown = call.Request.Base.MakeRelativeUri(call.Request.Shown).OriginalString;
         var at = shown.IndexOf('?', StringComparison.Ordinal);
+        if (at >= 0 && call.Provider.Platform)
+        {
+            return shown[..at];
+        }
         if (at < 0 || call.Request.Credential is not { } credential)
         {
             return shown;

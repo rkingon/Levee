@@ -61,17 +61,17 @@ internal static partial class GenerateAdapter
     }
 
     /// <summary>
-    /// The vendor's address, <paramref name="url"/> at <c>{name}:Url</c>, in the one Host's settings, so the Host starts with only
-    /// its key to set: only where nothing of <paramref name="name"/> is there, in a file written as .NET writes it. Null otherwise.
+    /// The vendor's addresses (<c>{name}:Url</c>), in a Host's settings, so it starts with only its key to set: only where
+    /// nothing of <paramref name="name"/> is there, in a file written as .NET writes it. Null otherwise.
     /// </summary>
-    private static Func<string, string>? Address(string settings, string name, string url)
+    internal static Func<string, string>? Address(string settings, string name, params (string Key, string Url)[] addresses)
     {
         if (Plan.Utf8(settings) is not { } text || Parse(text) is not { } document || document.ToJsonString(Settings) + "\n" != text
             || Keys(document, "").Any(k => string.Equals(k.Key, name, StringComparison.OrdinalIgnoreCase) || k.Key.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)))
         {
             return null;
         }
-        return Choose([name, "Url"], url);
+        return text => addresses.Aggregate(text, (edited, a) => Choose([name, a.Key], a.Url)(edited));
     }
 
     private static JsonObject? Parse(string text)

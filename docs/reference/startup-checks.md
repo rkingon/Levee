@@ -1984,6 +1984,12 @@ The Host is handed … in …, outside Development: a provider would be answered
 … billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
 ```
 
+### Platform named
+
+```text wrap
+…'s [Provider("…")] is another Levee platform (Platform = true) and names its members …: a platform's wire is the contract's, which names them itself. Fix: [Provider("…", Platform = true)], with no Naming.
+```
+
 ### Protector elsewhere
 
 ```text wrap

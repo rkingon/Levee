@@ -74,6 +74,11 @@ internal static class Cli
                 await GenerateAdapter.WriteAsync(a, call.Directory, call.Output, call.Cancelled);
                 return 0;
             }),
+        new(["dotnet levee connect <Platform> --url URL [--token-url URL] [--catalog FILE] [--access WORD]... [--operation NAME]...",
+             "                      [--sandbox] [--project ADAPTERS]",
+             "dotnet levee connect <Platform> [--check]"],
+            "Another Levee platform's operations as a typed client in the Adapter project: a method per operation its client was granted, every type they reach, sent through Levee.Http by OAuth client credentials. Written from the catalog the platform serves that client, read with <Platform>__ClientId and <Platform>__ClientSecret in the environment, or from its committed catalog.json (--catalog). Run again with the name alone, it asks what it asked before and names each change; --check writes nothing, and exits 1 where the client isn't what the platform serves now.",
+            Coded((a, directory, output, ct) => Connect.RunAsync(a, directory, output, ct))),
         new(["dotnet levee generate emails [--project ADAPTERS] [--tests UNITTESTS]"],
             "The app's emails as Razor components, with Mailboat: src/<App>.Emails (a layout, a stylesheet and a first email, a sign-in code where a Host serves sign-in), its renderer registered by the Adapter project, a unit test holding each email's samples to accepted snapshots, and Mailboat's packages and tool pinned. The app references Mailboat and owns every file from then on. Anything already where a file goes is named, and nothing is written.",
             (a, call) => GenerateEmails.RunAsync(a, call.Directory, call.Output, call.Cancelled)),
@@ -263,7 +268,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "partition", "read-only", "parent", "members-write", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "api-access", "sign-in", "emails", "ask", "defaults", "public", "subscription", "no-database", "reset-database", "named-origins", "no-browser", "refused", "code", "failed", "stuck", "mermaid", "c4"];
+        "no-jobs", "composition", "tool", "api-access", "sign-in", "emails", "ask", "defaults", "public", "subscription", "no-database", "reset-database", "named-origins", "no-browser", "refused", "code", "failed", "stuck", "mermaid", "c4", "check", "sandbox"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

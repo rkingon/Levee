@@ -111,10 +111,14 @@ client. Anything that isn't the platform's own answer (a connection refused, a b
 `platform.unreachable`, Unavailable; the caller's cancellation is thrown. `SubscribeAsync` opens a subscription's stream
 ([Subscriptions](subscriptions.md)).
 
+Another platform's server is no client of its own: it calls this one as a provider, from its adapters, through a client
+`dotnet levee connect` writes ([Another Levee platform](providers.md#another-levee-platform)).
+
 ## Over HTTP
 
 What `Levee.Client` sends is plain HTTP, for a caller in any language. Each operation is `POST /ops/{name}`, its input the
-JSON body, members camelCase as `GET /ops` lists its schema; an empty body is an operation with no input. The caller is
+JSON body, members camelCase as `GET /ops` lists its schema (`GET /ops/catalog` answers the same operations as
+`catalog.json` has them); an empty body is an operation with no input. The caller is
 its bearer token, and a write sent again carries the first send's `Idempotency-Key`. Done, it's 200 and the result as
 JSON:
 

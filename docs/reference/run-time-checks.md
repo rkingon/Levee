@@ -2811,6 +2811,18 @@ A billed send's record would be written somewhere else than the operation's own 
 … reached …'s OAuth grant for a connection, but it's a platform operation, whose scope is every tenant's, and a grant is kept in one scope. Fix: send it from an operation in the connection's own scope (an IScopedOperation whose ScopeKey is the connection's tenant), or Unscoped = true for a connection no tenant owns.
 ```
 
+### Platform read
+
+```text wrap
+… … reads or asks for its answer as a Levee operation's (…), and … isn't declared another Levee platform, so nothing says its wire is the contract's. Fix: where it is one, [Provider("…", Platform = true)], its client written by dotnet levee connect <YourPlatform>; a vendor's answer is one of its records, reply.Read<YourRecord>().
+```
+
+### Platform unheld
+
+```text wrap
+… … reads its answer with …, which holds the platform to nothing of its own: … Fix: read it as the operation's contract has it (a positional record, a list or a scalar), as dotnet levee connect <YourPlatform> writes it.
+```
+
 ### Platforms unheld across scopes
 
 ```text wrap

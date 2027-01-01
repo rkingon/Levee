@@ -1,1 +1,6 @@
 #nullable enable
+Levee.Http.ProviderAttribute.Platform.get -> bool
+Levee.Http.ProviderAttribute.Platform.set -> void
+Levee.Http.ProviderReply.Answer<T>(string? nulls = null) -> Levee.Result<T>
+Levee.Http.ProviderReply.Items<T>(string? nulls = null) -> Levee.Result<Levee.Http.ProviderStream<T>!>
+static Levee.Http.ProviderRequest.Watch<TInput>(string! operation, TInput input) -> Levee.Http.ProviderRequest!

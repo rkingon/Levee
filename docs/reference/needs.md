@@ -104,6 +104,7 @@ what's still missing as Levee's gap.
 - [An organization's own rows its members change](#an-organizations-own-rows-its-members-change) → `EnableScopeParentWrites`, a write at `Level = ScopeLevel.Parent`
 - [An organization's own server calling any of its projects (a client registered at its level)](#an-organizations-own-server-calling-any-of-its-projects-a-client-registered-at-its-level) → `IRegisteredClients` in a `Level = ScopeLevel.Parent` write, `[SignedIn(Caller.ParentClient)]`, `AdmitsParentClients`
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`; `LeveeDeviceSignIn` on a device
+- [Calling another Levee platform from this one (its operations, typed)](#calling-another-levee-platform-from-this-one-its-operations-typed) → `dotnet levee connect`
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, an account)](#data-that-belongs-to-one-tenant-a-team-an-account) → `IScopedOperation.ScopeKey`, each table under `EnableScopeIsolation`
 - [Everything since a client last asked (a sync, a partner's poll), none missed, even a row committed late](#everything-since-a-client-last-asked-a-sync-a-partners-poll-none-missed-even-a-row-committed-late) → `HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`, `db.Notes.NowAsync(ct)`
@@ -499,6 +500,10 @@ what's still missing as Levee's gap.
 
 - `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog (in a web, LeveeWebCatalog: every Contracts project it references, a module's too), then SendAsync(operation) for a typed Result; resending a lost write, SendAsync(operation, key, ct). Never its own HttpClient aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
 - `LeveeDeviceSignIn`: using var device = new LeveeDeviceSignIn(new Uri("https://&lt;your-host>/"), "&lt;your-device-client>"): StartAsync, show UserCode and VerificationUri, WaitAsync for the person's tokens, RefreshAsync before they expire. ([Sign-in: A device](../sign-in.md#a-device))
+
+### Calling another Levee platform from this one (its operations, typed)
+
+- `dotnet levee connect`: `dotnet levee connect Billing --url https://billing.example.com/ops` writes a typed client of the operations its OAuth client was granted into the Adapter project; an adapter of the app's port takes `BillingApi` and maps its types. `dotnet levee connect Billing` again takes what changed, naming each change; `--check` in CI. Never the other platform's Contracts project, nor a hand-written HttpClient. ([Vendor calls: Another Levee platform](../providers.md#another-levee-platform))
 
 ### Data about a person (a name, a phone number, an email)
 
