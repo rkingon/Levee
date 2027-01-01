@@ -589,6 +589,10 @@ internal enum Joined
     Shape = "The founding write: an IScopedOperation keyed by the app (a fresh id or slug), [Operation(..., Effects = Effects.Write, Joins = Join.Found)]; its caller (an IMemberPrincipal) takes the partition's top role, in the handler's transaction; a partition already taken: scope.taken.",
     Index = "`[Operation(..., Joins = Join.Found)]` on the founding write",
     Doc = "docs/security.md#A tenant founded by a person")]
+[Brief("An app people sign in to with no organizations (an account each)",
+    Shape = "Each person a tenant of one, its key their subject (one that may hold a ':' escaped, Uri.EscapeDataString, in the key and the policy alike): [Operation(\"accounts.open\", \"<YourAccess>\", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)] on an IScopedOperation, sent as them after their first sign-in, which the sign-in decision admits with no membership yet; each operation on the account's data an IScopedOperation of that key, its tables under EnableScopeIsolation; the IAccessPolicy grants a person only where request.Scope.Key == <YourPerson>.Subject, so a second member is refused. Never Unscoped rows filtered by a user id.",
+    Index = "a tenant of one per person, keyed by their subject: `Joins = Join.Found`, the policy comparing `request.Scope.Key` with it",
+    Doc = "docs/security.md#An account of each person's own")]
 public enum Join
 {
     /// <summary>No join: a member of the partition runs it, as their roles there grant.</summary>

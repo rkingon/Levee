@@ -68,6 +68,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("member" or "owner", Person) => null, // a person signed in: the database holds them to the tenants they belong to, by role
             ("person", Person) => null, // what any person may do before they belong: found a tenant, answer an invitation
+            ("account", Person p) when request.Scope.Key == p.Subject => null, // their own account, never another's
             ("member", TenantClient c) when request.Scope.Key == c.ScopeKey => null, // a tenant's server, in its own scope key, mode and all
             ("member", OrganizationClient) => null, // an organization's server: the database holds it to the projects under its organization
             ("platform-admin", BackOffice) when request.Scope.Platform => null,
@@ -102,7 +103,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner", ConnectedOrganizationApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner", ConnectedOrganizationApp) or ("member" or "owner" or "person" or "account", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
             // Levee's own administration, listed to whom the policy grants it: the dispatcher still shows it to staff alone.
             (var word, Staff or StaffConnection) when word.StartsWith("levee.", StringComparison.Ordinal) => true,
             _ => false,
@@ -465,7 +466,7 @@ or a signed-in user that maps no one is listed none.
 public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
     ValueTask.FromResult((operation.Access, principal) switch
     {
-        ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner", ConnectedOrganizationApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+        ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner", ConnectedOrganizationApp) or ("member" or "owner" or "person" or "account", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
         // Levee's own administration, listed to whom the policy grants it: the dispatcher still shows it to staff alone.
         (var word, Staff or StaffConnection) when word.StartsWith("levee.", StringComparison.Ordinal) => true,
         _ => false,
@@ -1099,6 +1100,78 @@ internal sealed class FoundTenantHandler(ITeams teams) : IOperationHandler<Found
 ([LEVEE129](rules.md#levee129-a-partition-is-joined-in-its-own-write)), as its unit of work opens; a key already taken is
 `scope.taken`, the founder's own included; only a person (`IMemberPrincipal`) joins. **You decide:** the key (a fresh id,
 a slug), who may found by the policy, and what the founding write writes.
+
+### An account of each person's own
+
+An app people just sign in to, with no organizations, has tenants all the same: each person's account is one, with one
+member. Its key is its person's subject, so nothing looks it up, and two first sign-ins at once open one account. It's
+opened by a founding write ([above](#a-tenant-founded-by-a-person)):
+
+<!-- snippet: own-account-contract -->
+```csharp
+// A person's own account, in an app with no organizations: a tenant of one, its key their subject, opened as them after their
+// first sign-in, before anything reads it. Each operation on the account's data is an IScopedOperation of the same key.
+[Operation("accounts.open", "account", Summary = "Opens the caller's own account.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
+public sealed record OpenAccount(string Account) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+```
+<!-- end-snippet -->
+
+and the access policy grants a person that account alone:
+
+<!-- snippet: own-account-policy -->
+```csharp
+// The access policy of an app whose people each have an account and nothing else: a person is granted the account whose key
+// is their subject, and no other, whoever its members are. Its one role: o.Membership(m => m.Role("owner", "member")).
+// Levee.Identity's subjects hold no ':', which would divide the key; a provider's that may is escaped here as in the key.
+[Refuses("access.denied")]
+internal sealed class OwnAccountPolicy : IAccessPolicy
+{
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+        ValueTask.FromResult((request.Operation.Access, request.Principal) switch
+        {
+            ("account", Person p) when request.Scope.Key == p.Subject => null, // opening it: no membership is asked of a founding write, so this is all that holds it
+            ("member", Person p) when request.Scope.Key == p.Subject => null, // all they do in it, where a second member is refused
+            ("sign-in", SystemPrincipal { Subject: IdentitySender.Subject }) => null, // the codes sign-in sends
+            (var access, AnonymousPrincipal) => Error.Unauthenticated($"'{access}' needs a caller who's signed in: sign in first."),
+            var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
+        });
+}
+```
+<!-- end-snippet -->
+
+- **Opened after the first sign-in.** The app's sign-in decision admits a person who has no account yet
+  ([Sign-in](sign-in.md#staff-and-who-signs-into-which-web); the scaffold's refuses everyone until it's written), and the
+  web sends `accounts.open` as them before it reads the account. Sent again it's `scope.taken`, which says the key is
+  occupied (a member, or anything ever written there), not by whom: go on to the read, which answers `scope.member` where
+  the account isn't theirs. A lost answer is sent again under its idempotency key.
+- **A second person gets nothing.** Nothing in Levee adds a member by itself: one takes a write of the app's that calls
+  `IMemberships.GrantAsync`, an invitation (the `Levee.Invitations` package), or the Tool's
+  `LeveeOwner.GrantMembershipAsync`. An app with accounts alone writes none of them, and the policy refuses whoever one of
+  them let in, since the key isn't their subject. Test it so: another person made a member, refused.
+- **Rows are the account's, never filtered by hand.** Each operation on the account's data is an `IScopedOperation` of its
+  key, and each table is held to it by `EnableScopeIsolation`. `Unscoped` operations over shared tables, with a `where` on
+  the user's id, compile and isolate nothing: one filter left out shows everyone's rows. What's no account's (a code's
+  delivery, the sign-in decision, what anyone may read) stays `Unscoped`.
+- **The subject is one the provider keeps for good,** as Levee.Identity's is: an account doesn't follow a person whose subject
+  changes. A key's first `:` divides its partition from its subscope, so where a provider's subjects may hold one,
+  every subject is escaped (`Uri.EscapeDataString`) wherever the key is made, the policy's comparison included.
+- **With [guests](sign-in.md#guests), the key isn't the subject.** A guest's partition becomes its person's account, by the
+  operation `Guests(...)` names, under the guest's key. The app reads which accounts are a person's with
+  `IMemberships.MineAsync`, from an unscoped read, founds one only where there's none, and picks where there are several (a
+  person with an account who was a guest again). The policy grants `member` to the person by kind, whom the database
+  holds to their memberships, and to a `Guest` only where `request.Scope.Partition` is its subject: an unscoped call, that
+  read of accounts among them, is the person's.
+- **Sharing, later,** is more members in the same account, and no row moves: an invitation adds them, and the policy grants
+  `member` by kind. `accounts.open` keeps its comparison, or anyone could open the account of a person yet to sign in.
+
+**Held:** the database holds each call to the account it names, its rows to that account, and its caller to a membership
+there (`scope.member`); a key already occupied is `scope.taken`. **You decide:** that an account has one person, which is
+the policy's comparison and its test, and no rule's: a policy granting a person by kind builds, and admits a second member;
+and what a new account starts with.
 
 ### An invitation by address
 
