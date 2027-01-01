@@ -18,10 +18,10 @@ platform's contract never becomes the other's.
 
 A trial in two apps settled the rest. An adapter maps the platform's refusals in one step (`MapRefusals`), since a code
 of theirs handed on is one no operation of the app's declares. The platform's own fault or rate limit is the provider's
-failure and passes, the same partway through a subscription as on a call, so either is tried again alike. A `Guid` send
-id is passed as its text (LEVEE130), so no contract changes to call a platform. The catalog carries `[Secret]` and
-`[Personal]`, so the client's types are redacted as the platform's are. A stand-in answers the operations it writes
-alone, since an app is granted many more than it runs in Development.
+failure and passes, as transient partway through a subscription as on a call. A `Guid` send id is passed as its text
+(LEVEE130), so no contract changes to call a platform. The catalog carries `[Secret]` and `[Personal]`, so the client's
+types are redacted as the platform's are. A stand-in answers the operations it writes alone, since an app is granted
+many more than it runs in Development.
 
 Not taken:
 - **Holding a value object's pattern in the client:** the pattern is the platform's to widen, and a client behind it would

@@ -161,6 +161,7 @@ public sealed partial class ProviderTests
     [Theory]
     [InlineData("data: 1\n\n", LeveeErrors.ProviderUnavailable)]
     [InlineData("data: 1\n\nevent: error\ndata: signed out\n\n", LeveeErrors.ProviderUnexpectedResponse)]
+    [InlineData("data: 1\n\nevent: error\ndata: {\"title\":\"t\",\"status\":500,\"detail\":\"d\",\"code\":\"note.closed\",\"kind\":\"forbidden\",\"transient\":false,\"trace\":\"t\",\"errors\":null}\n\n", LeveeErrors.ProviderUnexpectedResponse)]
     [InlineData("data: 1\n\ndata: null\n\nevent: completed\ndata: {}\n\n", LeveeErrors.ProviderUnexpectedResponse)]
     public async Task A_platforms_subscription_that_ends_short_fails_with_why(string events, string code)
     {
