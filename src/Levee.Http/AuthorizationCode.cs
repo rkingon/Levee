@@ -724,8 +724,7 @@ internal sealed class ProviderGrants
     {
         var call = AmbientOperation.Current as OperationContext;
         // Before the code is recorded spent: a consent Development would answer for the provider is one it can't keep.
-        _services.GetService<ProviderDev>()?.HoldReal(_provider, action);
-        if (_services.GetService<ProviderDev>() is { } dev && (dev.InProcess(_provider) || dev.Captures(_provider)))
+        if (_services.GetService<ProviderDev>() is { } dev && dev.InProcess(_provider))
         {
             throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action, $"DevUses.{dev.Way(_provider)}"));
         }
@@ -825,8 +824,7 @@ internal sealed class ProviderGrants
     {
         const string action = "begin";
         var call = AmbientOperation.Current as OperationContext;
-        _services.GetService<ProviderDev>()?.HoldReal(_provider, action);
-        if (_services.GetService<ProviderDev>() is { } dev && (dev.InProcess(_provider) || dev.Captures(_provider)))
+        if (_services.GetService<ProviderDev>() is { } dev && dev.InProcess(_provider))
         {
             throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action, $"DevUses.{dev.Way(_provider)}"));
         }

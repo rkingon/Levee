@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -49,61 +48,31 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
         }
     }
 
-    public async ValueTask<HttpResponseMessage?> AnswerAsync(DevWireCall wire, CancellationToken ct)
+    public ValueTask<HttpResponseMessage?> AnswerAsync(DevWireCall wire, CancellationToken ct)
     {
         var call = wire.Call;
         if (Declared(call.Provider, call.Action) is not { } delivered)
         {
-            return null;
+            return ValueTask.FromResult<HttpResponseMessage?>(null);
         }
-        var prepared = PreparedFor(wire, delivered);
-        if (_dev.Value is { Sandbox: true, Store: { } store })
+        // Hold prepares every call: one unprepared here is made the same way, still before anything leaves.
+        var prepared = Preparing.Value is { } made && made.Provider == call.Provider.Name && made.Action == call.Action.Name
+            ? made
+            : Prepare(call.Provider, call.Action, delivered, wire.Body, sdk: false);
+        List<string> to = [.. prepared.Delivery.To];
+        // A tenant's endpoint is who it's delivered to: its origin, never the path or query its row seals.
+        if (call.Request.Endpoint is { Origin: var origin })
         {
-            var written = prepared.Answer is null ? null : JsonSerializer.SerializeToUtf8Bytes(prepared.Answer, call.Provider.Wire);
-            var kept = await CaptureAsync(store, call, prepared, refused: false, written, ct);
-            return kept is null ? wire.Answer() : wire.Written(kept);
+            to.Add(origin);
         }
         var (identity, keyed) = Identity(call);
         var (id, answer, first) = _captured.Take(identity, keyed, prepared.Answer);
         var response = answer is null ? wire.Answer() : wire.Answer(answer);
         if (first)
         {
-            Offer(call, prepared, id);
+            Offer(call, prepared, id, to);
         }
-        return response;
-    }
-
-    public async ValueTask RefusedAsync(DevWireCall wire, CancellationToken ct)
-    {
-        var call = wire.Call;
-        if (_dev.Value is { Sandbox: true, Store: { } store } && Declared(call.Provider, call.Action) is { } delivered)
-        {
-            await CaptureAsync(store, call, PreparedFor(wire, delivered), refused: true, null, ct);
-        }
-    }
-
-    // Hold prepares every call: one unprepared here is made the same way, still before anything leaves.
-    private Prepared PreparedFor(DevWireCall wire, DeliveredAction delivered) =>
-        Preparing.Value is { } made && made.Provider == wire.Call.Provider.Name && made.Action == wire.Call.Action.Name
-            ? made
-            : Prepare(wire.Call.Provider, wire.Call.Action, delivered, wire.Body, sdk: false);
-
-    /// <summary>
-    /// The sandbox's capture, on every attempt, under an id every attempt of the send shares: kept once, the first answer
-    /// kept answering each, and answered only once kept. A store that fails fails the attempt as the wire's failure would, so
-    /// it's sent again, and nothing is answered that wasn't kept.
-    /// </summary>
-    private async Task<byte[]?> CaptureAsync(IStandInStore store, ProviderCall call, Prepared prepared, bool refused, byte[]? answer, CancellationToken ct)
-    {
-        var (identity, _) = Identity(call);
-        try
-        {
-            return await store.CaptureAsync(new CapturedDelivery(Send(call, prepared, Captures.Keyed(identity)), refused, answer), ct);
-        }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            throw new HttpRequestException($"{call.Provider.Name} {call.Action.Name} couldn't be captured in the sandbox's store ({e.GetType().Name}).", e);
-        }
+        return ValueTask.FromResult<HttpResponseMessage?>(response);
     }
 
     private DeliveredAction? Declared(ProviderRegistration provider, ProviderAction action) =>
@@ -152,31 +121,30 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
             ? ($"{call.Provider.Name}\n{call.Action.Name}\nkey\n{key}{(call.Request.Endpoint?.Slot is { } row ? "\nendpoint\n" + string.Join("\n", row.Purposes) : "")}", true)
             : ($"{call.Provider.Name}\n{call.Action.Name}\ncall\n{call.Id}", false);
 
-    private void Offer(ProviderCall call, Prepared prepared, string id)
+    private void Offer(ProviderCall call, Prepared prepared, string id, List<string> to)
     {
         if (_sink.Value is not { } sink)
         {
+            // Outside Development nothing collects it: its log is what's kept, its secrets replaced, as a dropped send's is.
+            if (_dev.Value is { Place: StandInPlace.Configured })
+            {
+                if (log.IsEnabled(LogLevel.Information))
+                {
+                    var (path, sent) = (ProviderDev.Shown(call), ProviderDev.DroppedBody(call));
+                    ProviderDevLog.CapturedByConfiguration(log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
+                }
+                return;
+            }
             if (_unrecorded.TryAdd($"{call.Provider.Name} {call.Action.Name}", true))
             {
                 LogUnrecorded(log, call.Provider.Name, call.Action.Name);
             }
             return;
         }
-        sink.Offer(Send(call, prepared, id));
-    }
-
-    private DevSend Send(ProviderCall call, Prepared prepared, string id)
-    {
         var delivery = prepared.Delivery;
-        List<string> to = [.. delivery.To];
-        // A tenant's endpoint is who it's delivered to: its origin, never the path or query its row seals.
-        if (call.Request.Endpoint is { Origin: var origin })
-        {
-            to.Add(origin);
-        }
         var codeBearing = delivery.CodeBearing || Bears(AmbientOperation.Current);
-        return new DevSend(id, DevCapture.Current?.CallId ?? DevShapes.NewId(), Channel(prepared.Declared.Channel), call.Provider.Name, call.Action.Name,
-            [.. to.Where(t => !string.IsNullOrWhiteSpace(t)).Take(DevShapes.Recipients)], delivery.Subject, delivery.Text, delivery.Html, time.GetUtcNow(), codeBearing);
+        sink.Offer(new DevSend(id, DevCapture.Current?.CallId ?? DevShapes.NewId(), Channel(prepared.Declared.Channel), call.Provider.Name, call.Action.Name,
+            [.. to.Where(t => !string.IsNullOrWhiteSpace(t)).Take(DevShapes.Recipients)], delivery.Subject, delivery.Text, delivery.Html, time.GetUtcNow(), codeBearing));
     }
 
     /// <summary>
@@ -239,7 +207,7 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
             }
         }
 
-        public static string Keyed(string identity) =>
+        private static string Keyed(string identity) =>
             Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)).AsSpan(0, 16));
     }
 }

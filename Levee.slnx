@@ -48,7 +48,6 @@
     <Project Path="src/Levee.Pages/Levee.Pages.csproj" />
     <Project Path="src/Levee.Plans/Levee.Plans.csproj" />
     <Project Path="src/Levee.S3/Levee.S3.csproj" />
-    <Project Path="src/Levee.Sandbox/Levee.Sandbox.csproj" />
     <Project Path="src/Levee.Testing/Levee.Testing.csproj" />
     <Project Path="src/Levee.Web/Levee.Web.csproj" />
     <Project Path="src/Levee.Webhooks/Levee.Webhooks.csproj" />

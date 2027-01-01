@@ -256,9 +256,9 @@ public sealed class DevSignInCompositionTests
     }
 
     [Fact]
-    public void A_sandbox_handed_the_collector_composes_no_dev_provider()
+    public void A_staging_Host_handed_the_collector_composes_no_dev_provider()
     {
-        using var services = Composed(_ => { }, environment: "Sandbox");
+        using var services = Composed(_ => { }, environment: "Staging");
 
         Assert.Null(services.GetService<DevSignIn>());
         Assert.Null(services.GetService<DevSink>());

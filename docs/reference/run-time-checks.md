@@ -2853,12 +2853,6 @@ A billed send's record would be written somewhere else than the operation's own 
 IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads: an admission's ListsAsync is no operation's. Fix: read it in an operation's handler, or an IAdmission's AdmitAsync of it: a tenant's reads its own sends, a platform operation's every scope's.
 ```
 
-### Real in sandbox
-
-```text wrap
-… … would reach the vendor itself (Dev = DevUses.Real), and the Host runs in the sandbox, where every provider is answered as in Development and nothing reaches a real vendor. Fix: stand it in, [StandIn(typeof(<YourProvider>))], or point it at the vendor's test environment or an emulator, [Provider("…", Dev = DevUses.Sandbox)] (or Local), its settings in appsettings.Sandbox.json naming it.
-```
-
 ### Reserved for signing
 
 ```text wrap

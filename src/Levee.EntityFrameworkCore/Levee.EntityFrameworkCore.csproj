@@ -49,6 +49,5 @@
     <!-- A module of Levee's own, shipping in lockstep: its tests reach what it does. -->
     <InternalsVisibleTo Include="Levee.Plans" />
     <InternalsVisibleTo Include="Levee.Plans.Tests" />
-    <InternalsVisibleTo Include="Levee.Sandbox" />
   </ItemGroup>
 </Project>

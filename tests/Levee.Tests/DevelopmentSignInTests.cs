@@ -319,7 +319,6 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
     [Theory]
     [InlineData("Production")]
     [InlineData("Staging")]
-    [InlineData("Sandbox")]
     public async Task Neither_the_Host_nor_a_web_starts_outside_Development_with_it(string environment)
     {
         var host = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(SubjectAndTenant, environment));

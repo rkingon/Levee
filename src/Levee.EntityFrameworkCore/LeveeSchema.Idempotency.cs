@@ -153,10 +153,6 @@ public static partial class LeveeSchema
                 if {schema}.levee_platform() and to_regprocedure('{schema}.levee_oauth_sweep()') is not null then
                   perform {schema}.levee_oauth_sweep();
                 end if;
-                -- A sandbox's captured deliveries past their keeping (0.36.0), where the app composes Levee.Sandbox.
-                if {schema}.levee_platform() and to_regprocedure('{schema}.levee_standin_sweep()') is not null then
-                  perform {schema}.levee_standin_sweep();
-                end if;
               end $$;
             revoke all on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean) from public;
             revoke all on function {schema}.levee_idempotency_complete(text, text, text, text, interval) from public;
@@ -222,8 +218,7 @@ public static partial class LeveeSchema
 
     /// <summary>
     /// Removes the keys whose lifetime has passed, every scope's, the once markers past their keeping that no job's end still
-    /// waits on, the consents no one decided on and attempts past their lifetime, and a sandbox's captured deliveries past
-    /// their keeping, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's
+    /// waits on, and the consents no one decided on and attempts past their lifetime, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's
     /// jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has
     /// run; this only keeps the table small.
     /// </summary>
@@ -243,9 +238,6 @@ public static partial class LeveeSchema
               end if;
               if to_regprocedure('{schema}.levee_oauth_sweep()') is not null then
                 perform {schema}.levee_oauth_sweep();
-              end if;
-              if to_regprocedure('{schema}.levee_standin_sweep()') is not null then
-                perform {schema}.levee_standin_sweep();
               end if;
             end $levee$;
             """;

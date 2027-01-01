@@ -374,9 +374,9 @@ internal sealed class TransportEdge(ProviderDev? dev = null, ProviderKeys? keys 
         // Development's answer in place of the transport, past every hold above, so the pipeline runs as it does for the vendor.
         // Begun before the admission that leaves: a recorded request's reservation is had first, and the send starts at once.
         // Before the credential is placed, so nothing that fails in it leaves the credential on the request.
-        await using var developing = dev is { } d && d.Answers(call.Provider, call.Action) ? await d.BeginAsync(call, request, ct) : null;
+        await using var developing = dev is { } d && d.Answers(call.Provider) ? await d.BeginAsync(call, request, ct) : null;
         // Only a send that reaches the vendor carries the provider's key; one with a credential of its own carries that.
-        var key = (developing is null || developing.PassesThrough) && call.Request.Credential is null && keys?.Of(call.Provider) is { } own && keys.Reaches(call.Provider)
+        var key = (developing is null || developing.PassesThrough) && call.Request.Credential is null && keys?.Of(call.Provider) is { } own
             ? Keyed(call, request, own)
             : null;
         try

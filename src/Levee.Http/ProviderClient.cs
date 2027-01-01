@@ -509,7 +509,7 @@ public sealed partial class ProviderClient<TClient>
     private async Task<Result<TResponse>> TokenedAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         Func<ProviderClientCredentials> held, Func<ClientCredentials>? client, CancellationToken ct, Uri? resource = null)
     {
-        var inProcess = _dev?.InProcess(_provider, action) == true;
+        var inProcess = _dev?.InProcess(_provider) == true;
         // Its resource held before the lookup, as a send holds it; a hit then has no token.
         var tokens = inProcess ? null : held();
         if (tokens is not null)
@@ -562,7 +562,7 @@ public sealed partial class ProviderClient<TClient>
         Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
     {
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
-        if (_dev is { } dev && dev.InProcess(_provider, action))
+        if (_dev is { } dev && dev.InProcess(_provider))
         {
             throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action.Name, $"DevUses.{dev.Way(_provider)}"));
         }
@@ -639,7 +639,7 @@ public sealed partial class ProviderClient<TClient>
         Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
     {
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
-        if (_dev is { } dev && dev.InProcess(_provider, action))
+        if (_dev is { } dev && dev.InProcess(_provider))
         {
             throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action.Name, $"DevUses.{dev.Way(_provider)}"));
         }

@@ -1768,10 +1768,22 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 … is registered with both one client of its own (AddLeveeClientCredentials) and a client per connection (AddLeveeConnectionClientCredentials), so a send couldn't be told which. Fix: one of them: the provider's own client where the platform calls as itself, or a client per connection where each tenant brings its own.
 ```
 
-### Credential in sandbox
+### Configured scenario unknown
 
 ```text wrap
-… is stood in or captured in the sandbox, and … configured for it (…): a real credential has no place where nothing is sent to its vendor. Fix: unset … in the sandbox's configuration (appsettings.Sandbox.json, its environment, its secret store); the registration stays, and Levee doesn't ask for the value there.
+Levee:Providers:…:Scenario is '…', and … declares …. Fix: name one of those, or declare it beside the provider: [StandIn(typeof(…), Scenario = "…")].
+```
+
+### Configured stand in missing
+
+```text wrap
+Levee:Providers:…:Uses is StandIn, and … has no stand-in. Fix: declare one beside it, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; or set Uses to Real, Off or Drop.
+```
+
+### Credential stood in
+
+```text wrap
+… is answered by Levee itself here (Levee:Providers:…:Uses is …), and … configured for it (…): a credential has no place where nothing is sent to its vendor. Fix: unset … in this environment's configuration; or, where … is meant to reach its vendor, set Levee:Providers:…:Uses to Real.
 ```
 
 ### Endpoint cleartext
@@ -1984,10 +1996,10 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ….… acts Once and names where a key goes, …: an Acts.Once action's key is held by Levee's marker, and the vendor reads none. Fix: take … off; if the vendor reads a key there, declare it [ProviderAction("<your-action>", Acts.ByKey)] instead.
 ```
 
-### Opaque client in sandbox
+### Opaque client stood in
 
 ```text wrap
-… is stood in or captured in the sandbox, and its client-credentials client is made by a projection of … Levee can't read (…), so whether a real client is configured for it can't be told. Fix: name the client's members, AddLeveeClientCredentials<…, <YourKey>>(s => s.<TokenUrl>, k => k.ClientId, k => k.Secret), the id and secret on a key record of …'s ([Settings("<Section>", KeyOf = typeof(<YourProvider>))]), which Levee reads itself.
+… is answered by Levee itself here (Levee:Providers:…:Uses is …), and its client-credentials client is made by a projection of … Levee can't read (…), so whether a client is configured for it can't be told. Fix: name the client's members, AddLeveeClientCredentials<…, <YourKey>>(s => s.<TokenUrl>, k => k.ClientId, k => k.Secret), its id and secret on a key record of the provider's ([Settings("<Section>", KeyOf = typeof(<YourProvider>))]), which Levee reads itself.
 ```
 
 ### Outside development
@@ -2014,6 +2026,12 @@ The Host is handed … in …, outside Development: a provider would be answered
 … by each connection's OAuth grant, and grants would be sealed by an IDataProtectionProvider, …, that doesn't use the key ring the app keeps: every grant it seals is lost with it, at the latest as the process ends. Fix: leave grants to the ring services.AddDataProtection() keeps: remove UseEphemeralDataProtectionProvider(), or the IDataProtectionProvider registered in place of Data Protection's own.
 ```
 
+### Provider unconfigurable
+
+```text wrap
+The configuration names Levee:Providers:…, and the Host registers no provider named … (…). Fix: name the provider as its declaration does, [Provider("<name>")], or remove the section.
+```
+
 ### Reachable
 
 ```text wrap
@@ -2030,12 +2048,6 @@ The Host is handed … in …, outside Development: a provider would be answered
 
 ```text wrap
 … keyed, and the runtime role holds a privilege on … itself, where only levee_vendor_key_secret() should read it. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the function alone, and take the role out of any predefined role that reads or writes every table (pg_read_all_data, pg_write_all_data, pg_maintain).
-```
-
-### Real vendor in sandbox
-
-```text wrap
-… reaches the vendor itself (Dev = DevUses.Real), and the Host runs in the sandbox, where every provider is answered as in Development and nothing reaches a real vendor. Fix: stand it in, [StandIn(typeof(…))], or point it at the vendor's test environment or an emulator, [Provider("…", Dev = DevUses.Sandbox)] (or Local), its settings in appsettings.Sandbox.json naming it.
 ```
 
 ### Resource unregistered
@@ -2062,10 +2074,10 @@ The Host is handed … in …, outside Development: a provider would be answered
 … by each connection's OAuth grant, but the Data Protection key ring doesn't open what it seals: …. Fix: make the ring readable and writable by every node (its key store reachable, its keys' protection, a KMS key or a certificate, available here).
 ```
 
-### Sandbox handed
+### Scenario without stand in
 
 ```text wrap
-The Host is handed … in the sandbox: a run's choices are Development's, made by dotnet levee dev for a Host it runs there. Fix: unset LEVEE_DEV_PROVIDERS and LEVEE_DEV_RECORDINGS in the sandbox's environment; a provider's way there is its declaration's (Dev =).
+Levee:Providers:…:Scenario is '…', and … isn't answered by its stand-in (Uses is …): a scenario is a stand-in's. Fix: set Levee:Providers:…:Uses to StandIn, or remove its Scenario.
 ```
 
 ### Send id header is the keys
@@ -2116,6 +2128,12 @@ The Host is handed … in the sandbox: a run's choices are Development's, made b
 … is answered by a stand-in in Development (Dev = DevUses.StandIn), and … has none. Fix: declare one beside it, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; or choose another way, Dev = DevUses.Sandbox (Local, Off, Drop, or Real with Because).
 ```
 
+### Stood in in production
+
+```text wrap
+The Host runs in Production, and its configuration sets Levee:Providers:…:… to '…': in Production every provider reaches its vendor. Fix: remove it from Production's configuration; a provider is answered by Levee itself only in an environment that's neither Development nor Production (a staging).
+```
+
 ### Token handled
 
 ```text wrap
@@ -2162,6 +2180,12 @@ The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose 
 
 ```text wrap
 ….… is what a provider's key sends, and it isn't a [Secret], so it would print and could be committed. Fix: mark it, [property: Secret] string …, in …'s parameters.
+```
+
+### Uses unknown
+
+```text wrap
+Levee:Providers:…:Uses is '…', which isn't a way a provider is answered. Fix: set it to StandIn (its stand-in), Off (every attempt answered as the vendor down), Drop (every action answered as sent, nothing sent) or Real (its vendor, as when it's unset).
 ```
 
 ## Webhooks

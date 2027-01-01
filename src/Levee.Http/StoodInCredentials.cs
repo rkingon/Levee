@@ -6,13 +6,13 @@ namespace Levee.Http;
 internal sealed record ClientProjection(string Provider, Type Settings, Func<object, ClientCredentials> Client);
 
 /// <summary>
-/// A credential configured in the sandbox for a provider it stands in for or captures, from a source Levee registered: its key
-/// record (<c>AddLeveeKey</c>, a keyed client), or the members a projected client reads. Named by key, never by value; the
-/// registration itself is never refused.
+/// A credential configured outside Development for a provider Levee answers itself there, from a source Levee registered:
+/// its key record (<c>AddLeveeKey</c>, a keyed client), or the members a projected client reads. Named by key, never by
+/// value; the registration itself is never refused.
 /// </summary>
-internal static class SandboxCredentials
+internal static class StoodInCredentials
 {
-    public static IEnumerable<string> Problems(IServiceProvider services, ProviderRegistration provider)
+    public static IEnumerable<string> Problems(IServiceProvider services, ProviderRegistration provider, string uses)
     {
         var settings = services.GetServices<BoundSettings>().ToList();
         foreach (var registration in services.GetServices<KeyRegistration>().Where(r => r.Provider.Name == provider.Name))
@@ -21,7 +21,7 @@ internal static class SandboxCredentials
             if (configured.Count > 0)
             {
                 var what = registration.Key is null ? "its client's key" : "its key";
-                yield return ProviderDevChecks.CredentialInSandbox.Format(provider.Name, $"{what} is", registration.Record.Name, string.Join(", ", configured));
+                yield return ProviderDevChecks.CredentialStoodIn.Format(provider.Name, uses, $"{what} is", registration.Record.Name, string.Join(", ", configured));
             }
         }
         foreach (var projection in services.GetServices<ClientProjection>().Where(p => p.Provider == provider.Name))
@@ -30,13 +30,13 @@ internal static class SandboxCredentials
             var (members, opaque) = bound is null ? ([], "it isn't a [Settings] record") : Read(bound, projection);
             if (opaque is not null)
             {
-                yield return ProviderDevChecks.OpaqueClientInSandbox.Format(provider.Name, projection.Settings.Name, opaque);
+                yield return ProviderDevChecks.OpaqueClientStoodIn.Format(provider.Name, uses, projection.Settings.Name, opaque);
                 continue;
             }
             var configured = bound!.ConfiguredKeys(members);
             if (configured.Count > 0)
             {
-                yield return ProviderDevChecks.CredentialInSandbox.Format(provider.Name, "its client is", projection.Settings.Name, string.Join(", ", configured));
+                yield return ProviderDevChecks.CredentialStoodIn.Format(provider.Name, uses, "its client is", projection.Settings.Name, string.Join(", ", configured));
             }
         }
     }

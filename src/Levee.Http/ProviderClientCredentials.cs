@@ -319,8 +319,8 @@ internal sealed class ClientCredentialsAtStart : ILeveeStartCheck
         var providers = services.GetServices<ProviderRegistration>().ToList();
         foreach (var registered in registrations)
         {
-            // The sandbox asks for no client of a provider it stands in for or captures: what it refuses is one configured.
-            if (dev is { Sandbox: true } && providers.FirstOrDefault(p => p.Name == registered.Provider) is { } provider && (dev.InProcess(provider) || dev.Captures(provider)))
+            // Outside Development, no client is asked of a provider Levee answers itself: what's refused there is one configured.
+            if (dev is { Place: StandInPlace.Configured } && providers.FirstOrDefault(p => p.Name == registered.Provider) is { } provider && dev.InProcess(provider))
             {
                 continue;
             }
