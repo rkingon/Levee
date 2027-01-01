@@ -2688,7 +2688,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### No answer
 
 ```text wrap
-… … has no answer in …: the action is a delivery, answered by its capture, and none answered it. Fix: map the delivery where its provider is registered, or answer the action in the stand-in.
+… … has no answer in …: either it's a delivery, answered by its capture, and none answered it, or it's another Levee platform's operation the stand-in doesn't answer. Fix: map the delivery where its provider is registered, or answer the action in the stand-in.
 ```
 
 ### No keyring

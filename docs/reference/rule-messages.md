@@ -818,11 +818,11 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ## LEVEE130: A send id is made where the send is decided
 
 ```text wrap
-… passes … as …'s send id …, and it isn't one … was handed: a send id made on its way to the action may be another each run of the send (a job's retry, a run after a crash), a new act at the vendor. Fix: take it as a parameter marked as one, [SendId] … …, and pass it on as handed, never written; an adapter passes on the one its port marks
+… passes … as …'s send id …, and it isn't one … was handed: a send id made on its way to the action may be another each run of the send (a job's retry, a run after a crash), a new act at the vendor. Fix: take it as a parameter marked as one, [SendId] … …, and pass it on as handed (a Guid as its text, <yourSendId>.ToString(), where text is taken), never written; an adapter passes on the one its port marks
 ```
 
 ```text wrap
-… passes … as …'s send id …, made in the handler that sends: each run of it (a job's retry, a run after a crash) may make another, and one of the entity's id alone takes the next send the app means for this one. Fix: carry it in …, made by the operation that decides to send, and pass ….<YourSendId>
+… passes … as …'s send id …, made in the handler that sends: each run of it (a job's retry, a run after a crash) may make another, and one of the entity's id alone takes the next send the app means for this one. Fix: carry it in …, made by the operation that decides to send, and pass ….<YourSendId> (a Guid as its text, ….<YourSendId>.ToString(), where text is taken)
 ```
 
 ```text wrap

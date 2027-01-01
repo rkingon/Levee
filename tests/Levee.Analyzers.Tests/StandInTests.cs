@@ -131,6 +131,37 @@ public sealed class StandInTests
         Assert.Contains(output.Errors, e => e.Id == "CS0535" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("IZipApiStandIn.Find(StandInRequest)", StringComparison.Ordinal));
     }
 
+    /// <summary>Another platform's client has every operation the app was granted: its stand-in answers the ones Development calls.</summary>
+    [Fact]
+    public async Task A_platforms_stand_in_answers_the_operations_it_writes_and_no_other()
+    {
+        const string source = """
+            [Provider("billing", Platform = true)]
+            internal sealed class BillingApi(ProviderClient<BillingApi> platform)
+            {
+                [ProviderAction("invoices.find", Acts.Reads)]
+                public Task<Result<Invoice>> FindAsync(Find input, CancellationToken ct) => platform.SendAsync(ProviderRequest.Post("invoices.find", input), static reply => reply.Answer<Invoice>(), ct);
+
+                [ProviderAction("invoices.list", Acts.Reads)]
+                public Task<Result<Invoice>> ListAsync(Find input, CancellationToken ct) => platform.SendAsync(ProviderRequest.Post("invoices.list", input), static reply => reply.Answer<Invoice>(), ct);
+            }
+
+            internal sealed record Find(string Id);
+            internal sealed record Invoice(string Id);
+
+            [StandIn(typeof(BillingApi))]
+            internal sealed class BillingStandIn : IBillingApiStandIn
+            {
+                public StandInAnswer Find(StandInRequest request) => request.Body<Find>().Id == "1"
+                    ? StandInAnswer.Json(HttpStatusCode.OK, new Invoice("1"))
+                    : Vendor.Refuses(Error.NotFound("invoice.unknown", "No such invoice."));
+            }
+            """;
+
+        Assert.Empty((await Compile(source)).Errors);
+        Assert.NotEmpty((await Compile(source.Replace(", Platform = true", "", StringComparison.Ordinal))).Errors);
+    }
+
     [Fact]
     public async Task A_stand_in_that_doesnt_implement_its_providers_interface_doesnt_build()
     {

@@ -238,7 +238,7 @@ public sealed class MessageTests
         var rewritten = Fix("LEVEE130", "which it {2}");
         var handler = Fix("LEVEE130", "made in the handler that sends");
 
-        Assert.StartsWith("Fix: take it as a parameter marked as one, [SendId] {4} {5}, and pass it on as handed, never written", made, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: take it as a parameter marked as one, [SendId] {4} {5}, and pass it on as handed (a Guid as its text, <yourSendId>.ToString(), where text is taken), never written", made, StringComparison.Ordinal);
         Assert.Contains("an adapter passes on the one its port marks", made, StringComparison.Ordinal);
         // One fix for both: what's passed on is a marked parameter, as handed.
         Assert.StartsWith("Fix: take it as a parameter marked as one, [SendId] {3} {1}, and pass it on as handed, never written", rewritten, StringComparison.Ordinal);

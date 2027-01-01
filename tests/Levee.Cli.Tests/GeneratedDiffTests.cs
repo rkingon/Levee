@@ -268,13 +268,14 @@ public sealed class GeneratedDiffTests
         Assert.True(Assert.Single(Generated.Catalog(Issue("string Key"))).Replayable);
         Assert.False(Assert.Single(Generated.Catalog(Issue("[property: Secret] string Key"))).Replayable);
 
-        var lost = Assert.Single(Changes(Issue("string Key"), Issue("[property: Secret] string Key")));
-        var gained = Assert.Single(Changes(Issue("[property: Secret] string Key"), Issue("string Key")));
+        var lost = Changes(Issue("string Key"), Issue("[property: Secret] string Key"));
+        var gained = Changes(Issue("[property: Secret] string Key"), Issue("string Key"));
 
-        Assert.True(lost.Breaking);
-        Assert.Contains("idempotency.replayed", lost.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: ", lost.Message, StringComparison.Ordinal);
-        Assert.False(gained.Breaking);
+        var refused = Assert.Single(lost, c => c.Breaking);
+        Assert.Contains("idempotency.replayed", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", refused.Message, StringComparison.Ordinal);
+        Assert.NotEmpty(gained);
+        Assert.DoesNotContain(gained, c => c.Breaking);
     }
 
     /// <summary>

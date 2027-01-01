@@ -58,7 +58,7 @@ internal static class Connect
 
         var written = File.Exists(At("catalog.json")) ? Files.Lf(await File.ReadAllTextAsync(At("catalog.json"), ct)) : null;
         var changes = written is null ? [] : CatalogDiff.Between(CatalogFile.Parse(written, At("catalog.json")), taken);
-        await SayAsync(changes, name, output);
+        await SayAsync(changes, name, served, connection, output);
         if (check)
         {
             var same = written == snapshot && File.Exists(At("g.cs")) && Files.Lf(await File.ReadAllTextAsync(At("g.cs"), ct)) == client;
@@ -101,26 +101,67 @@ internal static class Connect
         {
             await output.WriteLineAsync($"  left out  {operation}: {why}");
         }
-        if (before is not null && (before.Url != connection.Url || before.TokenUrl != connection.TokenUrl))
+        List<string> remaining = [];
+        if (first)
         {
-            await output.WriteLineAsync($"""
-
-                Left for you: where {name}'s calls go is each Host's configuration, which this didn't change. Set:
-                  - {name}:Url to {connection.Url}
-                  - {name}:TokenUrl to {connection.TokenUrl}
-                """);
+            remaining.Add($"Its client's credentials, where the app's other secrets are: {name}:ClientId and {name}:ClientSecret, never in a committed file.");
+        }
+        if (before is null || before.Url != connection.Url || before.TokenUrl != connection.TokenUrl)
+        {
+            remaining.AddRange(Unaddressed(root, name, connection));
         }
         if (first)
         {
-            await output.WriteLineAsync($"""
-
-                Left for you:
-                  - Its client's credentials, where the app's other secrets are: {name}:ClientId and {name}:ClientSecret, never in a committed file.
-                  - {name}:Url and {name}:TokenUrl in each Host's configuration, where this didn't write them.
-                  - An adapter of the app's own port that takes {name}Api and maps its types into the app's (docs/providers.md#Another Levee platform).
-                """);
+            remaining.Add($"An adapter of the app's own port that takes {name}Api and maps its types and its refusals into the app's (docs/providers.md#Another Levee platform).");
+        }
+        if (connection.Catalog is { } kept && Outside(root, Path.GetFullPath(kept, folder)))
+        {
+            remaining.Add($"The catalog it's written from is outside this repository ({Path.GetFullPath(kept, folder)}), where neither --check in CI nor another checkout finds it. "
+                + $"Fix: keep a copy in the repository, --catalog <its path here>; or ask the platform itself, --url {connection.Url}.");
+        }
+        if (remaining.Count > 0)
+        {
+            await output.WriteLineAsync("\nLeft for you:");
+            foreach (var thing in remaining)
+            {
+                await output.WriteLineAsync($"  - {thing}");
+            }
         }
         return 0;
+    }
+
+    /// <summary>Each Host's setting its calls would go elsewhere by, or nowhere: what it says now, and what it was connected at.</summary>
+    private static IEnumerable<string> Unaddressed(string root, string name, Connection connection)
+    {
+        var hosts = Files.ProjectsOf(root, "Host").Select(h => Path.Combine(Path.GetDirectoryName(h)!, "appsettings.json")).ToList();
+        if (hosts.Count == 0)
+        {
+            yield return $"Its addresses in its Host's configuration: {name}:Url, {connection.Url}, and {name}:TokenUrl, {connection.TokenUrl}.";
+        }
+        foreach (var settings in hosts)
+        {
+            foreach (var (key, needed) in new[] { ("Url", connection.Url), ("TokenUrl", connection.TokenUrl) })
+            {
+                var says = File.Exists(settings) ? GenerateAdapter.Setting(settings, $"{name}:{key}") : null;
+                var at = Uri.TryCreate(says, UriKind.Absolute, out var said) ? key == "Url" ? PlatformAddress.Operations(said) : said : null;
+                if (at != needed)
+                {
+                    yield return $"{name}:{key} in {Path.GetRelativePath(root, settings)} is {(says is null ? "unset" : says)}, and {name} was connected at {needed}: set it to that, unless another of the Host's settings does.";
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether <paramref name="path"/> is in no checkout of the app's: outside its git repository, or its solution's folder where it's in none.</summary>
+    private static bool Outside(string root, string path)
+    {
+        var repository = new DirectoryInfo(root);
+        while (repository is not null && !Path.Exists(Path.Combine(repository.FullName, ".git")))
+        {
+            repository = repository.Parent;
+        }
+        return Path.GetRelativePath(repository?.FullName ?? root, path) is var relative
+            && (Path.IsPathRooted(relative) || relative.Split(Path.DirectorySeparatorChar)[0] == "..");
     }
 
     private static string Operations(int count) => count == 1 ? "1 operation" : $"{count} operations";
@@ -208,23 +249,31 @@ internal static class Connect
             ? $"{none}: it shows this client {Operations(seen.Count)}; nothing was written. Fix: have the platform grant the client the access words it needs, or name others with --access."
             : $"{none}: {string.Join("; ", left.Select(l => $"{l.Operation} is left out ({l.Why})"))}. Nothing was written. Fix: "
                 + (seen.Any(o => Unattended(o) is null) ? "name others with --operation or --access." : "none needed here: each is left out for what it is, whatever the client may call, so there's no client of these to write."));
-
-        static string? Unattended(OperationView o) =>
-            o.Destructive ? "destructive, so a person approves each call of it"
-            : o.Types.GetValueOrDefault(o.Type) is not RecordShape ? "its input is one value, and a provider's request is a record"
-            : null;
     }
 
+    /// <summary>Why no client holds <paramref name="o"/>, whoever asked for it, or null where one does.</summary>
+    private static string? Unattended(OperationView o) =>
+        o.Destructive ? "destructive, so a person approves each call of it"
+        : o.Types.GetValueOrDefault(o.Type) is not RecordShape ? "its input is one value, and a provider's request is a record"
+        : null;
+
     /// <summary>What changed since it was last written, as whoever calls it reads it: each change's Fix is the platform's, not theirs.</summary>
-    private static async Task SayAsync(IReadOnlyList<CatalogChange> changes, string name, TextWriter output)
+    private static async Task SayAsync(IReadOnlyList<CatalogChange> changes, string name, CatalogView served, Connection connection, TextWriter output)
     {
+        string Gone(string operation) => served.Operations.FirstOrDefault(o => o.Name == operation && !o.Internal) switch
+        {
+            null => "no longer among this client's: the platform removed it, or no longer grants it.",
+            var still when Unattended(still) is { } why => $"left out now: {why}.",
+            var still => $"left out by what this asks for ({string.Join(' ', connection.Access.Select(a => $"--access {a}").Concat(connection.Operations.Select(o => $"--operation {o}")))}); "
+                + $"the platform still has it, granted by {still.Access}.",
+        };
         foreach (var group in changes.GroupBy(c => c.Breaking).OrderByDescending(g => g.Key))
         {
-            await output.WriteLineAsync(group.Key ? $"Changed in {name}, and may break what calls it:" : $"Changed in {name}:");
+            await output.WriteLineAsync(group.Key ? $"Changed in {name}'s client, and may break what calls it:" : $"Changed in {name}'s client:");
             foreach (var change in group)
             {
-                var said = change.Operation is not null && change.Message.StartsWith("removed.", StringComparison.Ordinal)
-                    ? "no longer among this client's: the platform removed it, or no longer grants it."
+                var said = change.Operation is { } operation && change.Message.StartsWith("removed.", StringComparison.Ordinal)
+                    ? Gone(operation)
                     : change.Message.Split(" Fix: ")[0];
                 await output.WriteLineAsync($"  {Diff.Line(change with { Message = said })}");
             }

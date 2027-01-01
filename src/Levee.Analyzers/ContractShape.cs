@@ -198,7 +198,9 @@ internal sealed class ContractShape
             var said = Described(type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault()) ?? VocabularyOf(type.ContainingAssembly)?.Describe(wire);
             var description = said is null ? "" : $",\"description\":{Json(said)}";
             var unit = UnitOf(type, p) is { } counted && !(Counted(p.Type) is { } number && UnitOf(number) == counted) ? $",\"unit\":{Json(counted)}" : "";
-            return $"{{\"name\":{Json(wire)},\"type\":{Json(Member(p))}{fallback}{description}{unit}}}";
+            var marks = type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property
+                ? $"{(Marked(property, "Levee.SecretAttribute") ? ",\"secret\":true" : "")}{(Marked(property, "Levee.PersonalAttribute") ? ",\"personal\":true" : "")}" : "";
+            return $"{{\"name\":{Json(wire)},\"type\":{Json(Member(p))}{fallback}{description}{unit}{marks}}}";
         });
         var retired = Retired(type).OfType<string>().OrderBy(n => n, StringComparer.Ordinal).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var history = retired.Count == 0 ? "" : $",\"retired\":[{string.Join(",", retired.Select(Json))}]";
@@ -215,6 +217,8 @@ internal sealed class ContractShape
         }
         return vocabulary;
     }
+
+    private static bool Marked(IPropertySymbol member, string attribute) => member.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attribute);
 
     /// <summary>A member's own <c>[Description]</c>, as the schemas read it: an empty one says nothing.</summary>
     internal static string? Described(ISymbol? symbol) =>

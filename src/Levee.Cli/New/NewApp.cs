@@ -964,7 +964,7 @@ internal static partial class NewApp
     /// </summary>
     internal static bool Scaffolded(string text) =>
         PingType().Match(text) is { Success: true } ping
-        && Placeholders.Append(SignInCatalog).Any(p => Files.Lf(p(ping.Groups[1].Value)) == Files.Lf(text));
+        && Placeholders.Append(SignInCatalog0200).Append(SignInCatalog).Any(p => Files.Lf(p(ping.Groups[1].Value)) == Files.Lf(text));
 
     [GeneratedRegex("""
         "type": "([^"]+)\.Contracts\.Health\.Ping"

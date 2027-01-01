@@ -148,6 +148,21 @@ public sealed class FailureTests
         Assert.Equal(ended, failed.Error.Code);
     }
 
+    /// <summary>Declaring it would publish another platform's code as the app's own, so the fix is the adapter's.</summary>
+    [Fact]
+    public async Task Another_platforms_code_handed_on_is_refused_with_its_adapters_fix()
+    {
+        var dispatcher = DispatcherTests.Services(_store, _outcomes, more: s => s.AddSingleton(new LeveeOptions { RefuseUndeclaredErrors = true }))
+            .GetRequiredService<Dispatcher>();
+
+        var result = await dispatcher.SendAsync(new Odd("sister notes.find"), Ada, CancellationToken.None);
+
+        Assert.Equal(LeveeErrors.Internal, result.Error!.Code);
+        Assert.Contains("failed with 'probe.odd', which sister notes.find answered", result.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: answer it in the app's own words where its adapter calls it, .MapRefusals(", result.Error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Errors = [", result.Error.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false, "probe.odd")]
     [InlineData(true, "internal")]
@@ -232,13 +247,13 @@ public sealed class FailureTests
 }
 
 [Operation("probe.odd", "member", Platform = true)]
-public sealed record Odd : IOperation<Unit>;
+public sealed record Odd(string? SaidBy = null) : IOperation<Unit>;
 
 internal sealed class OddHandler : IOperationHandler<Odd, Unit>
 {
     // Built at run time, as a code from a domain method or a port is: the build can't see it.
     public Task<Result<Unit>> HandleAsync(Odd operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<Unit>>(Error.Conflict(string.Join('.', "probe", "odd"), "Odd."));
+        Task.FromResult<Result<Unit>>(Error.Conflict(string.Join('.', "probe", "odd"), "Odd.") with { SaidBy = operation.SaidBy });
 }
 
 [Operation("probe.wait", "member", Platform = true)]

@@ -120,7 +120,8 @@ public sealed class ProviderReply
     /// <summary>
     /// What an operation of another Levee platform's (<see cref="ProviderAttribute.Platform"/>) answered: a 2xx as its result,
     /// whatever the contract language has at its root (a record, a list, a value), and anything else as the failure the
-    /// platform said, its code, kind, fields and wait kept. An answer that's neither is
+    /// platform said, its code, kind, fields and wait kept, for the adapter to put in the app's own words
+    /// (<see cref="PlatformRefusals.MapRefusals{T}"/>). An answer that's neither is
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. What Levee answers itself is never read here: a 429 is
     /// <see cref="LeveeErrors.ProviderRateLimited"/>, a 5xx <see cref="LeveeErrors.ProviderUnavailable"/>, and a credential
     /// refused twice <see cref="LeveeErrors.ProviderCredentialRefused"/>.
@@ -136,7 +137,7 @@ public sealed class ProviderReply
         if ((int)Status is < 200 or >= 300)
         {
             return PlatformWire.Problem(body) is { } problem
-                ? ContractWire.ReadProblem(problem, (int)Status, _call.RetryAfter(_response.Headers.RetryAfter), Unexpected)
+                ? PlatformWire.Said(_call, problem, (int)Status, _call.RetryAfter(_response.Headers.RetryAfter), Unexpected)
                 : Unexpected();
         }
         return PlatformWire.Read<T>(_call, body, PlatformWire.NullsOf<T>(nulls), Unexpected);

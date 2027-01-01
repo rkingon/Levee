@@ -469,7 +469,7 @@ internal sealed partial class ProviderDev
         {
             return "no body";
         }
-        // Another platform's shapes were written from its catalog, which says nothing of what's secret or personal in them.
+        // Another platform's shapes were written from its catalog, and one from an earlier Levee says nothing of what's secret or personal in them.
         if (call.Provider.Platform)
         {
             return "a body, not shown";
@@ -809,7 +809,7 @@ internal static class ProviderDevChecks
         "{0} has two classes for {1}: {2} and another. Fix: keep one; a second answer is a scenario of its own, [StandIn(typeof({0}), Scenario = \"<your-scenario>\")].");
 
     public static readonly RunTimeCheck NoAnswer = new("Vendor calls",
-        "{0} {1} has no answer in {2}: the action is a delivery, answered by its capture, and none answered it. "
+        "{0} {1} has no answer in {2}: either it's a delivery, answered by its capture, and none answered it, or it's another Levee platform's operation the stand-in doesn't answer. "
         + "Fix: map the delivery where its provider is registered, or answer the action in the stand-in.");
 
     public static readonly RunTimeCheck DropSdk = new("Vendor calls",

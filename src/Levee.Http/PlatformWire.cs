@@ -34,6 +34,14 @@ internal static class PlatformWire
         return Result<T>.Success(value!);
     }
 
+    /// <summary><paramref name="problem"/> as the failure <paramref name="call"/>'s platform said, marked as its own; one that disagrees with itself is <paramref name="unexpected"/>'s.</summary>
+    public static Error Said(ProviderCall call, ProblemView problem, int status, TimeSpan? retryAfter, Func<string, Error> unexpected)
+    {
+        Error? unread = null;
+        var said = ContractWire.ReadProblem(problem, status, retryAfter, why => unread = unexpected(why));
+        return unread ?? said with { SaidBy = $"{call.Provider.Name} {call.Action.Name}" };
+    }
+
     /// <summary>The problem a platform answered, or null where <paramref name="body"/> isn't one.</summary>
     public static ProblemView? Problem(byte[] body)
     {

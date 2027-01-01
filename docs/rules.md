@@ -3170,6 +3170,9 @@ a key that reads none), and a helper's between. What's passed to a marked parame
 - **In an operation's handler** (Application): a member of its operation, at any depth (`operation.SendId`,
   `operation.Order.SendId`), which the operation that decided to send made.
 
+Where text is taken, one of these that's a `Guid` is passed as its text and nothing more (`sendId.ToString()`,
+`$"{sendId}"`, either in a constant format), the same each run, so an operation that carries a `Guid` keeps its contract.
+
 Each is passed on as handed: taken by value, never written in the method (an assignment, `++`, a deconstruction,
 passing it or a member of it by `ref` or `out`, a `ref` taken to it), as LEVEE023 holds a key's parameters. Anything
 made there is refused: an interpolation, a `+`, a call (`Trim()`, `Guid.NewGuid()`, `context.NewId()`), a local, a

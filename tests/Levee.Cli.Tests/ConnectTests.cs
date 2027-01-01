@@ -290,7 +290,7 @@ public sealed class ConnectTests : IDisposable
 
         Assert.Equal(1, stale);
         Assert.Contains("total", said, StringComparison.Ordinal);
-        Assert.Contains("invoices.pdf: no longer among this client's: the platform removed it, or no longer grants it.", said, StringComparison.Ordinal);
+        Assert.Contains("invoices.pdf: left out by what this asks for (--access member); the platform still has it, granted by admin.", said, StringComparison.Ordinal);
         // The change's own fix is the platform's to make.
         Assert.DoesNotContain("App.Contracts", said, StringComparison.Ordinal);
         Assert.Equal(before, Files());
@@ -373,6 +373,104 @@ public sealed class ConnectTests : IDisposable
         Assert.Equal(0, (await FromFile("--operation", "a.one", "--operation", "three")).Code);
     }
 
+    [Fact]
+    public async Task A_setting_already_there_is_kept_and_said_where_it_points_elsewhere()
+    {
+        Publish(Shapes);
+        Write("src/App.Host/appsettings.json", """
+            {
+              // The client written by hand before it.
+              "billing": {
+                "Url": "https://billing.example.com/v1/"
+              }
+            }
+
+            """);
+
+        var (code, output) = await FromFile();
+
+        Assert.True(code == 0, output);
+        Assert.Contains("Billing:Url in src/App.Host/appsettings.json is https://billing.example.com/v1/, and Billing was connected at https://billing.example.com/ops/: set it to that", output, StringComparison.Ordinal);
+        Assert.Contains("Billing:TokenUrl in src/App.Host/appsettings.json is unset", output, StringComparison.Ordinal);
+        Assert.Contains("/v1/", Read("src/App.Host/appsettings.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_setting_written_or_already_right_is_left_unsaid()
+    {
+        Publish(Shapes);
+        var (_, written) = await FromFile();
+        Directory.Delete(Path.Combine(_dir, Folder), recursive: true);
+        Write("src/App.Host/appsettings.json", """{ "Billing": { "Url": "https://billing.example.com", "TokenUrl": "https://billing.example.com/connect/token" } }""");
+        var (_, right) = await FromFile();
+
+        Assert.DoesNotContain("appsettings.json is", written + right, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Narrowing_what_it_asks_for_isnt_said_as_the_platforms_doing()
+    {
+        Publish(Shapes);
+        await FromFile();
+
+        var (code, output) = await Run("Billing", "--access", "member");
+
+        Assert.True(code == 0, output);
+        Assert.Contains("invoices.names: left out by what this asks for (--access member); the platform still has it, granted by reader.", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("the platform removed it", output, StringComparison.Ordinal);
+
+        Publish(Shapes.Replace("\"invoices.pdf\", \"member\", Platform = true", "\"invoices.pdf\", \"member\", Platform = true, Destructive = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent", StringComparison.Ordinal)
+            .Replace("\"invoices.send\", \"member\",", "\"invoices.send\", \"member\", Internal = true,", StringComparison.Ordinal));
+        (_, output) = await Run("Billing");
+
+        Assert.Contains("invoices.pdf: left out now: destructive, so a person approves each call of it.", output, StringComparison.Ordinal);
+        Assert.Contains("invoices.send: no longer among this client's: the platform removed it, or no longer grants it.", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_catalog_kept_outside_the_repository_is_said()
+    {
+        Publish(Shapes);
+        var elsewhere = Directory.CreateTempSubdirectory("levee-connect-elsewhere-").FullName;
+        try
+        {
+            File.Copy(Path.Combine(_dir, "billing.json"), Path.Combine(elsewhere, "billing.json"));
+            var (_, inside) = await FromFile();
+            var (code, outside) = await Run("Billing", "--catalog", Path.Combine(elsewhere, "billing.json"));
+
+            Assert.True(code == 0, outside);
+            Assert.DoesNotContain("outside this repository", inside, StringComparison.Ordinal);
+            Assert.Contains("The catalog it's written from is outside this repository", outside, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(elsewhere, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task What_the_platform_marks_secret_or_personal_is_marked_in_its_client()
+    {
+        Publish("""
+            using Levee;
+            namespace Acme.Contracts
+            {
+                public sealed record Issued([property: Secret] string Key);
+                [Operation("keys.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+                public sealed record IssueKey([property: Personal] string Email, [property: Secret] string? Pin = null, int Count = 1) : IOperation<Issued>;
+            }
+            """);
+
+        var (code, output) = await FromFile();
+
+        Assert.True(code == 0, output);
+        var client = Read(Folder + "Billing.g.cs");
+        Assert.Contains("record IssueKey([property: global::Levee.Personal] string Email, [property: global::Levee.Secret] string? Pin = null, int Count = 1)", client, StringComparison.Ordinal);
+        Assert.Contains("record Issued([property: global::Levee.Secret] string Key)", client, StringComparison.Ordinal);
+        using var build = new Generated();
+        await CompiledAsync(build);
+    }
+
     /// <summary>A class has no member of its own name, so one its client writes gives way.</summary>
     [Fact]
     public async Task A_code_or_a_value_named_as_what_holds_it_still_compiles()
@@ -437,8 +535,8 @@ public sealed class ConnectTests : IDisposable
 
         Assert.True(code == 0, moved);
         Assert.DoesNotContain("Left for you", same, StringComparison.Ordinal);
-        Assert.Contains("Billing:Url to https://billing.example.org/ops/", moved, StringComparison.Ordinal);
-        Assert.Contains("Billing:TokenUrl to https://billing.example.org/connect/token", moved, StringComparison.Ordinal);
+        Assert.Contains("Billing:Url in src/App.Host/appsettings.json is https://billing.example.com/ops/, and Billing was connected at https://billing.example.org/ops/", moved, StringComparison.Ordinal);
+        Assert.Contains("Billing:TokenUrl in src/App.Host/appsettings.json is https://billing.example.com/connect/token, and Billing was connected at https://billing.example.org/connect/token", moved, StringComparison.Ordinal);
         Assert.Equal(settings, Read("src/App.Host/appsettings.json"));
     }
 

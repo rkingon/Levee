@@ -158,9 +158,13 @@ internal sealed record RecordShape(IReadOnlyList<MemberShape> Members, [property
 /// What its numbers are counted in, its <c>[Unit]</c>: the member's when it's a number, each item's when it's a list of them.
 /// None when it says none, or its value object's type says it, so a catalog from before units reads the same.
 /// </param>
+/// <param name="Secret">It's marked <c>[Secret]</c>; written only where it is, so a catalog from before the marks reads the same.</param>
+/// <param name="Personal">It's marked <c>[Personal]</c>, written as <paramref name="Secret"/> is.</param>
 internal sealed record MemberShape(string Name, TypeRef Type, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WireValue? Default = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Unit = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Unit = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Secret = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Personal = false)
 {
     [JsonIgnore]
     public bool Required => Default is null;

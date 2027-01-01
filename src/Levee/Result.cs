@@ -54,6 +54,9 @@ public sealed record Error
     /// <summary>The same call, unchanged, may succeed later: a client may retry it, and a job is retried.</summary>
     public bool Transient => Kind is ErrorKind.Unavailable || (Kind is ErrorKind.Internal && !_repeats);
 
+    /// <summary>The call another Levee platform answered with this failure (<c>billing invoices.raise</c>), so its code is that platform's; null for any other.</summary>
+    internal string? SaidBy { get; init; }
+
     /// <summary>A bug the same call meets every time (<see cref="RepeatedBugException"/>): internal, and never worth trying again.</summary>
     private bool _repeats;
 
