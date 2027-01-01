@@ -144,6 +144,9 @@ public sealed class StandInTests
 
                 [ProviderAction("invoices.list", Acts.Reads)]
                 public Task<Result<Invoice>> ListAsync(Find input, CancellationToken ct) => platform.SendAsync(ProviderRequest.Post("invoices.list", input), static reply => reply.Answer<Invoice>(), ct);
+
+                [ProviderAction("invoices.count", Acts.Reads)]
+                public Task<Result<Invoice>> CountAsync(Find input, CancellationToken ct) => platform.SendAsync<Invoice>(ProviderRequest.Post("invoices.count", input), ct);
             }
 
             internal sealed record Find(string Id);

@@ -11,7 +11,7 @@ bump: minor
 
 - **`catalog.json` says which members are `[Secret]` or `[Personal]`** (`"secret": true`), which a connected client's types
   are then marked as. `dotnet levee diff` says a mark added or gone, never as breaking; the next `dotnet levee catalog
-  --write` adds them to a committed catalog.
+  --write` adds them to a committed catalog, which an earlier `levee` tool then can't read: move the tool with the packages.
 
 ## Levee
 - **LEVEE130 takes a `Guid` send id's text** (`sendId.ToString()`, `$"{sendId}"`) where text is taken, so an operation that

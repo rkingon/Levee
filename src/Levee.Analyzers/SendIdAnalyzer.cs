@@ -193,7 +193,7 @@ public sealed class SendIdAnalyzer : DiagnosticAnalyzer
             IInterpolatedStringOperation { Parts.Length: 1 } text when text.Parts[0] is IInterpolationOperation { Alignment: null } part && Constant(part.FormatString) => part.Expression,
             _ => null,
         };
-        return held?.Type is INamedTypeSymbol { Name: "Guid", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } ? held : null;
+        return held?.Type is INamedTypeSymbol { MetadataName: "Guid", ContainingType: null, ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } ? held : null;
     }
 
     /// <summary>A value as it's written, through the conversions the compiler adds that call nothing (a nullable's, an identity).</summary>

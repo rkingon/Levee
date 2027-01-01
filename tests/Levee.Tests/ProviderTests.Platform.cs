@@ -248,6 +248,21 @@ public sealed partial class ProviderTests
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, await EndsWith(null));
     }
 
+    /// <summary>A failure is mapped the same whether the platform said it before the stream opened or after.</summary>
+    [Fact]
+    public async Task A_refusal_mapped_twice_keeps_what_the_first_answered()
+    {
+        _transport.Then(HttpStatusCode.Forbidden, Problem(403, "note.closed", ErrorKind.Forbidden)).Then((_, _) => Task.FromResult(EventStream(
+            "event: error\ndata: {\"title\":\"t\",\"status\":403,\"detail\":\"d\",\"code\":\"note.closed\",\"kind\":\"forbidden\",\"transient\":false,\"trace\":\"t\",\"errors\":null}\n\n")));
+        var sister = Platform<Sister>();
+        async Task<Result<ProviderStream<int>>> Watch() =>
+            (await sister.WatchAsync<int>(null, Ct)).MapRefusals(_ => Error.Conflict("notes.ended", "It ended.")).MapRefusals();
+
+        Assert.Equal("notes.ended", (await Watch()).Error!.Code);
+        await using var stream = (await Watch()).Value;
+        Assert.Equal("notes.ended", (await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct))).Error.Code);
+    }
+
     [Fact]
     public async Task A_platforms_stand_in_refuses_by_code_and_an_operation_it_leaves_unanswered_is_named()
     {

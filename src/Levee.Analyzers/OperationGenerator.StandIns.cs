@@ -31,7 +31,6 @@ public sealed partial class OperationGenerator
             var members = StandInMembers(compilation, provider);
             var platform = provider.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == ProviderAttribute).NamedArguments
                 .FirstOrDefault(a => a.Key == "Platform").Value.Value is true;
-            bool Unanswered(StandInMember member) => platform && member.Typed is null;
             var type = provider.ToDisplayString(Global);
             var name = StandInName(provider);
             // Public only where every type it names is: a public provider's internal record would make it inconsistent (CS0050).
@@ -49,7 +48,7 @@ public sealed partial class OperationGenerator
             {
                 var answer = member.Typed is { } typed ? $"global::Levee.Http.StandInAnswer<{typed.ToDisplayString(Argument)}>" : "global::Levee.Http.StandInAnswer";
                 source.AppendLine($"        /// <summary>{Xml(member.Action)}, as the vendor would answer it.</summary>")
-                    .AppendLine($"        {answer}{(Unanswered(member) ? "?" : "")} {member.Member}(global::Levee.Http.StandInRequest request){(Unanswered(member) ? " => null" : "")};")
+                    .AppendLine($"        {answer}{(platform ? "?" : "")} {member.Member}(global::Levee.Http.StandInRequest request){(platform ? " => null" : "")};")
                     .AppendLine();
             }
             source.AppendLine("        /// <summary>Generated: <typeparamref name=\"TStandIn\"/> registered as the provider's stand-in, or its scenario's.</summary>")
@@ -61,7 +60,9 @@ public sealed partial class OperationGenerator
             // An action's name two methods share is refused (LEVEE023); an arm for each would leave the second unreachable, a second error.
             foreach (var member in members.GroupBy(m => m.Action, StringComparer.Ordinal).Select(g => g.First()))
             {
-                source.AppendLine($"                {Literal(member.Action)} => (global::Levee.Http.StandInAnswer{(Unanswered(member) ? "?" : "")})(({name})standIn).{member.Member}(request),");
+                var call = $"(({name})standIn).{member.Member}(request)";
+                // A typed answer's conversion takes no null, so one not written is passed on before it.
+                source.AppendLine($"                {Literal(member.Action)} => {(platform ? $"{call} is {{ }} answer ? (global::Levee.Http.StandInAnswer)answer : null" : $"(global::Levee.Http.StandInAnswer){call}")},");
             }
             source.AppendLine("                _ => null,").AppendLine("            });").AppendLine("    }");
             if (ns is not null)

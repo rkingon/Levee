@@ -18,7 +18,7 @@ public sealed class SendIdTests
         public sealed record SendMail(Guid Note, string SendId, Envelope Envelope) : IOperation<Unit>;
         """, "App.Contracts", GeneratorTests.Levee)).Reference();
 
-    private static async Task<Probe.Output> Application(string port, string handler) =>
+    private static async Task<Probe.Output> Application(string port, string handler, params MetadataReference[] others) =>
         await Probe.CompileAsync("Application", Usings + $$"""
             namespace App;
             [Port]
@@ -30,7 +30,7 @@ public sealed class SendIdTests
             {
                 {{handler}}
             }
-            """, "App.Application", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, await Contracts());
+            """, "App.Application", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, await Contracts(), .. others]);
 
     private static IEnumerable<string> Made(Probe.Output output) =>
         output.Errors.Where(d => d.Id == "LEVEE130").Select(d => d.GetMessage(CultureInfo.InvariantCulture));
@@ -86,6 +86,22 @@ public sealed class SendIdTests
             """);
 
         Assert.Contains(Made(output), m => m.StartsWith($"SendMailHandler.Mail passes {passed} as IMailer.SendAsync's send id sendId", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Box.Guid", "id.ToString()")]
+    [InlineData("Box.Guid", "$\"{id}\"")]
+    [InlineData("System.Guid<int>", "id.ToString()")]
+    public async Task Another_type_named_guid_is_refused(string type, string passed)
+    {
+        var lookalikes = await Probe.CompileAsync("Contracts", "namespace System { public sealed class Box { public sealed class Guid; } public sealed class Guid<T>; }", "Lookalikes", GeneratorTests.Levee);
+        var output = await Application("[SendId]", $$"""
+            public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+
+            private Task<Result<Unit>> Mail(string to, [SendId] {{type}} id, CancellationToken ct) => mailer.SendAsync(to, {{passed}}, ct);
+            """, lookalikes.Reference());
+
+        Assert.Contains(Made(output), m => m.StartsWith($"SendMailHandler.Mail passes {passed} as", StringComparison.Ordinal));
     }
 
     [Fact]

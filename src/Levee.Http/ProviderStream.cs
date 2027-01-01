@@ -135,7 +135,8 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
     /// <summary>When bytes last reached the reader, on the call's clock: what a test waits for before it moves that clock past the idle timeout.</summary>
     internal long Heard => Volatile.Read(ref _last);
 
-    void IMapsRefusals.Map(Func<Error, Error> refusals) => _refusals = refusals;
+    // Mapped twice, the second has what the first answered, as a failure before the stream opened would.
+    void IMapsRefusals.Map(Func<Error, Error> refusals) => _refusals = _refusals is { } first ? e => refusals(first(e)) : refusals;
 
     public IAsyncEnumerator<TEvent> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
         Interlocked.Exchange(ref _enumerated, 1) == 0
