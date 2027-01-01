@@ -143,6 +143,31 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_person_opens_an_account_of_their_own_where_a_second_member_is_refused()
+    {
+        // The Host's pipeline and database, under the policy of an app with accounts alone.
+        var accounts = ActivatorUtilities.CreateInstance<Dispatcher>(pipeline.Host.Services, new OwnAccountPolicy());
+        var (ada, bo) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
+        CreateNote Note() => new(Guid.CreateVersion7(), ada.Subject, "In ada's account");
+
+        var byBo = await accounts.SendAsync(new OpenAccount(ada.Subject), bo, Ct);
+        var opened = await accounts.SendAsync(new OpenAccount(ada.Subject), ada, Ct);
+        var again = await accounts.SendAsync(new OpenAccount(ada.Subject), ada, Ct);
+        await FirstOwnerAsync(ada.Subject, bo.Subject);
+        var adas = await accounts.SendAsync(Note(), ada, Ct);
+        var bos = await accounts.SendAsync(Note(), bo, Ct);
+        var bosByKind = await Dispatcher.SendAsync(Note(), bo, Ct);
+
+        Outcomes.Failed(byBo, ErrorKind.Forbidden, "access.denied");
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        Outcomes.Failed(again, ErrorKind.Conflict, LeveeErrors.Taken);
+        Assert.True(adas.IsSuccess, adas.Error?.Message);
+        Outcomes.Failed(bos, ErrorKind.Forbidden, "access.denied");
+        // A member there all the same: it's the policy's comparison that refuses them, and one granting by kind doesn't.
+        Assert.True(bosByKind.IsSuccess, bosByKind.Error?.Message);
+    }
+
+    [Fact]
     public async Task An_owner_invites_an_address_and_the_person_who_verified_it_accepts()
     {
         var tenant = $"acme-{Guid.NewGuid():N}";

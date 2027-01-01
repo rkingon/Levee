@@ -31,6 +31,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("member" or "owner", Person) => null, // a person signed in: the database holds them to the tenants they belong to, by role
             ("person", Person) => null, // what any person may do before they belong: found a tenant, answer an invitation
+            ("account", Person p) when request.Scope.Key == p.Subject => null, // their own account, never another's
             ("member", TenantClient c) when request.Scope.Key == c.ScopeKey => null, // a tenant's server, in its own scope key, mode and all
             ("member", OrganizationClient) => null, // an organization's server: the database holds it to the projects under its organization
             ("platform-admin", BackOffice) when request.Scope.Platform => null,
@@ -72,7 +73,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner", ConnectedOrganizationApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner", ConnectedOrganizationApp) or ("member" or "owner" or "person" or "account", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
             // Levee's own administration, listed to whom the policy grants it: the dispatcher still shows it to staff alone.
             (var word, Staff or StaffConnection) when word.StartsWith("levee.", StringComparison.Ordinal) => true,
             _ => false,

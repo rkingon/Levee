@@ -35,6 +35,21 @@ public sealed class AccessPolicyTests
         Assert.False(await Policy.ListsAsync(new AnonymousPrincipal(), Operation("member"), Ct));
     }
 
+    [Theory]
+    [InlineData("account")]
+    [InlineData("member")]
+    public async Task A_person_is_granted_their_own_account_and_no_one_elses(string access)
+    {
+        async Task<Error?> Asked(Principal principal, WorkScope scope) =>
+            await new OwnAccountPolicy().AuthorizeAsync(AccessRequests.For(access, principal, scope), Ct);
+
+        Assert.Null(await Asked(new Person("ada"), new WorkScope("ada", ReadOnly: false)));
+        Assert.Equal("access.denied", (await Asked(new Person("bo"), new WorkScope("ada", ReadOnly: false)))?.Code);
+        Assert.Equal("access.denied", (await Asked(new Person("ada"), new WorkScope(null, ReadOnly: true) { Unscoped = true }))?.Code);
+        Assert.Equal("access.denied", (await Asked(new Person("ada"), new WorkScope(null, ReadOnly: true)))?.Code);
+        Assert.Equal(ErrorKind.Unauthenticated, (await Asked(new AnonymousPrincipal(), new WorkScope("ada", ReadOnly: true)))?.Kind);
+    }
+
     [Fact]
     public async Task What_a_module_granted_the_app_accepts_and_nothing_else_of_its_words()
     {

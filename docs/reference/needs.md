@@ -97,6 +97,7 @@ what's still missing as Levee's gap.
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
 - [An agent's tools or a client's operations, listing only what its caller may call](#an-agents-tools-or-a-clients-operations-listing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
+- [An app people sign in to with no organizations (an account each)](#an-app-people-sign-in-to-with-no-organizations-an-account-each) → a tenant of one per person, keyed by their subject: `Joins = Join.Found`, the policy comparing `request.Scope.Key` with it
 - [An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite](#an-edit-two-people-may-make-at-once-or-a-write-derived-from-a-root-it-only-read-which-an-older-one-mustnt-overwrite) → `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`); `IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)
 - [An email people read (an invitation, a receipt, a sign-in code)](#an-email-people-read-an-invitation-a-receipt-a-sign-in-code) → `dotnet levee generate emails`
 - [An operation that hands out access words (issues a key, a client or an invitation holding them), called by an AI's client](#an-operation-that-hands-out-access-words-issues-a-key-a-client-or-an-invitation-holding-them-called-by-an-ais-client) → `[property: HandsOutAccess]` on the input carrying the words
@@ -471,6 +472,10 @@ what's still missing as Levee's gap.
 ### An agent's tools or a client's operations, listing only what its caller may call
 
 - `IAccessPolicy`: ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync (an IAdmission's ListsAsync too): true when some scope would grant the principal the operation, given no input or scope; MCP's tools/list and GET /ops leave out what it doesn't list. It never grants. ([Security: What a caller is shown](../security.md#what-a-caller-is-shown))
+
+### An app people sign in to with no organizations (an account each)
+
+- `Join`: Each person a tenant of one, its key their subject (one that may hold a ':' escaped, Uri.EscapeDataString, in the key and the policy alike): [Operation("accounts.open", "&lt;YourAccess>", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)] on an IScopedOperation, sent as them after their first sign-in, which the sign-in decision admits with no membership yet; each operation on the account's data an IScopedOperation of that key, its tables under EnableScopeIsolation; the IAccessPolicy grants a person only where request.Scope.Key == &lt;YourPerson>.Subject, so a second member is refused. Never Unscoped rows filtered by a user id. ([Security: An account of each person's own](../security.md#an-account-of-each-persons-own))
 
 ### An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite
 
