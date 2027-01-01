@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -148,7 +149,7 @@ public static class Vendor
 /// </summary>
 public sealed class StandInAnswer
 {
-    private StandInAnswer(HttpStatusCode status, object? record, Type? recordType, byte[]? body, string? contentType, VendorFailure? failure)
+    private StandInAnswer(HttpStatusCode status, object? record, Type? recordType, byte[]? body, string? contentType, VendorFailure? failure, bool typed = false)
     {
         Status = status;
         Record = record;
@@ -156,11 +157,15 @@ public sealed class StandInAnswer
         Bytes = body;
         ContentType = contentType;
         Failure = failure;
+        Typed = typed;
     }
 
     internal HttpStatusCode Status { get; }
     internal object? Record { get; }
     internal Type? RecordType { get; }
+
+    /// <summary>A <see cref="StandInAnswer{T}"/>'s value: <c>Unit</c> is no body at a vendor, whose read takes none, and JSON at a platform.</summary>
+    internal bool Typed { get; }
     internal byte[]? Bytes { get; }
     internal string? ContentType { get; }
     internal VendorFailure? Failure { get; }
@@ -194,26 +199,30 @@ public sealed class StandInAnswer
         return new(failure.Status, null, null, null, null, failure);
     }
 
-    internal static StandInAnswer Of(HttpStatusCode status, object? record, Type? recordType) => new(status, record, recordType, null, null, null);
+    internal static StandInAnswer Of(object? value, Type type) => new(HttpStatusCode.OK, value, type, null, null, null, typed: true);
 }
 
 /// <summary>
-/// A stand-in's answer to an action that sends a typed request and reads its 2xx as <typeparamref name="T"/>: a value, sent as
-/// the vendor's 200 on the provider's wire (<c>Unit</c>, none), or a vendor's failure.
+/// A stand-in's answer to an action whose answer Levee reads as <typeparamref name="T"/> (a vendor's
+/// <c>SendAsync&lt;T&gt;(request, ct)</c>, another Levee platform's <c>reply.Answer&lt;T&gt;()</c>): a value, sent as the 200
+/// the action reads (a vendor's <c>Unit</c> with no body), or a vendor's failure. A value its conversion can't take (a
+/// list typed as its interface, a platform's null) is <see cref="Success"/>'s.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2225", Justification = "Written as a value or a Vendor failure; the conversions are the shape.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "Made from its value, as Result<T> is.")]
 public sealed class StandInAnswer<T>
-    where T : notnull
 {
     private readonly StandInAnswer _answer;
 
     private StandInAnswer(StandInAnswer answer) => _answer = answer;
 
-    public static implicit operator StandInAnswer<T>(T value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        return new(typeof(T) == typeof(Unit) ? StandInAnswer.Empty(HttpStatusCode.OK) : StandInAnswer.Of(HttpStatusCode.OK, value, typeof(T)));
-    }
+    /// <summary>
+    /// <paramref name="value"/> as the answer, null included where the platform's contract takes one:
+    /// <c>StandInAnswer&lt;InvoicesView?&gt;.Success(null)</c>. A member that answers <c>null</c> itself answers nothing.
+    /// </summary>
+    public static StandInAnswer<T> Success(T value) => new(StandInAnswer.Of(value, typeof(T)));
+
+    public static implicit operator StandInAnswer<T>(T value) => Success(value);
 
     public static implicit operator StandInAnswer<T>(VendorFailure failure) => new(failure);
 
@@ -221,6 +230,70 @@ public sealed class StandInAnswer<T>
     {
         ArgumentNullException.ThrowIfNull(answer);
         return answer._answer;
+    }
+}
+
+/// <summary>
+/// A stand-in's answer to another Levee platform's subscription (<c>reply.Items&lt;T&gt;()</c>): its items, then its end
+/// or the failure it ended with, written as the platform writes them; or its refusal before it opened
+/// (<c>Vendor.Refuses(error)</c>).
+/// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2225", Justification = "Written as Of(...) or a Vendor failure; the conversions are the shape.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "Made on its item's type, so a choice's case is written as the choice.")]
+public sealed class StandInItems<T>
+{
+    private readonly T[] _items;
+    private readonly Error? _ended;
+    private readonly VendorFailure? _refused;
+
+    private StandInItems(T[] items, Error? ended, VendorFailure? refused)
+    {
+        _items = items;
+        _ended = ended;
+        _refused = refused;
+    }
+
+    /// <summary><paramref name="items"/>, in order, then the subscription's end.</summary>
+    public static StandInItems<T> Of(params T[] items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        return new([.. items], null, null);
+    }
+
+    /// <summary>The same items, then <paramref name="error"/> as the platform would end with it, in place of its end.</summary>
+    public StandInItems<T> ThenFails(Error error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        if (_refused is not null)
+        {
+            throw new InvalidOperationException("A subscription refused before it opened sends nothing after it.");
+        }
+        return new(_items, error, null);
+    }
+
+    public static implicit operator StandInItems<T>(VendorFailure failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        return new([], null, failure);
+    }
+
+    public static implicit operator StandInAnswer(StandInItems<T> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (items._refused is { } refused)
+        {
+            return refused;
+        }
+        // Framed as Levee's own endpoint frames a subscription: each item an event of the default type, then its last word.
+        var written = new StringBuilder();
+        foreach (var item in items._items)
+        {
+            written.Append("data: ").Append(JsonSerializer.Serialize(item, LeveeJson.Answers)).Append("\n\n");
+        }
+        written.Append(items._ended is { } ended
+            ? $"event: error\ndata: {JsonSerializer.Serialize(ProblemView.From(ended, "stand-in"), LeveeJson.Answers)}\n\n"
+            : $"event: {SubscriptionCompleted.Event}\ndata: \n\n");
+        return StandInAnswer.Body(HttpStatusCode.OK, "text/event-stream", Encoding.UTF8.GetBytes(written.ToString()));
     }
 }
 
@@ -249,6 +322,15 @@ public static class StandInRegistry
         }
         services.AddSingleton(new StandInRegistration(typeof(TClient), standIn, scenario, answer));
         services.TryAddSingleton(standIn);
+    }
+
+    /// <summary>What another Levee platform's subscription was asked with: its <c>input</c> query, as <c>ProviderRequest.Watch</c> writes it.</summary>
+    public static TInput WatchInput<TInput>(StandInRequest request)
+        where TInput : notnull
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var input = request.Query("input") ?? throw new InvalidOperationException("The subscription was sent with no input.");
+        return JsonSerializer.Deserialize<TInput>(input, LeveeJson.Answers) ?? throw new InvalidOperationException($"The subscription's input is null, not {typeof(TInput).Name}.");
     }
 }
 

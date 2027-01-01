@@ -131,38 +131,205 @@ public sealed class StandInTests
         Assert.Contains(output.Errors, e => e.Id == "CS0535" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("IZipApiStandIn.Find(StandInRequest)", StringComparison.Ordinal));
     }
 
-    /// <summary>Another platform's client has every operation the app was granted: its stand-in answers the ones Development calls.</summary>
+    /// <summary>Another platform's client as <c>connect</c> writes it: a read, a keyed write and a subscription.</summary>
+    private const string Billing = """
+        [Provider("billing", Platform = true)]
+        internal sealed class BillingApi(ProviderClient<BillingApi> platform)
+        {
+            [ProviderAction("invoices.find", Acts.Reads)]
+            public Task<Result<Invoice?>> FindAsync(Find input, CancellationToken ct) => platform.SendAsync(ProviderRequest.Post("invoices.find", input), static reply => reply.Answer<Invoice?>("?"), ct);
+
+            [ProviderAction("invoices.raise", Acts.ByKey)]
+            public Task<Result<Unit>> RaiseAsync(Find input, [SendId] string sendId, CancellationToken ct) =>
+                platform.SendAsync(ProviderRequest.Post("invoices.raise", input).WithIdempotencyKey(sendId), static reply => reply.Answer<Unit>(), ct);
+
+            [ProviderAction("invoices.list", Acts.Reads)]
+            public Task<Result<IReadOnlyList<Invoice>>> ListAsync(Find input, CancellationToken ct) =>
+                platform.SendAsync(ProviderRequest.Post("invoices.list", input), static reply => reply.Answer<IReadOnlyList<Invoice>>("!<!>"), ct);
+
+            [ProviderAction("invoices.watch", Acts.Reads)]
+            public Task<Result<ProviderStream<Invoice>>> WatchAsync(Find input, CancellationToken ct) =>
+                platform.StreamAsync(ProviderRequest.Watch("invoices.watch", input), static reply => reply.Items<Invoice>(), ct);
+        }
+
+        internal sealed record Find(string Id);
+        internal sealed record Invoice(string Id);
+
+        """;
+
+    /// <summary>Another platform's client has every operation the app was granted: its stand-in answers the ones Development calls, each typed as the platform's contract has it.</summary>
     [Fact]
-    public async Task A_platforms_stand_in_answers_the_operations_it_writes_and_no_other()
+    public async Task A_platforms_stand_in_answers_the_operations_it_writes_typed_and_no_other()
     {
-        const string source = """
+        const string standIn = """
+            [StandIn(typeof(BillingApi))]
+            internal sealed class BillingStandIn : IBillingApiStandIn
+            {
+                public StandInAnswer<Invoice?>? Find(Find input, StandInRequest request) => input.Id switch
+                {
+                    "none" => StandInAnswer<Invoice?>.Success(null),
+                    "1" => new Invoice("1"),
+                    _ => Vendor.Refuses(Error.NotFound("invoice.unknown", "No such invoice.")),
+                };
+
+                public StandInAnswer<Unit>? Raise(Find input, StandInRequest request) => Unit.Value;
+
+                public StandInAnswer<IReadOnlyList<Invoice>>? List(Find input, StandInRequest request) => StandInAnswer<IReadOnlyList<Invoice>>.Success([new Invoice(input.Id)]);
+
+                public StandInItems<Invoice>? Watch(Find input, StandInRequest request) =>
+                    StandInItems<Invoice>.Of(new Invoice(input.Id)).ThenFails(Error.Forbidden("invoice.closed", "It closed."));
+            }
+            """;
+
+        var output = await Compile(Billing + standIn);
+
+        Assert.Empty(output.Errors);
+        var generated = output.Generated("Levee.StandIns.g.cs");
+        Assert.Contains("global::Levee.Http.StandInAnswer<global::App.Adapters.Invoice?>? Find(global::App.Adapters.Find input, global::Levee.Http.StandInRequest request) => null;", generated, StringComparison.Ordinal);
+        Assert.Contains("global::Levee.Http.StandInAnswer<global::Levee.Unit>? Raise(global::App.Adapters.Find input, global::Levee.Http.StandInRequest request) => null;", generated, StringComparison.Ordinal);
+        Assert.Contains("global::Levee.Http.StandInItems<global::App.Adapters.Invoice>? Watch(global::App.Adapters.Find input, global::Levee.Http.StandInRequest request) => null;", generated, StringComparison.Ordinal);
+        Assert.Contains(".Find(request.Body<global::App.Adapters.Find>(), request)", generated, StringComparison.Ordinal);
+        Assert.Contains(".Watch(global::Levee.Http.StandInRegistry.WatchInput<global::App.Adapters.Find>(request), request)", generated, StringComparison.Ordinal);
+        // Each operation not written answers nothing, and still builds.
+        Assert.Empty((await Compile(Billing + "[StandIn(typeof(BillingApi))] internal sealed class BillingStandIn : IBillingApiStandIn;")).Errors);
+        Assert.NotEmpty((await Compile(Billing.Replace(", Platform = true", "", StringComparison.Ordinal) + standIn)).Errors);
+    }
+
+    /// <summary>What isn't one of the shapes <c>connect</c> writes keeps the answer Levee can type from its send, or the wire's form.</summary>
+    [Theory]
+    [InlineData("SendAsync<Invoice>(ProviderRequest.Post(\"invoices.find\", input), ct)", "global::Levee.Http.StandInAnswer<global::App.Adapters.Invoice>? Other(global::Levee.Http.StandInRequest request)")]
+    [InlineData("SendAsync(ProviderRequest.Post(\"invoices.find\", input), static reply => reply.Answer<Invoice>().Map(i => i), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
+    [InlineData("SendAsync(ProviderRequest.Post(endpoint, input), static reply => reply.Answer<Invoice>(), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
+    [InlineData("SendAsync(ProviderRequest.Post(\"invoices.find\"), static reply => reply.Answer<Invoice>(), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
+    [InlineData("SendAsync(ProviderRequest.Watch(\"invoices.find\", input), static reply => reply.Answer<Invoice>(), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
+    [InlineData("SendAsync(ProviderRequest.Post(\"invoices.find\", input), reply => Read(reply), ct)", "global::Levee.Http.StandInAnswer? Other(global::Levee.Http.StandInRequest request)")]
+    public async Task A_platform_action_connect_doesnt_write_keeps_its_untyped_answer(string send, string member)
+    {
+        var output = await Compile($$"""
             [Provider("billing", Platform = true)]
             internal sealed class BillingApi(ProviderClient<BillingApi> platform)
             {
-                [ProviderAction("invoices.find", Acts.Reads)]
-                public Task<Result<Invoice>> FindAsync(Find input, CancellationToken ct) => platform.SendAsync(ProviderRequest.Post("invoices.find", input), static reply => reply.Answer<Invoice>(), ct);
+                [ProviderAction("invoices.other", Acts.Reads)]
+                public Task<Result<Invoice>> OtherAsync(Find input, TenantEndpoint endpoint, CancellationToken ct) => platform.{{send}};
 
-                [ProviderAction("invoices.list", Acts.Reads)]
-                public Task<Result<Invoice>> ListAsync(Find input, CancellationToken ct) => platform.SendAsync(ProviderRequest.Post("invoices.list", input), static reply => reply.Answer<Invoice>(), ct);
-
-                [ProviderAction("invoices.count", Acts.Reads)]
-                public Task<Result<Invoice>> CountAsync(Find input, CancellationToken ct) => platform.SendAsync<Invoice>(ProviderRequest.Post("invoices.count", input), ct);
+                private static Result<Invoice> Read(ProviderReply reply) => reply.Answer<Invoice>();
             }
 
             internal sealed record Find(string Id);
             internal sealed record Invoice(string Id);
 
             [StandIn(typeof(BillingApi))]
+            internal sealed class BillingStandIn : IBillingApiStandIn;
+            """);
+
+        Assert.Empty(output.Errors);
+        Assert.Contains(member + " => null;", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    /// <summary>A platform's member answers nothing unless written, so an answer in an earlier shape would be a method nothing calls.</summary>
+    [Theory]
+    [InlineData("public StandInAnswer Find(StandInRequest request) => StandInAnswer.Json(HttpStatusCode.OK, new Invoice(\"1\"));", "Find(StandInRequest)")]
+    [InlineData("public StandInAnswer<Find>? Find(Find input, StandInRequest request) => input;", "Find(Find, StandInRequest)")]
+    [InlineData("public StandInItems<Find>? Watch(Find input, StandInRequest request) => StandInItems<Find>.Of(input);", "Watch(Find, StandInRequest)")]
+    public async Task A_platforms_answer_in_another_shape_than_its_interface_asks_fails_the_build(string answer, string shown)
+    {
+        var output = await Compile(Billing + $$"""
+            [StandIn(typeof(BillingApi))]
             internal sealed class BillingStandIn : IBillingApiStandIn
             {
-                public StandInAnswer Find(StandInRequest request) => request.Body<Find>().Id == "1"
-                    ? StandInAnswer.Json(HttpStatusCode.OK, new Invoice("1"))
-                    : Vendor.Refuses(Error.NotFound("invoice.unknown", "No such invoice."));
+                {{answer}}
             }
-            """;
+            """);
 
-        Assert.Empty((await Compile(source)).Errors);
-        Assert.NotEmpty((await Compile(source.Replace(", Platform = true", "", StringComparison.Ordinal))).Errors);
+        var refused = Assert.Single(output.Errors);
+        Assert.Equal("LEVEE213", refused.Id);
+        Assert.Contains($"BillingStandIn.{shown} answers nothing: IBillingApiStandIn asks ", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_answer_in_an_earlier_shape_is_refused_inherited_in_a_scenario_or_answering_the_apps_own_interface()
+    {
+        var output = await Compile(Billing + """
+            internal interface IAnswersFind
+            {
+                StandInAnswer Find(StandInRequest request);
+            }
+
+            internal abstract class Answers : IAnswersFind
+            {
+                public StandInAnswer Find(StandInRequest request) => StandInAnswer.Json(HttpStatusCode.OK, new Invoice("1"));
+            }
+
+            [StandIn(typeof(BillingApi), Scenario = "closed")]
+            internal sealed class BillingClosed : Answers, IBillingApiStandIn;
+            """);
+
+        Assert.Contains("BillingClosed.Find(StandInRequest) answers nothing", Assert.Single(output.Errors, e => e.Id == "LEVEE213").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_subscription_asked_with_what_no_generated_file_can_name_keeps_its_untyped_answer()
+    {
+        var output = await Compile("""
+            [Provider("billing", Platform = true)]
+            internal sealed class BillingApi(ProviderClient<BillingApi> platform)
+            {
+                [ProviderAction("invoices.watch", Acts.Reads)]
+                public Task<Result<ProviderStream<Invoice>>> WatchAsync(string id, CancellationToken ct) =>
+                    platform.StreamAsync(ProviderRequest.Watch("invoices.watch", new { Id = id }), static reply => reply.Items<Invoice>(), ct);
+            }
+
+            internal sealed record Invoice(string Id);
+
+            [StandIn(typeof(BillingApi))]
+            internal sealed class BillingStandIn : IBillingApiStandIn;
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Location.SourceTree?.FilePath.EndsWith("Levee.StandIns.g.cs", StringComparison.Ordinal) == true);
+        Assert.Contains("global::Levee.Http.StandInAnswer? Watch(global::Levee.Http.StandInRequest request) => null;", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_answer_its_interface_asks_beside_a_helper_of_its_name_or_one_left_out_builds()
+    {
+        var output = await Compile(Billing + """
+            internal abstract class Helpers
+            {
+                private protected static bool Find(StandInRequest request, out Invoice invoice)
+                {
+                    invoice = new Invoice(request.Path);
+                    return true;
+                }
+            }
+
+            [StandIn(typeof(BillingApi))]
+            internal sealed class BillingStandIn : Helpers, IBillingApiStandIn
+            {
+                StandInAnswer<Invoice?>? IBillingApiStandIn.Find(Find input, StandInRequest request) => Find(request, out var found) ? found : null;
+
+                public StandInAnswer<Unit>? Raise(Find input, StandInRequest request) => Unit.Value;
+
+                public StandInAnswer Raise(Guid id) => StandInAnswer.Empty(HttpStatusCode.OK);
+            }
+            """);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_subscriptions_input_read_by_hand_is_refused_with_the_member_that_has_it()
+    {
+        var output = await Compile(Billing + """
+            [StandIn(typeof(BillingApi))]
+            internal sealed class BillingStandIn : IBillingApiStandIn
+            {
+                public StandInAnswer Other(StandInRequest request) => StandInAnswer.Json(HttpStatusCode.OK, StandInRegistry.WatchInput<Find>(request));
+            }
+            """);
+
+        var refused = Assert.Single(output.Errors);
+        Assert.Equal("LEVEE020", refused.Id);
+        Assert.Contains("StandInRegistry.WatchInput reads what a platform's subscription was asked with by hand", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

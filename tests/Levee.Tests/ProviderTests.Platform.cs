@@ -47,6 +47,15 @@ internal sealed class Outsider(ProviderClient<Outsider> client)
     public Task<Result<int>> WatchAsync(CancellationToken ct) => client.SendAsync(ProviderRequest.Watch("a", new FindSisterNote("1")), static reply => reply.Read<int>(), ct);
 }
 
+/// <summary>A vendor whose answer is read as it reached the wire: its status, its media type and its body.</summary>
+[Provider("plain")]
+internal sealed class Plain(ProviderClient<Plain> client)
+{
+    [ProviderAction("answered", Acts.Reads)]
+    public Task<Result<string>> AnsweredAsync(CancellationToken ct) => client.SendAsync(ProviderRequest.Get("a"), static reply =>
+        Result<string>.Success($"{(int)reply.Status} {reply.Header("Content-Type")?.Split(';')[0] ?? "none"} {(reply.Header("Content-Type") is null ? "" : System.Text.Encoding.UTF8.GetString(reply.Bytes("application/json").Value))}"), ct);
+}
+
 [Provider("renamed", Platform = true, Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class Renamed;
 
@@ -276,17 +285,24 @@ public sealed partial class ProviderTests
         Assert.Equal("notes.ended", (await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct))).Error.Code);
     }
 
-    [Fact]
-    public async Task A_platforms_stand_in_refuses_by_code_and_an_operation_it_leaves_unanswered_is_named()
+    /// <summary>A client of <typeparamref name="TClient"/> in Development, each action answered by <paramref name="answer"/> as a generated dispatch would.</summary>
+    private (TClient Client, ServiceProvider Built) StoodIn<TClient>(Func<string, StandInAnswer?> answer)
+        where TClient : class
     {
         var services = new ServiceCollection().AddLogging();
         services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new DroppedProviderTests.Development());
         services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
-        StandInRegistry.Add<Sister>(services, typeof(SisterStandIn), null, (_, action, _) =>
-            action == "notes.find" ? (StandInAnswer)Http.Vendor.Refuses(Error.NotFound("note.missing", "No such note.")) : null);
-        services.AddLeveeProvider<Sister>(http => http.BaseAddress = new Uri("https://sister.test/ops/")).ConfigurePrimaryHttpMessageHandler(() => _transport);
-        await using var built = services.BuildServiceProvider();
-        var sister = built.GetRequiredService<Sister>();
+        StandInRegistry.Add<TClient>(services, typeof(SisterStandIn), null, (_, action, _) => answer(action));
+        services.AddLeveeProvider<TClient>(http => http.BaseAddress = new Uri("https://sister.test/ops/")).ConfigurePrimaryHttpMessageHandler(() => _transport);
+        var built = services.BuildServiceProvider();
+        return (built.GetRequiredService<TClient>(), built);
+    }
+
+    [Fact]
+    public async Task A_platforms_stand_in_refuses_by_code_and_an_operation_it_leaves_unanswered_is_named()
+    {
+        var (sister, built) = StoodIn<Sister>(action => action == "notes.find" ? (StandInAnswer)Http.Vendor.Refuses(Error.NotFound("note.missing", "No such note.")) : null);
+        await using var _ = built;
 
         var missing = await sister.FindAsync<SisterNote>(null, Ct);
         var unanswered = await Assert.ThrowsAsync<InvalidOperationException>(() => sister.WatchAsync<int>(null, Ct));
@@ -297,6 +313,95 @@ public sealed partial class ProviderTests
     }
 
     private sealed class SisterStandIn;
+
+    /// <summary>Three answers a platform's stand-in gives apart: nothing, a null its contract takes, and Unit, which the platform's wire writes as JSON.</summary>
+    [Fact]
+    public async Task A_platforms_stand_in_answers_a_null_a_unit_or_nothing_each_as_the_platform_would()
+    {
+        StandInAnswer? next = null;
+        var (sister, built) = StoodIn<Sister>(_ => next);
+        await using var _ = built;
+
+        next = StandInAnswer<SisterNote?>.Success(null);
+        var none = await sister.FindAsync<SisterNote?>("?", Ct);
+        var refused = await sister.FindAsync<SisterNote>("!", Ct);
+        next = (StandInAnswer<Unit>)Unit.Value;
+        var done = await sister.FindAsync<Unit>(null, Ct);
+        IReadOnlyList<int> list = [1, 2];
+        next = StandInAnswer<IReadOnlyList<int>>.Success(list);
+        var listed = await sister.FindAsync<IReadOnlyList<int>>(null, Ct);
+        next = StandInAnswer<int?>.Success(null);
+        var noCount = await sister.FindAsync<int?>(null, Ct);
+        next = null;
+        var unanswered = await Assert.ThrowsAsync<InvalidOperationException>(() => sister.FindAsync<Unit>(null, Ct));
+
+        Assert.True(none.IsSuccess, none.Error?.Message);
+        Assert.Null(none.Value);
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, refused.Error!.Code);
+        Assert.Equal(Unit.Value, done.Value);
+        Assert.Equal([1, 2], listed.Value);
+        Assert.True(noCount.IsSuccess, noCount.Error?.Message);
+        Assert.Null(noCount.Value);
+        Assert.Contains("sister notes.find has no answer in SisterStandIn", unanswered.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A vendor's Unit is read as no body, so its stand-in sends none; one written as a record is sent as written.</summary>
+    [Fact]
+    public async Task A_vendors_unit_is_answered_with_no_body_and_one_written_as_json_as_written()
+    {
+        StandInAnswer? next = null;
+        var (plain, built) = StoodIn<Plain>(_ => next);
+        await using var _ = built;
+
+        next = (StandInAnswer<Unit>)Unit.Value;
+        var typed = await plain.AnsweredAsync(Ct);
+        next = StandInAnswer.Json(HttpStatusCode.Created, Unit.Value);
+        var written = await plain.AnsweredAsync(Ct);
+
+        Assert.Equal("200 none ", typed.Value);
+        Assert.Equal("201 application/json {}", written.Value);
+    }
+
+    [Fact]
+    public async Task A_platforms_stand_in_answers_a_subscription_with_its_items_then_its_end()
+    {
+        StandInAnswer? next = null;
+        var (sister, built) = StoodIn<Sister>(_ => next);
+        await using var _ = built;
+        async Task<List<T>> Watched<T>(string? nulls)
+        {
+            await using var stream = (await sister.WatchAsync<T>(nulls, Ct)).Value;
+            return await All(stream, Ct);
+        }
+
+        next = StandInItems<SisterNote>.Of(new("1", SisterState.Draft), new("2", SisterState.PaidInFull, "ada"));
+        Assert.Equal([new("1", SisterState.Draft), new("2", SisterState.PaidInFull, "ada")], await Watched<SisterNote>(null));
+        next = StandInItems<SisterNote>.Of();
+        Assert.Empty(await Watched<SisterNote>(null));
+        next = StandInItems<SisterNote?>.Of(null, new("3", SisterState.Draft));
+        Assert.Equal([null, new("3", SisterState.Draft)], await Watched<SisterNote?>("?"));
+    }
+
+    [Fact]
+    public async Task A_platforms_stand_in_ends_a_subscription_with_its_failure_or_refuses_it_before_it_opens()
+    {
+        StandInAnswer? next = null;
+        var (sister, built) = StoodIn<Sister>(_ => next);
+        await using var _ = built;
+
+        next = StandInItems<int>.Of(1).ThenFails(Error.Forbidden("note.closed", "It closed."));
+        await using (var stream = (await sister.WatchAsync<int>(null, Ct)).Value)
+        {
+            var items = stream.GetAsyncEnumerator(Ct);
+            Assert.True(await items.MoveNextAsync());
+            Assert.Equal(1, items.Current);
+            Assert.Equal("note.closed", (await Assert.ThrowsAsync<OperationFailedException>(async () => await items.MoveNextAsync())).Error.Code);
+        }
+        next = (StandInItems<int>)Http.Vendor.Refuses(Error.Forbidden("access.denied", "Not yours."));
+        var refused = await sister.WatchAsync<int>(null, Ct);
+
+        Assert.Equal(("access.denied", ErrorKind.Forbidden), (refused.Error!.Code, refused.Error.Kind));
+    }
 
     [Fact]
     public async Task Only_a_provider_declared_a_platform_is_read_or_asked_as_one()
