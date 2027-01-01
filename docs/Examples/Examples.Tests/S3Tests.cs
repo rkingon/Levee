@@ -26,6 +26,7 @@ public sealed class S3Tests : IAsyncDisposable
             ["Providers:Mail"] = "acme",
             ["AcmeMail:Key"] = "mail-key-1",
             ["AcmeTexts:Key"] = "texts-key-1",
+            ["AcmeVerify:Key"] = "verify-key-1",
             ["AwsS3:Url"] = "https://s3.acme.test/",
         }).Build();
         var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);

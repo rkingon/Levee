@@ -69,8 +69,14 @@ public sealed class ProviderForm
 /// </summary>
 public sealed class CodeState
 {
-    internal CodeState(string? address, int perHour, string? error, bool refused, bool authenticator, PostTarget? verify, PostTarget? sendAgain, string signIn) =>
-        (Address, PerHour, Error, Refused, Authenticator, Verify, SendAgain, SignIn) = (address, perHour, error, refused, authenticator, verify, sendAgain, signIn);
+    internal CodeState(string? address, int perHour, string? error, bool refused, bool authenticator, PostTarget? verify, PostTarget? sendAgain, bool sixDigits, string signIn) =>
+        (Address, PerHour, Error, Refused, Authenticator, Verify, SendAgain, SixDigits, SignIn) = (address, perHour, error, refused, authenticator, verify, sendAgain, sixDigits, signIn);
+
+    /// <summary>
+    /// The code is one Levee made, six digits, so its input may say so; false where its form is its maker's: the app's vendor's
+    /// (<c>o.SignIn.SmsCodes(send, check)</c>, at most 32 characters) or an authenticator's (<see cref="Authenticator"/>).
+    /// </summary>
+    public bool SixDigits { get; }
 
     /// <summary>
     /// The code asked for is the one the person's own authenticator app (the token provider a password's second factor names)

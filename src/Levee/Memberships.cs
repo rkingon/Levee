@@ -482,6 +482,23 @@ public enum SignInAs
     Guest,
 }
 
+/// <summary>
+/// What the app answers for a code its vendor made and checks (Levee.Identity's <c>o.SignIn.EmailCodes(send, check)</c>,
+/// <c>SmsCodes(send, check)</c>). Where the vendor couldn't be asked, answer its failure instead: no verdict, so no guess is
+/// counted against the account.
+/// </summary>
+public enum SignInCodeVerdict
+{
+    /// <summary>Not the code: counted towards the lockout of the account holding the address. The default, so an answer the handler never set refuses.</summary>
+    Wrong,
+
+    /// <summary>The code the vendor sent for exactly the reference asked about.</summary>
+    Right,
+
+    /// <summary>No code of the vendor's is live for the reference (expired, used, or out of the vendor's own tries): no one's guess to count.</summary>
+    Expired,
+}
+
 /// <summary>The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.</summary>
 public static class LeveeClaims
 {

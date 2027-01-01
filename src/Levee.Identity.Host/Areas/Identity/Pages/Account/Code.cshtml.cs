@@ -16,6 +16,12 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 {
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
 
+    // Said whatever became of a code the app's vendor checks (wrong, expired, never sent, the vendor unreachable): each told apart
+    // would say whether the address was sent one.
+    private const string Unconfirmed = "That code wasn't confirmed. Check it and try again, or send a new one.";
+
+    private const string SecondUnconfirmed = "That code wasn't confirmed. Check it and try again, or start signing in again for a new one.";
+
     private const string NotHere = "This address can't sign you in here. Sign in another way, or with another address.";
 
     private const string Unrouted = "Signing in with this address isn't possible just now. Try again in a few minutes, or sign in another way.";
@@ -26,6 +32,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
     internal const string VisitorOut = "No code was sent: codes were asked for here too many times this hour. Try again later.";
 
     public CodeFlow? Flow { get; private set; }
+
+    /// <summary>Whether the code is one Levee made, six digits, and not one in its vendor's own form.</summary>
+    public bool SixDigits => Flow is { Channel: not CodeChannel.Authenticator } sent && !methods.Vendors(sent.Channel);
 
     public int PerHour => methods.CodesPerAddressPerHour;
 
@@ -79,7 +88,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 return Page();
         }
         var issue = await codes.IssueAsync(via, address, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
-            methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, methods.Vendors(via));
         if (issue.VisitorRefused)
         {
             // The visitor's own count, read before the address's, so saying so says nothing of the address; the flow it sent from
@@ -103,9 +112,20 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         new CodeFlow(via, address, CodePurpose.SignIn, challenge, Addresses.Local(HttpContext, ReturnUrl), registering).Keep(HttpContext);
         if (issued is not null)
         {
-            await deliveries.SendAsync(via, issued.Code, ct);
+            await deliveries.SendAsync(via, issued, ct);
         }
         return RedirectToPage("Code", new { flow = challenge });
+    }
+
+    private async Task<IActionResult> RoutedAsync(CodeFlow flow, OfferedScheme scheme, string? registering, CancellationToken ct)
+    {
+        flow.End(HttpContext);
+        if (registering is not null)
+        {
+            await registrations.DiscardAsync(registering, ct);
+        }
+        (Error, Refused) = ($"This address signs in with {scheme.DisplayName} now. Sign in again to go there.", true);
+        return Page();
     }
 
     public async Task<IActionResult> OnPostVerifyAsync()
@@ -164,13 +184,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (await routes.AskAsync(flow.Channel, flow.Address, ct))
         {
             case AddressRoute.To(var scheme):
-                flow.End(HttpContext);
-                if (registering is not null)
-                {
-                    await registrations.DiscardAsync(registering, ct);
-                }
-                (Error, Refused) = ($"This address signs in with {scheme.DisplayName} now. Sign in again to go there.", true);
-                return Page();
+                return await RoutedAsync(flow, scheme, registering, ct);
             case AddressRoute.Unavailable:
                 Error = "That code can't be checked just now. Try it again in a minute.";
                 return Page();
@@ -178,7 +192,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         // Locked out or not, an address answers as any other: whether it has an account is never the page's to say.
         if (holder is not null && users.SupportsUserLockout && await users.IsLockedOutAsync(holder))
         {
-            Error = NoCode;
+            Error = !methods.Vendors(flow.Channel) ? NoCode : flow.Purpose == CodePurpose.SecondFactor ? SecondUnconfirmed : Unconfirmed;
             return Page();
         }
         // A wrong code for an account counts towards its lockout, as a wrong password does; a second factor's, at the account as
@@ -186,12 +200,27 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         var secondFactor = flow.Purpose == CodePurpose.SecondFactor;
         var guess = holder is null ? null : secondFactor ? accounts.GuessAtProved(holder, flow.Stamp) : accounts.GuessAt(holder, flow.Channel);
         (string, string)? bound = secondFactor ? (holder!.Id, flow.Stamp!) : null;
-        switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct, guess, bound))
+        AddressRoute? after = null;
+        var redeemed = methods.Delivery(flow.Channel) is SignInMethods.VendorCodes vendors
+            ? await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose,
+                async reference => SignInCodeStore.TypedForVendor(code) is { } typed ? await deliveries.JudgeAsync(vendors, flow.Address, reference, typed) : null,
+                async () => (after = await routes.AskAsync(flow.Channel, flow.Address, CancellationToken.None)) is AddressRoute.None, guess, bound, ct)
+            : await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct, guess, bound);
+        switch (redeemed)
         {
+            // Routed while its vendor was asked, and the vendor said right.
+            case Redeemed.Unjudged when after is AddressRoute.To(var scheme):
+                return await RoutedAsync(flow, scheme, registering, ct);
+            case Redeemed.Unjudged when after is AddressRoute.Unavailable:
+                Error = Unrouted;
+                return Page();
             // The password proved whose account it is, so its lockout is no secret; an address's code answers as any other.
             case Redeemed.Locked when secondFactor:
                 flow.End(HttpContext);
                 return RedirectToPage("Lockout");
+            case not Redeemed.Yes when methods.Vendors(flow.Channel):
+                Error = secondFactor ? SecondUnconfirmed : Unconfirmed;
+                return Page();
             case Redeemed.Wrong or Redeemed.Locked:
                 Error = "That code isn't right.";
                 return Page();
@@ -337,5 +366,6 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             ? AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", again.Channel == CodeChannel.Email ? "email" : "sms"), ("Address", again.Address),
                 ("ReturnUrl", again.ReturnUrl), ("flow", again.Challenge.ToString()))
             : null,
+        SixDigits && !Refused,
         Flow is { } back ? Url.Page("Login", new { returnUrl = back.ReturnUrl })! : Refused ? Url.Page("Login", new { returnUrl = Back })! : Url.Page("Login")!);
 }

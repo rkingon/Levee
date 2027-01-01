@@ -155,7 +155,8 @@ dotnet levee dev inbox --code --to ada@example.com
 
 A sign-in code is a delivery the app's own operation makes (`EmailCodes`, `SmsCodes`), and so is an invitation
 (`Invitations`): the operation's handler sends through its port, its adapter through an action like the one above, and the
-code lands in the inbox. A delivery made while one of those operations runs is code-bearing: listed without its subject or
+code lands in the inbox; one the vendor makes ([sign-in](sign-in.md#a-code-its-vendor-makes-and-checks)) is the capture's to
+make up, and its stand-in's to check. A delivery made while one of those operations runs is code-bearing: listed without its subject or
 bodies, which only `--code --to` shows, newest first. One the app sends from elsewhere (its own magic link) says so,
 `CodeBearing = true`. An HTML body is listed as text, never rendered here.
 

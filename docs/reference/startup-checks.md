@@ -1543,6 +1543,12 @@ The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't
 The resource … offers staff access words (.LeveeStaffAccess), and the Host's sign-in takes no connections of staff's, so no staff member could connect a client to it. Fix: take them where sign-in composes, o.ThirdPartyClients(t => t.Staff()), or take .LeveeStaffAccess off.
 ```
 
+### Try unsealed
+
+```text wrap
+…, the check named by o.SignIn.…, …, so the vendor couldn't be asked about the very code it sent, or not without the audit keeping what was typed. Fix: carry what the person typed in one member marked secret, public sealed record …(string Reference, [property: Secret] string Code), put the code nowhere else, and ask the vendor by the reference.
+```
+
 ### Undeclared at start
 
 ```text wrap

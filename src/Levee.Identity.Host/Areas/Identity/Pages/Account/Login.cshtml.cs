@@ -134,7 +134,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             }
             var stamp = await users.GetSecurityStampAsync(user);
             var issue = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, IdentityEndpoints.Visitor(HttpContext),
-                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, methods.Vendors(channel));
             if (issue.VisitorRefused)
             {
                 await ShowAsync(CodeModel.VisitorOut);
@@ -145,7 +145,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(HttpContext, ReturnUrl), user.Id, stamp).Keep(HttpContext);
             if (issued is not null)
             {
-                await deliveries.SendAsync(channel, issued.Code, ct);
+                await deliveries.SendAsync(channel, issued, ct);
             }
             return RedirectToPage("Code", new { flow = challenge });
         }

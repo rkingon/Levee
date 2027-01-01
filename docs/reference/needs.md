@@ -123,6 +123,7 @@ what's still missing as Levee's gap.
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
 - [Sending a tenant's endpoints the platform's events (outbound webhooks)](#sending-a-tenants-endpoints-the-platforms-events-outbound-webhooks) → `IWebhooks` in the scope's operations, `o.Webhooks(w => w.Deliver(...))`
 - [Settings: a vendor's address and key, a limit, a feature's switch](#settings-a-vendors-address-and-key-a-limit-a-features-switch) → `[Settings("Section")]` on a sealed record, taken by constructor
+- [Sign-in codes a vendor makes and checks (Twilio Verify, an OTP service)](#sign-in-codes-a-vendor-makes-and-checks-twilio-verify-an-otp-service) → `o.SignIn.SmsCodes(ask => ..., tried => ...)`, `EmailCodes` the same: the send answers the vendor's reference, the check a `SignInCodeVerdict`
 - [Signing in while developing (a web, curl, an MCP client, a test over HTTP)](#signing-in-while-developing-a-web-curl-an-mcp-client-a-test-over-http) → `AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only; `dotnet levee token sub=... tenant=...`, or `LeveeDevelopmentToken.For(...)` in a test
 - [Signing people in, in production (a password, a passkey, an external login)](#signing-people-in-in-production-a-password-a-passkey-an-external-login) → a tenant's provider's secret: `AddLeveeSchemeSecrets<TRoot, TCredential>`; a guest: `o.SignIn.Guests(...)`; `IStaff` in a platform write; `IWebSessionStore` for a web over another provider; an external provider: `AddLeveeSignIn` in a web, `AddJwtBearer` in the Host; `AddLeveeHost(host => host.Identity(...))`, `MapLeveeHost` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`; `LeveeIdentitySetup` in the Tool; `AddLeveeSignIn`, `MapLeveeSignIn` in a web; `[SignedIn]` principal records
 - [Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name](#something-from-outside-the-application-data-a-vendor-a-store-or-one-of-several-adapters-chosen-by-name) → `[Port(Many = true)]`, taken as `IAdapters<TPort>` (a launcher per workbench); `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
@@ -577,6 +578,10 @@ what's still missing as Levee's gap.
 ### Settings: a vendor's address and key, a limit, a feature's switch
 
 - `[Settings]`: A record marked [Settings("Section")] where it's taken, by constructor: never IConfiguration or IOptions. ([Vendor calls: Its settings](../providers.md#its-settings))
+
+### Sign-in codes a vendor makes and checks (Twilio Verify, an OTP service)
+
+- `SignInCodeAsk`: o.SignIn.SmsCodes(ask => new &lt;YourSend>(ask.Id, ask.Address), tried => new &lt;YourCheck>(tried.Id, tried.Reference, tried.Code)), EmailCodes the same: the send an internal, unscoped IOperation&lt;string> answering the vendor's reference, the check an IOperation&lt;SignInCodeVerdict> with the code [Secret], both through the app's port. Never a code page or an endpoint of the app's own. ([Sign-in: A code its vendor makes and checks](../sign-in.md#a-code-its-vendor-makes-and-checks))
 
 ### Signing in while developing (a web, curl, an MCP client, a test over HTTP)
 

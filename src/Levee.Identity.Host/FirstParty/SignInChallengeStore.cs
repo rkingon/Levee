@@ -60,8 +60,8 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
     /// the challenge never tells), or null with how long to wait when <paramref name="visitor"/> began its hour's
     /// <paramref name="perVisitor"/> challenges at this client; and the code to send, if one was issued.
     /// </summary>
-    public async Task<(StartedChallenge? Started, TimeSpan Wait, SignInCode? Issued)> StartAsync(FirstPartyClients.Asking asking, string visitor,
-        CodeChannel channel, string address, int perVisitor, int perAddress, int perClientAddress, CancellationToken ct)
+    public async Task<(StartedChallenge? Started, TimeSpan Wait, IssuedCode? Issued)> StartAsync(FirstPartyClients.Asking asking, string visitor,
+        CodeChannel channel, string address, int perVisitor, int perAddress, int perClientAddress, CancellationToken ct, bool vendors = false)
     {
         var client = asking.Client;
         await using var connection = await identity.OpenConnectionAsync(ct);
@@ -90,9 +90,9 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             }
         }
         // Issued in the challenge's own transaction: a code is never issued (counted, superseding the last) for no challenge.
-        var issued = (await codes.IssueAsync(connection, transaction, channel, address, CodePurpose.SignIn, visitor, perAddress, perClientAddress, ct)).Code;
+        var issued = (await codes.IssueAsync(connection, transaction, channel, address, CodePurpose.SignIn, visitor, perAddress, perClientAddress, ct, vendors)).Code;
         var session = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        var expires = issued?.Code.Expires ?? now + SignInCodeStore.Lifetime;
+        var expires = issued?.Expires ?? now + SignInCodeStore.Lifetime;
         await using (var insert = new NpgsqlCommand("""
             insert into identity.levee_sign_in_challenges (id, session_hash, client_id, visitor, instance_hash, channel, address, code_id, created_at, expires_at,
               registration)
@@ -113,7 +113,7 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             await insert.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
-        return (new StartedChallenge(session), TimeSpan.Zero, issued?.Code);
+        return (new StartedChallenge(session), TimeSpan.Zero, issued);
     }
 
     /// <summary>
@@ -148,24 +148,10 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
         var now = time.GetUtcNow();
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        Guid? codeId;
-        int attempts;
-        await using (var read = new NpgsqlCommand("""
-            select code_id, attempts, verified_at is null and expires_at > $2 from identity.levee_sign_in_challenges where id = $1 for update
-            """, connection, transaction))
+        var (closed, codeId, attempts) = await LockAsync(connection, transaction, challenge, now, ct);
+        if (closed is { } outcome)
         {
-            read.Parameters.Add(new() { Value = challenge.Id });
-            read.Parameters.Add(new() { Value = now });
-            await using var reader = await read.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct))
-            {
-                return new(Verified.Unknown);
-            }
-            if (!reader.GetBoolean(2))
-            {
-                return new(Verified.Expired);
-            }
-            (codeId, attempts) = (reader.IsDBNull(0) ? null : reader.GetGuid(0), reader.GetInt32(1));
+            return new(outcome);
         }
         if (attempts >= SignInCodeStore.Attempts)
         {
@@ -176,29 +162,121 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             : Redeemed.NoLiveCode;
         if (redeemed == Redeemed.Yes)
         {
-            var until = now + VerificationLifetime;
-            await using var verify = new NpgsqlCommand("""
-                update identity.levee_sign_in_challenges set verified_at = $2, verification_expires_at = $3 where id = $1
-                """, connection, transaction);
-            verify.Parameters.Add(new() { Value = challenge.Id });
-            verify.Parameters.Add(new() { Value = now });
-            verify.Parameters.Add(new() { Value = until });
-            await verify.ExecuteNonQueryAsync(ct);
-            await transaction.CommitAsync(ct);
-            return new(Verified.Yes, At: now, Until: until);
+            return await VerifiedAsync(connection, transaction, challenge, now, ct);
         }
         // Judged wrong: the try counts whether or not the client waits for the answer.
-        await using (var count = new NpgsqlCommand("update identity.levee_sign_in_challenges set attempts = attempts + 1 where id = $1", connection, transaction))
-        {
-            count.Parameters.Add(new() { Value = challenge.Id });
-            await count.ExecuteNonQueryAsync(CancellationToken.None);
-        }
+        await CountAsync(connection, transaction, challenge, CancellationToken.None);
         if (redeemed == Redeemed.Wrong && await guessedAt(connection, transaction, CancellationToken.None) is { } guess)
         {
             await guess.CountAsync(connection, transaction, now, CancellationToken.None);
         }
         await transaction.CommitAsync(CancellationToken.None);
         return new(Verified.Wrong);
+    }
+
+    /// <summary>
+    /// As <see cref="VerifyAsync(SignInChallenge, string?, Func{NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task{FailedGuess?}}, CancellationToken)"/>,
+    /// for a code the app's vendor made: the try counted and committed, then <paramref name="judge"/> asked with no connection of
+    /// sign-in's held and the challenge unlocked, then the code spent and the challenge verified in one transaction, where both are
+    /// still as they were and <paramref name="open"/> answers yes. Anything but right is a wrong try to the client, whatever it
+    /// was: an unreachable vendor, or a code never sent, told apart would say whether the address was sent one.
+    /// </summary>
+    public async Task<Verification> VerifyAsync(SignInChallenge challenge, Func<string, Task<SignInCodeVerdict?>> judge, Func<Task<bool>> open,
+        Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<FailedGuess?>> guessedAt, CancellationToken ct)
+    {
+        Guid? codeId;
+        string? reference;
+        FailedGuess? guess = null;
+        await using (var connection = await identity.OpenConnectionAsync(ct))
+        await using (var transaction = await connection.BeginTransactionAsync(ct))
+        {
+            (var closed, codeId, var attempts) = await LockAsync(connection, transaction, challenge, time.GetUtcNow(), ct);
+            if (closed is { } outcome)
+            {
+                return new(outcome);
+            }
+            if (attempts >= SignInCodeStore.Attempts)
+            {
+                return new(Verified.Exhausted);
+            }
+            await CountAsync(connection, transaction, challenge, ct);
+            reference = codeId is { } tried
+                ? (await codes.TryAsync(connection, transaction, tried, challenge.Channel, challenge.Address, CodePurpose.SignIn, ct))?.Reference : null;
+            if (reference is not null)
+            {
+                // Who it's a guess at is who holds the address as it's tried, never who came to while the vendor was asked.
+                guess = await guessedAt(connection, transaction, ct);
+            }
+            await transaction.CommitAsync(ct);
+        }
+        var verdict = reference is null ? null : await judge(reference);
+        if (verdict != SignInCodeVerdict.Wrong && !(verdict == SignInCodeVerdict.Right && await open()))
+        {
+            return new(Verified.Wrong);
+        }
+        await using (var connection = await identity.OpenConnectionAsync(CancellationToken.None))
+        await using (var transaction = await connection.BeginTransactionAsync(CancellationToken.None))
+        {
+            var now = time.GetUtcNow();
+            if (verdict == SignInCodeVerdict.Right)
+            {
+                var (closed, _, _) = await LockAsync(connection, transaction, challenge, now, CancellationToken.None);
+                if (closed is { } outcome)
+                {
+                    return new(outcome);
+                }
+                return await codes.SpendJudgedAsync(connection, transaction, codeId!.Value, challenge.Channel, challenge.Address, CodePurpose.SignIn, reference!,
+                    CancellationToken.None)
+                    ? await VerifiedAsync(connection, transaction, challenge, now, CancellationToken.None)
+                    : new(Verified.Wrong);
+            }
+            if (guess is not null && await SignInCodeStore.UnspentAsync(connection, transaction, codeId!.Value, challenge.Address, reference!, CancellationToken.None))
+            {
+                await guess.CountAsync(connection, transaction, now, CancellationToken.None);
+            }
+            await transaction.CommitAsync(CancellationToken.None);
+            return new(Verified.Wrong);
+        }
+    }
+
+    /// <summary>The challenge's row locked as it is at <paramref name="now"/>: what closes it to a try, or its code and the tries it's had.</summary>
+    private static async Task<(Verified? Closed, Guid? Code, int Attempts)> LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        SignInChallenge challenge, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand("""
+            select code_id, attempts, verified_at is null and expires_at > $2 from identity.levee_sign_in_challenges where id = $1 for update
+            """, connection, transaction);
+        read.Parameters.Add(new() { Value = challenge.Id });
+        read.Parameters.Add(new() { Value = now });
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return (Verified.Unknown, null, 0);
+        }
+        return (reader.GetBoolean(2) ? null : Verified.Expired, reader.IsDBNull(0) ? null : reader.GetGuid(0), reader.GetInt32(1));
+    }
+
+    private static async Task CountAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, SignInChallenge challenge, CancellationToken ct)
+    {
+        await using var count = new NpgsqlCommand("update identity.levee_sign_in_challenges set attempts = attempts + 1 where id = $1", connection, transaction);
+        count.Parameters.Add(new() { Value = challenge.Id });
+        await count.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>The challenge verified at <paramref name="now"/> with its code's spending in <paramref name="transaction"/>, and both committed.</summary>
+    private static async Task<Verification> VerifiedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, SignInChallenge challenge, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var until = now + VerificationLifetime;
+        await using var verify = new NpgsqlCommand("""
+            update identity.levee_sign_in_challenges set verified_at = $2, verification_expires_at = $3 where id = $1
+            """, connection, transaction);
+        verify.Parameters.Add(new() { Value = challenge.Id });
+        verify.Parameters.Add(new() { Value = now });
+        verify.Parameters.Add(new() { Value = until });
+        await verify.ExecuteNonQueryAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new(Verified.Yes, At: now, Until: until);
     }
 
     /// <summary>

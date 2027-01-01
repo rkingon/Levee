@@ -58,7 +58,7 @@ internal static class FirstPartyEndpoints
         }
         if (form.ContainsKey("auth_session"))
         {
-            return await VerifyAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, routes, accounts, server.CurrentValue);
+            return await VerifyAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, deliveries, routes, accounts, server.CurrentValue);
         }
         if (form.ContainsKey(Parameters.LoginHint))
         {
@@ -103,16 +103,16 @@ internal static class FirstPartyEndpoints
             case AddressRoute.Unavailable:
                 return Unavailable("Whether this address signs in here couldn't be read just now; try again.");
         }
-        var (started, wait, code) = await challenges.StartAsync(asking, visitor ?? "unknown", channel, address,
-            methods.CodesPerClientPerHour, methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+        var (started, wait, issued) = await challenges.StartAsync(asking, visitor ?? "unknown", channel, address,
+            methods.CodesPerClientPerHour, methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, methods.Vendors(channel));
         if (started is null)
         {
             http.Response.Headers.RetryAfter = ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
             return FirstPartyClients.Answer(StatusCodes.Status429TooManyRequests, "slow_down", "Too many codes asked for from this address this hour; try again later.");
         }
-        if (code is not null)
+        if (issued is not null)
         {
-            await deliveries.SendAsync(channel, code, ct);
+            await deliveries.SendAsync(channel, issued, ct);
         }
         return Results.Json(new Dictionary<string, object>
         {
@@ -126,7 +126,7 @@ internal static class FirstPartyEndpoints
     }
 
     private static async Task<IResult> VerifyAsync(HttpContext http, IFormCollection form, string issuer, string client, string secret, string evidence,
-        SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges, AddressRoutes routes, Accounts accounts,
+        SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges, CodeDeliveries deliveries, AddressRoutes routes, Accounts accounts,
         OpenIddictServerOptions server)
     {
         var ct = http.RequestAborted;
@@ -153,8 +153,14 @@ internal static class FirstPartyEndpoints
         // with nothing: never a guess at the account's code.
         // A wrong guess at a live code counts against the account holding the address, read only then, in the try's own
         // transaction, as the Code page counts one; nothing in the answer says whether one does.
-        var verified = await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null,
-            (connection, transaction, token) => accounts.GuessedAtAsync(connection, transaction, challenge.Channel, challenge.Address, token), ct);
+        Task<FailedGuess?> GuessedAt(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction, CancellationToken token) =>
+            accounts.GuessedAtAsync(connection, transaction, challenge.Channel, challenge.Address, token);
+        AddressRoute? after = null;
+        var verified = methods.Delivery(challenge.Channel) is SignInMethods.VendorCodes vendors
+            ? await challenges.VerifyAsync(challenge,
+                async reference => SignInCodeStore.TypedForVendor(code) is { } typed ? await deliveries.JudgeAsync(vendors, challenge.Address, reference, typed) : null,
+                async () => (after = await routes.AskAsync(challenge.Channel, challenge.Address, CancellationToken.None)) is AddressRoute.None, GuessedAt, ct)
+            : await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null, GuessedAt, ct);
         switch (verified.Outcome)
         {
             case Verified.Yes:
@@ -166,6 +172,11 @@ internal static class FirstPartyEndpoints
                     ["levee_channel"] = Verifications.ChannelName(challenge.Channel),
                     ["levee_verified_at"] = verified.At.ToUnixTimeSeconds(),
                 });
+            // Routed while its vendor was asked, and the vendor said right: its holder is told where to go.
+            case Verified.Wrong when after is AddressRoute.To:
+                return RedirectToWeb();
+            case Verified.Wrong when after is AddressRoute.Unavailable:
+                return Unavailable("Whether this address signs in here couldn't be read just now; send a new code.");
             case Verified.Wrong:
                 return InvalidCode();
             case Verified.Exhausted:
@@ -197,7 +208,7 @@ internal static class FirstPartyEndpoints
         }
     }
 
-    private static IResult InvalidCode() => FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_code", "That isn't the code sent.");
+    private static IResult InvalidCode() => FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_code", "The code wasn't confirmed.");
 
     /// <summary>The draft's answer for an address only the provider's pages sign in (routed to its external login).</summary>
     public static IResult RedirectToWeb() =>

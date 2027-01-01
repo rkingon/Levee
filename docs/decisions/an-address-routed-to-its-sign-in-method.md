@@ -9,7 +9,8 @@ from: a trial
 Built: `o.SignIn.RoutesAddresses(address => ...)`, the app's internal read that answers, for the address a person types in
 the one form sign-in keeps it, the external scheme they sign in by, or null for none. Levee asks it wherever a code would
 be issued (the Code page's send, which Login's address fields post to, registering, a password's second factor) and again
-where one is redeemed, so a code issued before the route took effect signs no one in and isn't spent. Only an answer of
+where one is redeemed, so a code issued before the route took effect signs no one in and isn't spent (one
+[its vendor checks](a-sign-in-code-its-vendor-makes-and-checks.md) is asked again once the vendor says right, and may be spent there). Only an answer of
 none issues a code, and the app's delivery operation still decides whether it's delivered ([an address admitted before
 its code](an-address-admitted-before-its-code.md)); a read that fails, or a scheme it names that isn't offered now,
 issues none, and a code waiting on a read that failed works once it reads again. An address answering a scheme is sent

@@ -28,9 +28,9 @@
         <form method="post" asp-page-handler="Verify">
             <input type="hidden" name="flow" value="@flow.Challenge" />
             <label for="code">Code</label>
-            @if (flow.Channel == CodeChannel.Authenticator)
+            @if (!Model.SixDigits)
             {
-                <input id="code" name="Code" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="64" required autofocus />
+                <input id="code" name="Code" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="@(flow.Channel == CodeChannel.Authenticator ? 64 : 32)" required autofocus />
             }
             else
             {

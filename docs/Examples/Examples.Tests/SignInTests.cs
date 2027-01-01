@@ -75,6 +75,27 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_code_its_vendor_makes_is_judged_by_the_vendors_word_alone()
+    {
+        var id = Guid.NewGuid();
+        pipeline.Verify.AnswersJson(HttpStatusCode.Created, """{"id":"VE1"}""");
+        var sent = await Dispatcher.SendAsync(new SendSignInVerification(id, "+15550100177"), SignIn, Ct);
+        pipeline.Verify.AnswersJson(HttpStatusCode.OK, """{"status":"approved"}""");
+        var right = await Dispatcher.SendAsync(new CheckSignInVerification(Guid.NewGuid(), "VE1", "482913"), SignIn, Ct);
+        pipeline.Verify.AnswersJson(HttpStatusCode.OK, """{"status":"pending"}""");
+        var wrong = await Dispatcher.SendAsync(new CheckSignInVerification(Guid.NewGuid(), "VE1", "000000"), SignIn, Ct);
+        pipeline.Verify.Answers(HttpStatusCode.NotFound);
+        var expired = await Dispatcher.SendAsync(new CheckSignInVerification(Guid.NewGuid(), "VE1", "482913"), SignIn, Ct);
+        pipeline.Verify.AnswersJson(HttpStatusCode.OK, """{"status":"canceled"}""");
+        var unknown = await Dispatcher.SendAsync(new CheckSignInVerification(Guid.NewGuid(), "VE1", "482913"), SignIn, Ct);
+
+        Assert.Equal("VE1", sent.Value);
+        Assert.Single(pipeline.Verify.Sent, s => s.SendId == id.ToString());
+        Assert.Equal((SignInCodeVerdict.Right, SignInCodeVerdict.Wrong, SignInCodeVerdict.Expired), (right.Value, wrong.Value, expired.Value));
+        Outcomes.Failed(unknown, ErrorKind.Conflict, LeveeErrors.ProviderUnexpectedResponse);
+    }
+
+    [Fact]
     public async Task A_tenants_owner_configures_its_provider_which_sign_in_alone_reads_in_that_tenant_by_its_schemes_name()
     {
         var (ada, eve) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"eve-{Guid.NewGuid():N}"));

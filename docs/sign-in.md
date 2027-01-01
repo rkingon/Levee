@@ -327,8 +327,9 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 
 - **`Passkeys()`:** WebAuthn, offered first on the sign-in page; an account made with one (its address confirmed by a code
   first, where a code is declared), and more added or removed on the Passkeys page, never the account's last way in.
-- **`EmailCodes(...)`, `SmsCodes(...)`:** a six-digit code (below), sent by the app's own operation; signing in with one
-  makes the account where the address has none, so a code is sign-up too.
+- **`EmailCodes(...)`, `SmsCodes(...)`:** a six-digit code (below), sent by the app's own operation, or one
+  [its vendor makes and checks](#a-code-its-vendor-makes-and-checks); signing in with one makes the account where the
+  address has none, so a code is sign-up too.
 - **`Passwords()`:** hashed by Identity, every wrong one counted towards lockout. `Passwords(secondFactor: true)` follows a
   correct password with a code to the account's own confirmed address, or with an authenticator app's code
   (`SecondFactorBy`, [below](#an-authenticator-app-as-the-second-factor)), so a password is never the only factor. A
@@ -378,6 +379,169 @@ one an account holds so too. The operation that sends it is the app's: the code 
 `[property: Secret]` member and in no other (Levee checks, at start and on each send, that two codes make the same audit),
 internal, in no one's scope. It's sent inline, since a person is waiting at the page; an app that wants retries enqueues a
 job from it instead, its input sealed (`AddLeveeJobs(sealSecrets: true)`), checking `Expires` before it sends.
+
+### A code its vendor makes and checks
+
+A verification service (Twilio Verify, or one of the app's own) makes the code, sends it and judges what's typed, and never
+says what it was. A channel declared with two operations is checked by its vendor
+([the decision](decisions/a-sign-in-code-its-vendor-makes-and-checks.md)):
+
+<!-- snippet: vendor-codes -->
+```csharp
+// A text's code is the vendor's, made and checked there; an email's is Levee's. Each channel says its own.
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
+    .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+    .SmsCodes(ask => new SendSignInVerification(ask.Id, ask.Address),
+        tried => new CheckSignInVerification(tried.Id, tried.Reference, tried.Code))));
+```
+<!-- end-snippet -->
+
+The first has a code sent and answers the vendor's reference to it, its id of the verification (up to 512 characters). The
+second asks about that reference and what the person typed, and answers a `SignInCodeVerdict`. Both are internal and in no
+one's scope, and the typed code is a `[property: Secret]`:
+
+<!-- snippet: vendor-code-operations -->
+```csharp
+// A code the vendor makes, sends and checks. The send answers the vendor's reference to it, which Levee keeps in place of a
+// code; the check asks about that reference and what the person typed, a secret the audit never keeps. Levee sends both as the
+// system, each Id its own act's: the send's, and each try's.
+[Operation("sign_in.send_verification", "sign-in", Summary = "Has the vendor send a one-time sign-in code.", Internal = true, Unscoped = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendSignInVerification(Guid Id, [property: Personal] string To) : IOperation<string>;
+
+[Operation("sign_in.check_verification", "sign-in", Summary = "Asks the vendor whether a typed sign-in code is right.", Internal = true, Unscoped = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record CheckSignInVerification(Guid Id, string Reference, [property: Secret] string Code) : IOperation<SignInCodeVerdict>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: vendor-code-port -->
+```csharp
+/// <summary>A vendor that makes, sends and checks a one-time code.</summary>
+[Port]
+public interface ICodeVerifier
+{
+    /// <summary>Has a code sent, answering the vendor's reference to it.</summary>
+    Task<Result<string>> SendAsync(string phone, [SendId] string key, CancellationToken ct);
+
+    Task<Result<SignInCodeVerdict>> CheckAsync(string reference, string code, [SendId] string key, CancellationToken ct);
+}
+
+internal sealed class SendSignInVerificationHandler(ICodeVerifier verifier) : IOperationHandler<SendSignInVerification, string>
+{
+    public Task<Result<string>> HandleAsync(SendSignInVerification operation, OperationContext context, CancellationToken ct) =>
+        verifier.SendAsync(operation.To, operation.Id.ToString(), ct);
+}
+
+internal sealed class CheckSignInVerificationHandler(ICodeVerifier verifier) : IOperationHandler<CheckSignInVerification, SignInCodeVerdict>
+{
+    public Task<Result<SignInCodeVerdict>> HandleAsync(CheckSignInVerification operation, OperationContext context, CancellationToken ct) =>
+        verifier.CheckAsync(operation.Reference, operation.Code, operation.Id.ToString(), ct);
+}
+```
+<!-- end-snippet -->
+
+The adapter says the vendor's answer in the app's words: `Right`, `Wrong` only where the vendor says so, `Expired` for a
+verification it no longer holds, and a failure for anything else. Ask about the reference Levee hands back, never the
+address alone, since a vendor may hold another code for it (Twilio Verify checks by `VerificationSid`). For a vendor that takes
+no idempotency key, the action is `Acts.Once`, by the same id ([Providers](providers.md#you-write)):
+
+<!-- snippet: vendor-code-provider -->
+```csharp
+// Acme Verify makes the code, sends it and checks it. The send is a delivery: under dotnet levee dev it's captured, and the
+// check answered by the stand-in below.
+[Provider("acme_verify", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeVerifyApi(ProviderClient<AcmeVerifyApi> acme)
+{
+    [ProviderAction("verifications.create", Acts.ByKey), Delivers(DeliveryChannel.Sms)]
+    public Task<Result<AcmeVerification>> SendAsync(AcmeVerificationRequest verification, [SendId] string sendId, CancellationToken ct) =>
+        acme.SendAsync<AcmeVerification>(ProviderRequest.Post("verifications", verification).WithIdempotencyKey(sendId), ct);
+
+    // Acme answers 404 for a verification that expired, was approved already, or is out of tries.
+    [ProviderAction("verifications.check", Acts.ByKey)]
+    public Task<Result<AcmeVerificationCheck>> CheckAsync(string verification, string code, [SendId] string sendId, CancellationToken ct) =>
+        acme.SendAsync<AcmeVerificationCheck>(
+            ProviderRequest.Post($"verifications/{Uri.EscapeDataString(verification)}/check", new AcmeCheckRequest(code)).WithIdempotencyKey(sendId),
+            reply => reply.Status switch
+            {
+                HttpStatusCode.OK => reply.Read<AcmeVerificationCheck>(),
+                HttpStatusCode.NotFound => new AcmeVerificationCheck("expired"),
+                _ => reply.Unexpected(),
+            }, ct);
+}
+
+internal sealed record AcmeVerificationRequest(string To, string ClientReference);
+
+internal sealed record AcmeVerification(string Id);
+
+internal sealed record AcmeCheckRequest([property: Secret] string Code);
+
+internal sealed record AcmeVerificationCheck(string Status);
+
+internal sealed class AcmeCodeVerifier(AcmeVerifyApi acme) : ICodeVerifier
+{
+    public async Task<Result<string>> SendAsync(string phone, string key, CancellationToken ct) =>
+        (await acme.SendAsync(new AcmeVerificationRequest(phone, key), key, ct)).Map(sent => sent.Id);
+
+    // Only Acme's own word is a verdict: a status it's never documented is a failure, which is no one's wrong guess.
+    public async Task<Result<SignInCodeVerdict>> CheckAsync(string reference, string code, string key, CancellationToken ct) =>
+        (await acme.CheckAsync(reference, code, key, ct)).Bind<SignInCodeVerdict>(check => check.Status switch
+        {
+            "approved" => SignInCodeVerdict.Right,
+            "pending" => SignInCodeVerdict.Wrong,
+            "expired" => SignInCodeVerdict.Expired,
+            _ => Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a check with a status it doesn't document."),
+        });
+}
+
+// In Development the captured send's reference says its code, so the check, answered by another process or after a restart,
+// knows it with nothing kept between them.
+[StandIn(typeof(AcmeVerifyApi))]
+internal sealed class AcmeVerifyStandIn : IAcmeVerifyApiStandIn
+{
+    public static string Code(string reference) =>
+        (Convert.ToUInt32(reference.Replace("-", "", StringComparison.Ordinal)[^8..], 16) % 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+
+    public StandInAnswer Check(StandInRequest request) => StandInAnswer.Json(HttpStatusCode.OK,
+        new AcmeVerificationCheck(request.Body<AcmeCheckRequest>().Code == Code(request.Path.Split('/')[1]) ? "approved" : "pending"));
+}
+```
+<!-- end-snippet -->
+
+In Development the send is captured and the code read in [the inbox](dev.md#inbox), its reference made from the body, and
+the stand-in's check judges by it:
+
+<!-- snippet: vendor-code-capture -->
+```csharp
+services.AddLeveeDelivery<AcmeVerifyApi, AcmeVerificationRequest, AcmeVerification>(nameof(AcmeVerifyApi.SendAsync),
+    sent => new DevDelivery([sent.To]) { Text = $"Your code is {AcmeVerifyStandIn.Code(sent.ClientReference)}." },
+    sent => new AcmeVerification(sent.ClientReference));
+```
+<!-- end-snippet -->
+
+Everything around the code is as above, and Levee's: the hour's caps, ten minutes, five tries, single use, the browser
+it's redeemed in, lockout, a second factor bound to its password's account, a first-party client's three steps. Levee keeps
+the reference and no code. A try is counted before the vendor is asked, with no connection of sign-in's held while it
+answers (its operation is cancelled after 30 seconds), and judged whether or not the browser waits. Only `Wrong` counts towards the account's
+lockout. A wrong code, an expired one, one never sent and a vendor that couldn't be asked are told the person alike, since
+each told apart would say whether the address was sent one; the operator reads which in the log, by its error's code. An
+exception either operation throws is logged whole, as any operation's is, so an adapter never puts the code in one's message.
+
+What the vendor's own rules change:
+
+- **A code sent again may be the same one.** A vendor still holding a verification may answer its reference again, the digits
+  unchanged. It's the newest request's alone, whichever browser asked before, and honored ten minutes from then. To send new
+  digits each time, the adapter cancels the pending verification first.
+- **Its limits are its own.** A vendor that allows fewer tries, or a shorter life, ends the code sooner: answer `Expired`, and
+  the person sends another.
+- **An approval whose answer is lost is spent there.** The person sends a new code.
+- **Who checks is the running Host's.** A code sent before a channel changes hands, either way, signs no one in, so its
+  person sends another. Declare it once every Host runs a release that has it, and sign-ins under way in the ten minutes
+  around the change ask again.
+
+**Held:** at start, both operations internal, unscoped, handled and never `[Cached]`, the check carrying the reference, and the typed code in a
+`[Secret]` member alone; the caps, the tries, single use and the answers that say nothing. **You decide:** which channels
+a vendor checks, the vendor and its adapter, and whether a code sent again is a new one.
 
 ## An authenticator app as the second factor
 
@@ -1394,7 +1558,8 @@ Three steps, each callable alone: every step Levee takes is checked against the 
    rate, never the address's.
 2. **Verify.** `POST connect/challenge` with `auth_session` and `code`: the code checked within the challenge's own five
    tries, and spent in the transaction that marks the challenge verified. A wrong one (one that can't be a code, empty
-   or past 32 characters, among them, a try that counts towards no account's lockout) is `invalid_code`, the sixth try
+   or past 32 characters, among them, a try that counts towards no account's lockout; and where its vendor checks it, one the
+   vendor no longer holds or couldn't be asked about) is `invalid_code`, the sixth try
    `too_many_attempts`, a challenge past its time or verified already `expired_code`, a session that isn't this client's
    `invalid_session`; a challenge whose code a cap held back, or a newer send superseded, answers as one whose code is
    live. A wrong guess at a live code counts towards the lockout of the account holding the address, as the Code page's
@@ -3768,7 +3933,8 @@ leads are later; it's pending until its first token, as any client is, and read 
   migration, or unreadable as the identity login; a second factor with no code or token provider declared, a token
   provider named with no second factor or none Identity makes under that name, guests with no way to verify, external logins with no scheme added and none supplied, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
-  internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is
+  internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a vendor's check that carries no
+  reference or no typed code, keeps it in a member not `[Secret]`, or is `[Cached]`; a sign-in decision that writes, is
   scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; a provisioning declared with no supplied scheme, or that isn't an idempotent write in its partition; an address's route
   that writes, is scoped to a caller or an input, or is `[Cached]`, or is declared with no code or no external login; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
   ([startup checks](reference/startup-checks.md#security)).
@@ -3806,7 +3972,7 @@ leads are later; it's pending until its first token, as any client is, and read 
 - **The provider:** Levee.Identity, or an external one with the app's own delegate.
 - **The methods:** which, declared on `o.SignIn`; a password's second factor (a code, or a token provider's: an
   authenticator app, set up on the app's own page); the operations that send a code and keep a
-  guest's work, and their vendor.
+  guest's work, and their vendor; whether Levee or that vendor makes and checks a channel's codes.
 - **Which providers vouch for an email an invitation or a staff grant matches:** none unless the app says, and how each
   one's answer vouches (`EmailVouchedBy`).
 - **Who signs into which web, as what:** `o.SignIn.Decides(...)`, the app's read of its own data, the platform's staff
