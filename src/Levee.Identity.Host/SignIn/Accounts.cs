@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using OpenIddict.Abstractions;
 
@@ -85,7 +87,7 @@ internal enum SignedIn
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, TimeProvider time,
     SignInMethods methods, Registrations registrations, LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes,
     Provisionings provisionings, HeldConnections held, SessionEnds ends, IUserConfirmation<IdentityUser> confirmation, InviteOnlyAdmission invited,
-    DevAccounts? dev = null)
+    AccountEndings endings, DevAccounts? dev = null)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -199,15 +201,20 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         await guests.FindAsync(subject, ct) is { Live: true } or { DeletedAt: not null };
 
     /// <summary>The account that holds <paramref name="address"/>, confirmed; null when none does.</summary>
-    public Task<IdentityUser?> HolderAsync(CodeChannel channel, string address, CancellationToken ct) => HolderAsync(users, channel, address, ct);
+    public Task<IdentityUser?> HolderAsync(CodeChannel channel, string address, CancellationToken ct) => HolderAsync(users, endings, channel, address, ct);
 
-    /// <summary>The account that holds <paramref name="address"/>, confirmed, as <paramref name="users"/> finds it; null when none does.</summary>
-    public static Task<IdentityUser?> HolderAsync(UserManager<IdentityUser> users, CodeChannel channel, string address, CancellationToken ct)
+    /// <summary>
+    /// The account that holds <paramref name="address"/>, confirmed, as <paramref name="users"/> finds it; null when none does, or
+    /// the one that does has ended: a sign-up at the address finishes it (<see cref="ClaimAsync"/>) and makes another.
+    /// </summary>
+    public static async Task<IdentityUser?> HolderAsync(UserManager<IdentityUser> users, AccountEndings endings, CodeChannel channel, string address,
+        CancellationToken ct)
     {
         var normalized = users.NormalizeEmail(address);
-        return channel == CodeChannel.Email
-            ? users.Users.Where(u => u.EmailConfirmed && u.NormalizedEmail == normalized).FirstOrDefaultAsync(ct)
-            : users.Users.Where(u => u.PhoneNumberConfirmed && u.PhoneNumber == address).FirstOrDefaultAsync(ct);
+        var holder = channel == CodeChannel.Email
+            ? await users.Users.Where(u => u.EmailConfirmed && u.NormalizedEmail == normalized).FirstOrDefaultAsync(ct)
+            : await users.Users.Where(u => u.PhoneNumberConfirmed && u.PhoneNumber == address).FirstOrDefaultAsync(ct);
+        return holder is not null && await endings.EndedAsync(holder.Id, ct) ? null : holder;
     }
 
     /// <summary>
@@ -319,6 +326,20 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     private async Task<bool> EstablishedAsync(IdentityUser user, CancellationToken ct) =>
         await guests.FindAsync(user.Id, ct) is not { Live: true } && !await registrations.PendingAsync(user.Id, ct);
 
+    /// <summary>
+    /// <paramref name="subject"/>, where its account stands; null where it has ended, the rest of it erased first, so what it held
+    /// (a login, an address) is free for whoever signs up with it next.
+    /// </summary>
+    public async Task<string?> UnlessEndedAsync(string subject, CancellationToken ct)
+    {
+        if (!await endings.EndedAsync(subject, ct))
+        {
+            return subject;
+        }
+        await endings.FinishAsync(subject, ct);
+        return null;
+    }
+
     /// <summary>A new account of nothing yet (a login attaches to it); null when Identity refused it.</summary>
     public async Task<IdentityUser?> CreateAsync()
     {
@@ -334,17 +355,40 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// </summary>
     public async Task<Claimed> ClaimAsync(CodeChannel channel, string address, IdentityUser? registering, CancellationToken ct)
     {
+        // An account ended that still holds the address is finished first, outside the claim, then the claim taken again.
+        for (var tries = 0; ; tries++)
+        {
+            var (claimed, ended) = await ClaimOnceAsync(channel, address, registering, ct);
+            if (ended is null)
+            {
+                return claimed!;
+            }
+            if (tries > 0)
+            {
+                return new(ClaimOutcome.Refused);
+            }
+            await endings.FinishAsync(ended, ct);
+        }
+    }
+
+    private async Task<(Claimed? Claimed, string? Ended)> ClaimOnceAsync(CodeChannel channel, string address, IdentityUser? registering, CancellationToken ct)
+    {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var claim = await AddressClaim.TakeAsync((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)transaction.GetDbTransaction(),
             users.KeyNormalizer, channel, address, ct);
         if (await claim.HolderAsync(registering?.Id, ct) is { } holder)
         {
-            return await users.FindByIdAsync(holder) is { } held ? new(ClaimOutcome.Held, held) : new(ClaimOutcome.Refused);
+            // Ended, or gone as it was read (its finisher ran meanwhile): finished, then claimed again.
+            if (await claim.EndedAsync(holder, ct) || await users.FindByIdAsync(holder) is not { } held)
+            {
+                return (null, holder);
+            }
+            return (new(ClaimOutcome.Held, held), null);
         }
         // Read under the address's claim, so the account it would make and the invitation it's made for are judged together.
         if (!await invited.AdmitsAsync(address, ct))
         {
-            return new(ClaimOutcome.Uninvited);
+            return (new(ClaimOutcome.Uninvited), null);
         }
         var user = registering;
         if (user is null)
@@ -357,17 +401,17 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             if (!(registering is null ? await users.CreateAsync(user) : await users.UpdateAsync(user)).Succeeded)
             {
-                return new(ClaimOutcome.Refused);
+                return (new(ClaimOutcome.Refused), null);
             }
         }
         catch (DbUpdateException e) when (AddressClaim.Conflicted(e))
         {
             await transaction.RollbackAsync(ct);
             db.Entry(user).State = EntityState.Detached;
-            return await HolderAsync(channel, address, ct) is { } winner ? new(ClaimOutcome.Held, winner) : new(ClaimOutcome.Refused);
+            return (await HolderAsync(channel, address, ct) is { } winner ? new(ClaimOutcome.Held, winner) : new(ClaimOutcome.Refused), null);
         }
         await transaction.CommitAsync(ct);
-        return new(ClaimOutcome.Made, user);
+        return (new(ClaimOutcome.Made, user), null);
     }
 
     /// <summary>A credential the Passkeys or Logins page takes off an account.</summary>
@@ -642,13 +686,21 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 internal sealed record PresentedCookie(ClaimsPrincipal Principal, AuthenticationProperties Properties)
 {
     /// <summary>The request's cookie sign-in, as it was presented; null where none succeeded.</summary>
+    /// <remarks>An account ended signs no one in from here, whatever the Host's validation of the cookie let through.</remarks>
     public static async Task<PresentedCookie?> ReadAsync(HttpContext http)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        return cookie is { Succeeded: true, Ticket.AuthenticationScheme: var scheme } && scheme == IdentityConstants.ApplicationScheme
-            && LeveeEvidence.Existing(http)?.CaptureOf(cookie.Properties) is { Kind: EvidenceKind.Browser } presented
-            ? new(presented.Claims(), new AuthenticationProperties(presented.Items()))
-            : null;
+        if (cookie is not { Succeeded: true, Ticket.AuthenticationScheme: var scheme } || scheme != IdentityConstants.ApplicationScheme
+            || LeveeEvidence.Existing(http)?.CaptureOf(cookie.Properties) is not { Kind: EvidenceKind.Browser } presented)
+        {
+            return null;
+        }
+        var read = new PresentedCookie(presented.Claims(), new AuthenticationProperties(presented.Items()));
+        var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
+        return !Accounts.IsGuest(read.Properties) && read.Principal.FindFirst(userId)?.Value is { Length: > 0 } subject
+            && await http.RequestServices.GetRequiredService<AccountEndings>().EndedAsync(subject, http.RequestAborted)
+            ? null
+            : read;
     }
 
     /// <summary>The account the request's cookie names, as it presented it; null where none is signed in.</summary>

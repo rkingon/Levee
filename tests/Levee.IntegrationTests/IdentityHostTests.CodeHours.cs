@@ -256,8 +256,8 @@ public sealed partial class IdentityHostTests
         var unmigrated = await DatabaseAsync();
         // As the store is where the Tool stopped one migration short: its tables there, the last one's column not.
         await OwnerAsync(unmigrated, """
-            alter table identity.levee_sign_in_codes drop column reference;
-            delete from identity.levee_identity_users_migrations where "MigrationId" = '20261231000000_VendorCodes';
+            drop table identity.levee_account_endings;
+            delete from identity.levee_identity_users_migrations where "MigrationId" = '20270101000000_AccountEndings';
             """);
         var newer = await DatabaseAsync();
         // A later release's: more than this one knows of, what it needs still there.
@@ -271,7 +271,7 @@ public sealed partial class IdentityHostTests
         await using var started = await HostAsync(newer);
         var unreached = await Record.ExceptionAsync(() => HostAsync(newer, settings: new Dictionary<string, string?> { ["Postgres:Logins:identity:Password"] = "wrong" }));
 
-        Assert.Contains("20261231000000_VendorCodes", (refused as InvalidOperationException)?.Message, StringComparison.Ordinal);
+        Assert.Contains("20270101000000_AccountEndings", (refused as InvalidOperationException)?.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: run the Tool", refused!.Message, StringComparison.Ordinal);
         Assert.Contains("Sign-in's store couldn't be checked", (unreached as InvalidOperationException)?.Message, StringComparison.Ordinal);
     }

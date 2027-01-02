@@ -51,6 +51,8 @@ Levee.StartupCheck.StartupCheck(string, string)
 [Levee.EntityFrameworkCore]
 Levee.EntityFrameworkCore.ISchemaModule
 Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.IdentitySchema
+Levee.EntityFrameworkCore.IdentitySchema.Name
 Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)

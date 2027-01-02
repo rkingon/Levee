@@ -308,7 +308,7 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
 /// across the send and no window past which it can't be told.
 /// </summary>
 internal sealed partial class GuestMoves(GuestMoveStore store, SignInMethods methods, Dispatcher dispatcher, UserManager<IdentityUser> users,
-    IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, ILogger<GuestMoves> log)
+    IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, AccountEndings endings, ILogger<GuestMoves> log)
 {
     /// <summary>The claim a move's operation commits under.</summary>
     public static string Once(string move) => "guest-move:" + move;
@@ -361,11 +361,14 @@ internal sealed partial class GuestMoves(GuestMoveStore store, SignInMethods met
         }
     }
 
-    // The operation sent, or, where it can't be (its promoter withdrawn, or another than the one the move began under), its
-    // claim read and burned unless committed; a refusal that won't pass burns it too. Absent answers a failure that may.
+    // The operation sent, or, where it can't be (its promoter withdrawn, or another than the one the move began under, or its
+    // member's account ended), its claim read and burned unless committed; a refusal that won't pass burns it too. Absent answers
+    // a failure that may.
     private async Task<SentOnceState> SendAsync(GuestMove move, string once, CancellationToken ct)
     {
-        var operation = methods.Guest is { } promoter && promoter.Operation.FullName == move.Promoter ? Made(promoter, move) : null;
+        var operation = methods.Guest is { } promoter && promoter.Operation.FullName == move.Promoter && !await endings.EndedAsync(move.Member, ct)
+            ? Made(promoter, move)
+            : null;
         if (operation is null)
         {
             return await dispatcher.SentOnceStateAsync(SignInCaller.Principal, move.Guest, once, ct) switch
