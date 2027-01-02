@@ -140,6 +140,9 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<SignInDecisions>();
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
+        services.AddScoped<AccountEndings>();
+        services.AddScoped<IProviderEndings>(sp => sp.GetRequiredService<AccountEndings>());
+        services.TryAddScoped<IEndedPartitions, TombstoneEndedPartitions>();
         // Staff approve the destructive calls their callers ask for here, where they sign in.
         services.AddScoped<IApprovals, StaffApprovals>();
         services.TryAddSingleton<StaffApprovalUnit>();
@@ -356,6 +359,14 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     {
                         return;
                     }
+                    // An account ended signs no one in, from its ending's commit; after its finisher, the stamp finds no account either.
+                    var userId = context.HttpContext.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
+                    if (context.Principal?.FindFirst(userId)?.Value is { Length: > 0 } person
+                        && await context.HttpContext.RequestServices.GetRequiredService<AccountEndings>().EndedAsync(person, context.HttpContext.RequestAborted))
+                    {
+                        context.RejectPrincipal();
+                        return;
+                    }
                     await StampAsync(context);
                 };
             });
@@ -518,7 +529,8 @@ internal static class Stores
 /// <c>lockoutOnFailure: false</c>, which would leave a password open to guessing.
 /// </summary>
 internal sealed class LockingSignInManager(UserManager<IdentityUser> users, IHttpContextAccessor http, IUserClaimsPrincipalFactory<IdentityUser> claims,
-    IOptions<IdentityOptions> options, ILogger<SignInManager<IdentityUser>> logger, IAuthenticationSchemeProvider schemes, IUserConfirmation<IdentityUser> confirmation)
+    IOptions<IdentityOptions> options, ILogger<SignInManager<IdentityUser>> logger, IAuthenticationSchemeProvider schemes, IUserConfirmation<IdentityUser> confirmation,
+    AccountEndings endings)
     : SignInManager<IdentityUser>(users, http, claims, options, logger, schemes, confirmation)
 {
     public override Task<SignInResult> PasswordSignInAsync(IdentityUser user, string password, bool isPersistent, bool lockoutOnFailure) =>
@@ -526,6 +538,10 @@ internal sealed class LockingSignInManager(UserManager<IdentityUser> users, IHtt
 
     public override Task<SignInResult> CheckPasswordSignInAsync(IdentityUser user, string password, bool lockoutOnFailure) =>
         base.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
+
+    /// <summary>An account ended signs in no way at all, from its ending's commit: every way in and every grant asks this.</summary>
+    public override async Task<bool> CanSignInAsync(IdentityUser user) =>
+        !await endings.EndedAsync(user.Id, CancellationToken.None) && await base.CanSignInAsync(user);
 }
 
 /// <summary>

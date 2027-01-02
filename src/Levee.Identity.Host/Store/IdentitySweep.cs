@@ -11,7 +11,8 @@ namespace Levee.Identity;
 /// <summary>
 /// Sign-in's own sweep, every ten minutes on one replica at a time (a session advisory lock on the identity role's
 /// connection), as the identity role: codes past their hour, registrations whose code never came, guests unused past their
-/// lifetime, guests' moves left under way, provisionings not sent, tokens of guests gone, and OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
+/// lifetime, guests' moves left under way, provisionings not sent, tokens of guests gone, accounts ended and not yet finished, and
+/// OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
 /// </summary>
 internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity,
     SignInMethods methods, TimeProvider time, IHostApplicationLifetime lifetime, SweepTurns turns, HeldConnections held, ILogger<IdentitySweep> log) : BackgroundService
@@ -103,6 +104,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             await ForgetClientsAsync(scope.ServiceProvider, connection, ct);
             await WebSessions.SweepAsync(connection, now, ct);
             await WebRefreshes.SweepAsync(connection, now, scope.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().RefreshTokenLifetime, ct);
+            await AccountEndings.RetryAsync(connection, now, ct);
             await scope.ServiceProvider.GetRequiredService<SessionEnds>().RetryAsync(ct);
             await scope.ServiceProvider.GetRequiredService<Provisionings>().RetryAsync(ct);
             ct.ThrowIfCancellationRequested();

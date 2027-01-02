@@ -38,7 +38,7 @@ internal sealed class IdentityVerifiedAddresses(UserManager<IdentityUser> users,
 /// Who holds an address confirmed, as sign-in finds the account a code signs into: for the platform's own caller, from an
 /// internal platform operation, never by an address only vouched for.
 /// </summary>
-internal sealed class IdentityAddressHolders(CurrentOperation current, UserManager<IdentityUser> users) : IAddressHolders
+internal sealed class IdentityAddressHolders(CurrentOperation current, UserManager<IdentityUser> users, AccountEndings endings) : IAddressHolders
 {
     public async Task<string?> HolderAsync(string address, CancellationToken ct)
     {
@@ -49,7 +49,7 @@ internal sealed class IdentityAddressHolders(CurrentOperation current, UserManag
             throw new InvalidOperationException(AddressChecks.NotThePlatform.Format(context.Descriptor.Name,
                 context.Descriptor is { Platform: true, Internal: true } ? $"as {context.Principal.GetType().Name}" : "from an operation not declared Platform = true, Internal = true"));
         }
-        return Addresses.Classify(address) is var (channel, held) && await Accounts.HolderAsync(users, channel, held, ct) is { } holder
+        return Addresses.Classify(address) is var (channel, held) && await Accounts.HolderAsync(users, endings, channel, held, ct) is { } holder
             && Accounts.HeldAs(holder, channel, held)
             ? holder.Id
             : null;

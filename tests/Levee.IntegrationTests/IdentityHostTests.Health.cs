@@ -21,7 +21,7 @@ public sealed partial class IdentityHostTests
         await sweep.TurnAsync(Ct);
         Assert.Equal(HealthStatus.Healthy, (await checks.CheckHealthAsync(Ct)).Status);
 
-        await PostgresFixture.ExecuteOnAsync(db.Owner, "revoke delete on identity.levee_sign_in_codes from identity");
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "revoke delete on identity.levee_web_refreshes from identity");
         await sweep.TurnAsync(Ct);
         var failed = await checks.CheckHealthAsync(Ct);
 
@@ -30,7 +30,7 @@ public sealed partial class IdentityHostTests
         Assert.StartsWith("Sign-in's sweep failed at", failed.Entries["Levee: sign-in's sweep"].Description, StringComparison.Ordinal);
         Assert.Equal(HealthStatus.Healthy, failed.Entries["Levee: sign-in's store"].Status);
 
-        await PostgresFixture.ExecuteOnAsync(db.Owner, "grant delete on identity.levee_sign_in_codes to identity");
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "grant delete on identity.levee_web_refreshes to identity");
         await using (var elsewhere = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "identity", Password = "identity" }.ConnectionString))
         {
             await elsewhere.OpenAsync(Ct);
@@ -75,7 +75,6 @@ public sealed partial class IdentityHostTests
     [InlineData("select", "levee_provisionings", "provisioned", "supplied")]
     [InlineData("insert", "levee_provisionings", "provisioned", "supplied")]
     [InlineData("update", "levee_provisionings", "provisioned", "supplied")]
-    [InlineData("select", "levee_sign_in_challenges", "codes", "passwords")]
     [InlineData("insert", "levee_sign_in_challenges", "codes", "passwords")]
     [InlineData("update", "levee_sign_in_challenges", "codes", "passwords")]
     public async Task A_grant_a_declared_sign_in_feature_needs_revoked_fails_readiness_only_where_its_declared(string privilege, string table, string needs, string without)

@@ -15,9 +15,10 @@ internal sealed class IdentityModuleSchema : ModuleSchema
 
     /// <summary>
     /// The module's schema's version: raised whenever its install makes something an earlier one didn't. 4 asks whether a grant
-    /// would match an address without matching it (<c>levee_staff_admits</c>).
+    /// would match an address without matching it (<c>levee_staff_admits</c>); 5 ends a person's account
+    /// (<c>levee_identity_account_end</c>), and matches no staff to one ended.
     /// </summary>
-    public const int Version = 4;
+    public const int Version = 5;
 
     /// <summary>The platform's grants of staff standing (<see cref="IStaff"/>), each an address or a domain.</summary>
     internal const string StaffTable = "levee_staff";
@@ -34,10 +35,99 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     /// <summary>The connections staff made through a client, each as it was granted, and whether it's ended (3).</summary>
     internal const string ConnectionTable = "levee_staff_connection";
 
-    public override string Install(string schema) => Staff(schema) + Approvals(schema) + Connections(schema);
+    /// <summary>The store's table each account ended is kept in, written by <see cref="EndFunction"/> alone in the app's transaction.</summary>
+    internal const string EndingsTable = IdentitySchema.Name + ".levee_account_endings";
+
+    /// <summary>The store's table of the provider's fresh proofs that it reaches the store the app's transaction does.</summary>
+    internal const string ProofsTable = IdentitySchema.Name + ".levee_store_proofs";
+
+    /// <summary>How long a proof the provider wrote is good for: it's made for the one ending that spends it at once.</summary>
+    internal static readonly TimeSpan ProofLifetime = TimeSpan.FromMinutes(5);
+
+    /// <summary>The SQLSTATE an ending refuses with, changing nothing: the store isn't the provider's, is older, or holds no such account.</summary>
+    internal const string EndRefused = "55000";
+
+    /// <summary>Which refusal an ending's <see cref="EndRefused"/> is, as its HINT names it, so each is told its own fix.</summary>
+    internal static class EndHint
+    {
+        public const string StoreOlder = "store-older";
+
+        public const string Unproved = "unproved";
+
+        public const string NoAccount = "no-account";
+    }
+
+    internal static string EndFunction(string schema) => $"{schema}.levee_identity_account_end(text, uuid)";
+
+    public override string Install(string schema) => Staff(schema) + Approvals(schema) + Connections(schema) + Endings(schema);
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
-        [.. StaffFunctions(schema).Concat(ApprovalFunctions(schema)).Concat(ConnectionFunctions(schema)).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+        [.. StaffFunctions(schema).Concat(ApprovalFunctions(schema)).Concat(ConnectionFunctions(schema)).Append(EndFunction(schema))
+            .Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+
+    /// <summary>
+    /// A person's account ended in the app's transaction, by the person's own call (5): recorded in the identity provider's store,
+    /// which every entry point reads from the commit on, and their standing as staff ended with it. Only where the provider's
+    /// proof, a nonce it wrote on its own connection moments before, is found in the store this transaction reaches, spent as
+    /// it's found: a store of the same names elsewhere, or a copy of this one, holds none, and the ending refuses, changing
+    /// nothing. Its body names the store's tables, which Identity's migrations make after this module installs, so it reads them
+    /// only as it runs.
+    /// </summary>
+    private static string Endings(string schema) => $$"""
+            create or replace function {{schema}}.levee_identity_account_end(p_subject text, p_proof uuid) returns void
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if coalesce(p_subject, '') = '' or coalesce(current_setting('levee.subject', true), '') is distinct from p_subject
+                   or {{schema}}.levee_platform() or coalesce(current_setting('levee.system', true), '') = 'on'
+                   or coalesce(current_setting('levee.guest', true), '') <> '' or coalesce(current_setting('levee.caller_scope', true), '') <> ''
+                   or coalesce(current_setting('levee.caller_holder', true), '') <> '' then
+                  raise exception 'An account is ended by its person''s own call' using errcode = '42501';
+                end if;
+                if current_setting('transaction_read_only') = 'on' then
+                  raise exception 'An account is ended in a write' using errcode = '25006';
+                end if;
+                -- The subject's turn, which staff's match takes too: a match waiting on it finds the ending.
+                perform pg_advisory_xact_lock(hashtextextended('levee_account:' || p_subject, 0));
+                if to_regclass('{{ProofsTable}}') is null or to_regclass('{{EndingsTable}}') is null then
+                  raise exception 'The identity provider''s store is older than this release: it keeps no account''s ending' using errcode = '{{EndRefused}}', hint = '{{EndHint.StoreOlder}}';
+                end if;
+                delete from {{ProofsTable}} p where p.nonce = p_proof and p.subject = p_subject
+                  and p.made_at > clock_timestamp() - interval '{{(int)ProofLifetime.TotalMinutes}} minutes';
+                if not found then
+                  raise exception 'The identity provider''s proof isn''t in the store this transaction reaches' using errcode = '{{EndRefused}}', hint = '{{EndHint.Unproved}}';
+                end if;
+                if exists (select from {{EndingsTable}} e where e.subject = p_subject) then
+                  return;
+                end if;
+                -- Kept with the ending, in the forms codes and challenges are stored under, so its finisher erases them even once
+                -- the account's row is gone.
+                insert into {{EndingsTable}} (subject, ended_at, addresses)
+                  select u."Id", clock_timestamp(), array_remove(array[case when u."EmailConfirmed" then lower(u."Email") end,
+                    case when u."PhoneNumberConfirmed" then u."PhoneNumber" end, 'account:' || u."Id"], null)
+                  from identity."AspNetUsers" u where u."Id" = p_subject;
+                if not found then
+                  raise exception 'No account is %', p_subject using errcode = '{{EndRefused}}', hint = '{{EndHint.NoAccount}}';
+                end if;
+                -- Their connections ended first, as every revocation ends one before its authorization, and in the order a spend
+                -- takes its locks: the connection, then the grant.
+                update {{schema}}.{{ConnectionTable}} c set revoked_at = now() where c.subject = p_subject and c.revoked_at is null;
+                -- A domain's grant they're linked to, locked as a revocation locks it: a call spending under it commits first.
+                perform 1 from {{schema}}.{{StaffTable}} s
+                  where exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject) for update of s;
+                -- Revoked, not unbound: unbound, the next account at the address would claim it.
+                update {{schema}}.{{StaffTable}} s set revoked_at = now() where s.subject = p_subject and s.revoked_at is null;
+                delete from {{schema}}.{{StaffLinkTable}} l where l.subject = p_subject;
+              end $$;
+            revoke all on function {{EndFunction(schema)}} from public;
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_runtime()') is not null then
+                execute format('grant execute on function {{EndFunction(schema)}} to %I', {{schema}}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
 
     /// <summary>The functions the runtime role keeps, holds and ends a staff connection through.</summary>
     internal static string[] ConnectionFunctions(string schema) =>
@@ -79,6 +169,9 @@ internal sealed class IdentityModuleSchema : ModuleSchema
               begin
                 if not {{schema}}.levee_staff_reader() then
                   raise exception 'A staff connection is kept by Levee''s staff unit' using errcode = '42501';
+                end if;
+                if {{schema}}.levee_identity_account_ended(p_subject) then
+                  return;
                 end if;
                 insert into {{schema}}.{{ConnectionTable}} (consent, subject, client, grant_id, resource, signed_in, deadline, duration_seconds, refreshes)
                   values (p_consent, p_subject, p_client, p_grant, p_resource, p_signed_in, p_deadline, p_duration, p_refreshes)
@@ -283,7 +376,13 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 perform 1 from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
                   and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
                   for share of s;
-                return found;
+                if not found then
+                  return false;
+                end if;
+                -- Read again once held, in a statement of its own: a link an account's ending removed while this waited on the
+                -- grant's lock isn't seen by the statement that waited (5).
+                return exists (select from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
+                  and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject)));
               end $$;
             -- What every call spending under staff standing (an approval, a credential's receipt) holds the grant by, as its own
             -- caller.
@@ -311,7 +410,12 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 perform 1 from {{schema}}.{{StaffTable}} s where s.revoked_at is null
                   and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
                   order by s.granted_at, s.id limit 1 for share of s;
-                return found;
+                if not found then
+                  return false;
+                end if;
+                -- Read again once held, as levee_staff_held is (5).
+                return exists (select from {{schema}}.{{StaffTable}} s where s.revoked_at is null
+                  and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject)));
               end $$;
             -- Spent by the call as its own caller, in its own transaction: the transaction's subject must be the one it was asked of,
             -- the input the very one (as written, numbers by their exact value), and the staff member's grant held (levee_staff_hold).
@@ -488,6 +592,19 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 return query select s.id, s.address, s.domain, s.granted_by, s.granted_at, s.revoked_at, {{schema}}.levee_staff_subjects(s.id, s.subject)
                   from {{schema}}.{{StaffTable}} s order by s.granted_at, s.id;
               end $$;
+            -- Whether p_subject's account has ended, read in the subject's turn its ending takes, so one waiting on the ending finds
+            -- it (5). No store yet (its migrations come after this module's install), none has.
+            create or replace function {{schema}}.levee_identity_account_ended(p_subject text) returns boolean language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform pg_advisory_xact_lock(hashtextextended('levee_account:' || p_subject, 0));
+                if to_regclass('{{EndingsTable}}') is null then
+                  return false;
+                end if;
+                return exists (select from {{EndingsTable}} e where e.subject = p_subject);
+              end $$;
+            revoke all on function {{schema}}.levee_identity_account_ended(text) from public;
             -- Whether the transaction is Levee's own staff unit: the platform's, as the system subject that matches staff.
             create or replace function {{schema}}.levee_staff_reader() returns boolean language sql stable
               set search_path = {{schema}}, pg_temp
@@ -505,6 +622,9 @@ internal sealed class IdentityModuleSchema : ModuleSchema
               begin
                 if not {{schema}}.levee_staff_reader() or coalesce(p_subject, '') = '' then
                   raise exception 'Staff are matched by Levee''s staff unit' using errcode = '42501';
+                end if;
+                if {{schema}}.levee_identity_account_ended(p_subject) then
+                  return null;
                 end if;
                 update {{schema}}.{{StaffTable}} s set subject = p_subject
                   where s.revoked_at is null and s.subject is null and s.address = any (coalesce(p_addresses, '{}'));

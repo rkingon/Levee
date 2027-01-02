@@ -25,12 +25,16 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
     IOptions<Microsoft.AspNetCore.Identity.IdentityOptions> identityOptions, IServiceProvider services) : IHealthCheck
 {
     // What a sign-in does as it happens: an account and its logins, a token, an authorization, a client's own row, a code
-    // issued and redeemed. A code's DELETE is the sweep's alone, so a sweep that fails on it is its own check's to say.
+    // issued and redeemed; whether its account has ended, and at a sign-up where one ended still holds the address, that
+    // account's rest erased first (AccountFinisher). A web's recorded refreshes are the sweep's alone to delete, so a sweep that
+    // fails on one is its own check's to say.
     private static readonly (string Table, string[] Privileges)[] Always =
     [
-        .. new[] { "AspNetUsers", "AspNetUserLogins", "OpenIddictApplications", "OpenIddictAuthorizations", "OpenIddictTokens" }
+        .. new[] { "AspNetUsers", "AspNetUserLogins", "OpenIddictApplications", "OpenIddictAuthorizations", "OpenIddictTokens", "levee_sign_in_codes" }
             .Select(t => (t, new[] { "SELECT", "INSERT", "UPDATE", "DELETE" })),
-        ("levee_sign_in_codes", ["SELECT", "INSERT", "UPDATE"]),
+        ("levee_account_endings", ["SELECT", "UPDATE"]),
+        ("levee_store_proofs", ["INSERT"]),
+        .. new[] { "levee_sign_in_challenges", "levee_consent_requests", "levee_staff_choices" }.Select(t => (t, new[] { "SELECT", "DELETE" })),
     ];
 
     // Read for every external login, whose name a supplied provider may hold; added to by a supplied one's first.
