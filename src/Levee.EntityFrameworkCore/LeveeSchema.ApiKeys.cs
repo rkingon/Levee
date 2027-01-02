@@ -98,6 +98,8 @@ public static partial class LeveeSchema
                 if not {{schema}}.levee_api_key_reach(p_holder) then
                   raise exception 'An API key for a holder is issued by that holder, or by an operation reaching every holder' using errcode = '42501';
                 end if;
+                -- Held by the write since it opened: after its own EndAsync, the ending refuses it.
+                {{PartitionFenced(schema, "v_scope")}}
                 perform {{schema}}.levee_credential_turn();
                 -- Under the app's issued lead alone, held until this commits so the owner's change of the leads waits for it.
                 perform from {{schema}}.{{CredentialLeadTable}} l where l.kind = '{{Levee.CredentialLeads.ApiKey}}' and l.issued and l.lead = p_lead for share;

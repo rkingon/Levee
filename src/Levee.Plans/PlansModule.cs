@@ -4,7 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-[assembly: Levee.LeveeModule(typeof(Levee.Plans.PlansModule), "plans", 1, Provides = [typeof(Levee.IPlans)])]
+[assembly: Levee.LeveeModule(typeof(Levee.Plans.PlansModule), "plans", Levee.Plans.PlansSchema.Version, Provides = [typeof(Levee.IPlans)])]
 
 namespace Levee.Plans;
 

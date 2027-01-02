@@ -386,7 +386,7 @@ public sealed class PlansTests
             """, owner);
         Assert.Equal(6L, (long)(await policies.ExecuteScalarAsync(Ct))!);
         await using var version = new NpgsqlCommand("select version from public.levee_module where name = 'plans'", owner);
-        Assert.Equal(1, (int)(await version.ExecuteScalarAsync(Ct))!);
+        Assert.Equal(PlansSchema.Version, (int)(await version.ExecuteScalarAsync(Ct))!);
     }
 
     private static async Task<long> OwnerCountAsync(LeveePostgres postgres, string tenant)
@@ -399,5 +399,145 @@ public sealed class PlansTests
               + (select count(*) from public.levee_tenant_settings where partition = $1)
             """, owner) { Parameters = { new() { Value = tenant } } };
         return (long)(await count.ExecuteScalarAsync(Ct))!;
+    }
+
+    /// <summary>
+    /// A tenant closed by its own write: its plan, flags and settings go with it, another tenant's stay, and the platform sets
+    /// nothing for it after.
+    /// </summary>
+    [Fact]
+    public async Task An_ended_partitions_plan_flags_and_settings_go_with_it_and_the_platform_sets_none_after()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var (tenant, other) = (Tenant(), Tenant());
+        foreach (var partition in new[] { tenant, other })
+        {
+            await Send(host, new SetPlan(partition, "team"), Operator);
+            await Send(host, new SetFlag(partition, "search.beta", true), Operator);
+            await Send(host, new SetBranding(partition, new Branding("#ff0000")), Operator);
+        }
+
+        var closed = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));
+        var planAfter = await Send(host, new SetPlan(tenant, "pro"), Operator);
+        var flagAfter = await Send(host, new SetFlag(tenant, "search.beta", null), Operator);
+        var brandingAfter = await Send(host, new SetBranding(tenant, new Branding()), Operator);
+
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
+        Assert.Equal(3L, await OwnerCountAsync(postgres, other));
+        Assert.All(new[] { planAfter.Error?.Code, flagAfter.Error?.Code, brandingAfter.Error?.Code }, code => Assert.Equal(LeveeErrors.PartitionEnded, code));
+    }
+
+    /// <summary>
+    /// The platform's write of a tenant's plan against the tenant's ending, as the runtime role, in each order: holding the tenant
+    /// first, it commits and the ending removes what it set; begun while the ending holds it, it waits and is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_plan_set_racing_the_ending_commits_first_and_is_removed_or_waits_and_is_refused(bool endFirst)
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var tenant = Tenant();
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct);
+        async Task RunAsync(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        if (endFirst)
+        {
+            await RunAsync($"""
+                select set_config('levee.scope', '{tenant}', true), set_config('levee.subject', 'ada', true), set_config('levee.ends', 'on', true),
+                  levee_partition_fence('{tenant}', 'exclusive');
+                select o_refused from levee_partition_end();
+                """);
+            var setting = Task.Run(() => Send(host, new SetPlan(tenant, "pro"), Operator), Ct);
+            await WaitingAsync(postgres, "advisory");
+            await RunAsync("select count(*) from levee_partition_end_finish()");
+            await transaction.CommitAsync(Ct);
+
+            Assert.Equal(LeveeErrors.PartitionEnded, (await setting).Error?.Code);
+        }
+        else
+        {
+            await RunAsync($"""
+                select set_config('levee.platform', 'on', true), levee_tenant_plan_fence('{tenant}');
+                insert into levee_tenant_plan values ('{tenant}', 'pro');
+                """);
+            var closing = Task.Run(() => Send(host, new CloseTenant(tenant), new Member("ada", tenant)), Ct);
+            await WaitingAsync(postgres, "PgSleep");
+            await transaction.CommitAsync(Ct);
+
+            Assert.True((await closing).IsSuccess, (await closing).Error?.Message);
+        }
+        Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
+    }
+
+    /// <summary>A row of the app's referencing the tenant's plan holds its ending, naming it, rather than be cascaded into.</summary>
+    [Fact]
+    public async Task A_row_referencing_the_tenants_plan_holds_its_ending_and_is_never_cascaded_into()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var tenant = Tenant();
+        var table = $"plan_refs_{Guid.NewGuid():N}";
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+        await postgres.ExecuteAsync($"""
+            create table {table} (id uuid primary key, plan_of text not null references levee_tenant_plan (partition) on delete cascade);
+            insert into {table} values (gen_random_uuid(), '{tenant}');
+            """, Ct);
+
+        var closed = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));
+
+        Assert.Equal(LeveeErrors.PartitionHeld, closed.Error?.Code);
+        Assert.StartsWith($"The partition {tenant} has rows in {table} that reference its rows in Levee's levee_tenant_plan, so nothing was ended. Fix: ", closed.Error?.Message,
+            StringComparison.Ordinal);
+        Assert.Equal(1L, await OwnerCountAsync(postgres, tenant));
+    }
+
+    /// <summary>
+    /// The module installed from before its part of an ending (its function gone, its version set back): the tenant's ending is
+    /// refused, its rows kept; installed again with the runtime role's grants, it's ended with them.
+    /// </summary>
+    [Fact]
+    public async Task Installed_from_before_its_part_of_an_ending_the_module_refuses_it_until_its_installed_again()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var tenant = Tenant();
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+        await postgres.ExecuteAsync("drop function levee_partition_end_plans(text); update levee_module set version = 1 where name = 'plans';", Ct);
+
+        var refused = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));
+        var refusedLeft = await OwnerCountAsync(postgres, tenant);
+        await postgres.ExecuteAsync(LeveeSchema.Modules(LeveeComposition.Modules) + "\n" + LeveeSchema.Grants("app"), Ct);
+        var closed = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));
+
+        Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
+        Assert.Equal(1L, refusedLeft);
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
+    }
+
+    /// <summary>Until a backend of the database waits: on an advisory lock, or polling for one (PgSleep).</summary>
+    private static async Task WaitingAsync(LeveePostgres postgres, string on)
+    {
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var count = new NpgsqlCommand(on == "PgSleep"
+            ? "select count(*) from pg_stat_activity where datname = current_database() and wait_event = 'PgSleep'"
+            : "select count(*) from pg_locks l join pg_database d on d.oid = l.database where d.datname = current_database() and l.locktype = 'advisory' and not l.granted", owner);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((long)(await count.ExecuteScalarAsync(Ct))! == 0)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"Nothing waited ({on}).");
+            await Task.Delay(25, Ct);
+        }
     }
 }

@@ -18,6 +18,10 @@ internal sealed class PostgresInbox(DbContext db) : IInbox
         db.Database.SqlQuery<string>(FormattableStringFactory.Create("select set_config('levee.inbound', {0}, true) as \"Value\"", InboundSchema.OwnInbound))
             .SingleAsync(ct);
 
+    public Task<bool> LiveAsync(InboundBinding binding, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_inbound_binding_live({{0}}, {{1}}) as \"Value\"",
+            Text(binding.Scope), Text(binding.Partition))).SingleAsync(ct);
+
     public async Task<(Guid Id, bool Duplicate, bool Reopened)> AcceptAsync(string jobs, Guid id, string source, InboundBinding binding, string keyKind, string key,
         string connection, string subject, string payload, string queue, int maxAttempts, CancellationToken ct)
     {
