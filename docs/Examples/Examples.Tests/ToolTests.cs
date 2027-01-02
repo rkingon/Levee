@@ -120,7 +120,7 @@ public sealed class ToolTests
         Assert.Equal(1L, readOn);
         Assert.Equal(1, settled);
         Assert.Equal((before.App + ",20261213120000_CredentialLeads,20261214120000_LeveeModules,20261214130000_ConsentAttempts,20261216000000_ReadOncePolicies,20261223000000_AgentDriveConnections,20261230061248_Customers",
-            before.Identity + ",20261216000000_WebSessions,20261217000000_GuestMoves,20261218000000_ClientHeld,20261219000000_SignInChallenges,20261220000000_ChallengeLifecycle,20261228000000_StaffChoices,20261231000000_VendorCodes", before.Server), upgraded);
+            before.Identity + ",20261216000000_WebSessions,20261217000000_GuestMoves,20261218000000_ClientHeld,20261219000000_SignInChallenges,20261220000000_ChallengeLifecycle,20261228000000_StaffChoices,20261231000000_VendorCodes,20270101000000_AccountEndings", before.Server), upgraded);
         Assert.Equal(upgraded, await HistoriesAsync(owner));
         Assert.Equal(1L, await NotesAsync(app));
         // A link's key and a native app's proof 0.14 kept on a guest are gone with them.

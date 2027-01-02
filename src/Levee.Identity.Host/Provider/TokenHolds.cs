@@ -23,6 +23,12 @@ internal sealed record HeldToken(string? Subject, bool Guest, string? Registered
     /// </summary>
     public int? Generation { get; init; } = 0;
 
+    /// <summary>Whether it's an account's (a person's, staff's, a guest's, a delegate's): every token but a client's own.</summary>
+    public bool Account { get; init; }
+
+    /// <summary>The partition its scope is in, where it's bound to one (a scope's client, a member's delegate, a guest).</summary>
+    public string? Partition { get; init; }
+
     public static HeldToken Of(ClaimsPrincipal token) => new(
         token.GetClaim(Claims.Subject),
         token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest),
@@ -38,10 +44,13 @@ internal sealed record HeldToken(string? Subject, bool Guest, string? Registered
     {
         Generation = token.GetClaim(ClientText.GenerationClaim) is not { } generation ? 0
             : int.TryParse(generation, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var at) ? at : null,
+        Account = token.GetClaim(Claims.Subject) is { Length: > 0 }
+            && LeveeClaims.Parse(token.GetClaim(LeveeClaims.Caller)) is not (Caller.Client or Caller.Platform or Caller.ParentClient),
+        Partition = token.GetClaim(LeveeClaims.Scope) is { Length: > 0 } scope ? new WorkScope(scope, ReadOnly: true).Partition : null,
     };
 
     /// <summary>Whether anything holds it beyond its signature, so a long-lived response asks again.</summary>
-    public bool Held => Guest || Delegate || Registered is not null || Staff || Session is not null;
+    public bool Held => Guest || Delegate || Registered is not null || Staff || Session is not null || Account || Partition is not null;
 
     // A staff delegate's connection as any of its tokens names it: an access token's resource is its audience, a code's or a
     // refresh token's the resource it was issued for.
@@ -53,20 +62,58 @@ internal sealed record HeldToken(string? Subject, bool Guest, string? Registered
 }
 
 /// <summary>
-/// What a token Levee issued is held to: a guest's, that it's still a guest; a registered client's, that its row is live; one
-/// of a provider sign-in (<c>sid</c>), that it hasn't ended; a staff token under the platform's grant, that the grant is live;
-/// a staff delegate's, its grant and its connection. One answer for every place a token is used (a request, a stream's
-/// recheck, introspection, a code's or refresh token's redemption), so no place holds a token to less than another.
+/// What a token Levee issued is held to: an account's, that the account hasn't ended; one bound to a partition, that the
+/// partition hasn't; a guest's, that it's still a guest; a registered client's, that its row is live; one of a provider sign-in
+/// (<c>sid</c>), that it hasn't ended; a staff token under the platform's grant, that the grant is live; a staff delegate's, its
+/// grant and its connection. One answer for every place a token is used (a request, a stream's recheck, introspection, a code's
+/// or refresh token's redemption), so no place holds a token to less than another.
 /// </summary>
-internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions, IServiceProvider services)
+internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions, AccountEndings accounts,
+    IEndedPartitions partitions, IServiceProvider services)
 {
+    /// <summary>What <see cref="PartitionRefusedAsync"/> answers where the partition's tombstone couldn't be read: refused, for now.</summary>
+    public const string PartitionUnread = "Whether the partition this token is bound to has ended couldn't be read just now; try again.";
+
+    /// <summary>
+    /// Why <paramref name="token"/> no longer holds for the partition it's bound to, or null while it does: a refusal of what the
+    /// token may reach, never of the consent or sign-in it came from, which goes on as a record. A tombstone that couldn't be
+    /// read refuses it too (<see cref="PartitionUnread"/>), never lets it pass.
+    /// </summary>
+    public async Task<string?> PartitionRefusedAsync(HeldToken token, CancellationToken ct)
+    {
+        if (token.Partition is not { } partition)
+        {
+            return null;
+        }
+        try
+        {
+            return await partitions.EndedAsync(partition, ct) ? "The partition this token is bound to has ended." : null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return PartitionUnread;
+        }
+    }
+
     /// <summary>
     /// Why <paramref name="token"/> no longer holds, or null while it does. A guest's while a move of it is under way doesn't,
     /// so nothing it sends lands between its work moving and its tokens ending; with <paramref name="movingHolds"/> it does here,
     /// for a caller that answers it as not yet, never as gone.
     /// </summary>
-    public async Task<string?> RefusedAsync(HeldToken token, CancellationToken ct, bool movingHolds = false)
+    /// <remarks>
+    /// With <paramref name="partition"/> false, a partition ended isn't asked: the token endpoint asks it first, apart, since a
+    /// refusal here ends the grant and a partition's ending leaves the consent as it was.
+    /// </remarks>
+    public async Task<string?> RefusedAsync(HeldToken token, CancellationToken ct, bool movingHolds = false, bool partition = true)
     {
+        if (token.Account && await accounts.EndedAsync(token.Subject!, ct))
+        {
+            return "The account this token was issued to has ended.";
+        }
+        if (partition && await PartitionRefusedAsync(token, ct) is { } partitionEnded)
+        {
+            return partitionEnded;
+        }
         if (token.Guest && (token.Subject is null || await guests.FindAsync(token.Subject, ct) is not { Live: true } guest || guest.Moving && !movingHolds))
         {
             return "The guest this token was issued to isn't a guest any more.";

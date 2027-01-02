@@ -300,9 +300,14 @@ public static partial class IdentityEndpoints
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
+            // A partition ended refuses what the token reaches, and leaves its consent as the member's record.
+            if (await holds.PartitionRefusedAsync(HeldToken.Of(issued), http.RequestAborted) is { } partitionEnded)
+            {
+                return Refused(partitionEnded == TokenHolds.PartitionUnread ? Errors.TemporarilyUnavailable : Errors.InvalidGrant, partitionEnded);
+            }
             // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone. A guest whose
             // move is under way may yet stay the guest: answered below, never ended.
-            if (await holds.RefusedAsync(HeldToken.Of(issued), http.RequestAborted, movingHolds: true) is not null)
+            if (await holds.RefusedAsync(HeldToken.Of(issued), http.RequestAborted, movingHolds: true, partition: false) is not null)
             {
                 return await EndedAsync(accounts, guests, authorizations, tokens, http.RequestServices.GetRequiredService<StaffConnectionEnds>(), issued, http.RequestAborted);
             }
