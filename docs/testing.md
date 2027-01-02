@@ -505,8 +505,8 @@ private static async Task<(HttpStatusCode Status, JsonElement Body)> SendAsync(H
 ```
 <!-- end-snippet -->
 
-The docs' example (`OwnAccountTests`) has the rest: the write sent again after it committed, its token refused (401), and
-the last owner of another tenant refused.
+The docs' example (`OwnAccountTests`) has the rest: a write sent with the person's token once the ending committed, refused
+(401), and the last owner of another tenant refused.
 
 ## What the catalog declares, a test asserts
 
