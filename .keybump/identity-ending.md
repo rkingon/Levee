@@ -8,15 +8,16 @@ bump: minor
   once the provider proves, by a fresh nonce it wrote, that the app's transaction reaches the store it does; a store of
   the same names elsewhere, or a copy, is refused, nothing changed. An address staff grant bound to the person is revoked
   with it (never unbound, so the address's next account claims nothing), a domain grant loses only their link, and staff's
-  match refuses an ended account. The module's schema is version 5.
+  match refuses an ended account, read with the subject held shared. The ending takes the subject polled, never queued,
+  as a partition's fence does (`store.contention` after ten seconds). The module's schema is version 5.
 
 ## Levee.Identity.Host
 - **An account ended is refused everywhere from its ending's commit**: every token of it as it's used (a person's with no
   sign-in of its own included, which now reads whether its account ended), a stream at its next recheck, introspection, a
   code's or refresh token's redemption, a web's recorded refresh answered again, the provider's cookie and every page and
   sign-in it reaches. A client's own token is unaffected. Its finisher erases the rest (its user, authorizations, tokens,
-  consent requests, the codes and verifications sent to its addresses), run again by the provider's sweep until nothing
-  is left, and a sign-up at its address runs it first and is a new account.
+  consent requests, the codes and verifications sent to its addresses), taking the subject polled as the ending does, run
+  again by the provider's sweep until nothing is left, and a sign-up at its address runs it first and is a new account.
 - **A token bound to a partition is held to it** as it's used, at introspection and at its stream's recheck; at the token
   endpoint it's refused without ending the consent it came from.
 - **Sign-in's store gains `identity.levee_account_endings` and `identity.levee_store_proofs`**

@@ -88,8 +88,8 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if current_setting('transaction_read_only') = 'on' then
                   raise exception 'An account is ended in a write' using errcode = '25006';
                 end if;
-                -- The subject's turn, which staff's match takes too: a match waiting on it finds the ending.
-                perform pg_advisory_xact_lock(hashtextextended('levee_account:' || p_subject, 0));
+                -- The subject's turn, polled and never queued (staff's match waiting on it finds the ending).
+                perform {{schema}}.levee_lock_polled('levee_account:' || p_subject, false);
                 if to_regclass('{{ProofsTable}}') is null or to_regclass('{{EndingsTable}}') is null then
                   raise exception 'The identity provider''s store is older than this release: it keeps no account''s ending' using errcode = '{{EndRefused}}', hint = '{{EndHint.StoreOlder}}';
                 end if;
@@ -592,13 +592,13 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 return query select s.id, s.address, s.domain, s.granted_by, s.granted_at, s.revoked_at, {{schema}}.levee_staff_subjects(s.id, s.subject)
                   from {{schema}}.{{StaffTable}} s order by s.granted_at, s.id;
               end $$;
-            -- Whether p_subject's account has ended, read in the subject's turn its ending takes, so one waiting on the ending finds
+            -- Whether p_subject's account has ended, read holding the subject's turn shared, so one waiting on the ending finds
             -- it (5). No store yet (its migrations come after this module's install), none has.
             create or replace function {{schema}}.levee_identity_account_ended(p_subject text) returns boolean language plpgsql volatile
               set search_path = {{schema}}, pg_temp
               as $$
               begin
-                perform pg_advisory_xact_lock(hashtextextended('levee_account:' || p_subject, 0));
+                perform pg_advisory_xact_lock_shared(hashtextextended('levee_account:' || p_subject, 0));
                 if to_regclass('{{EndingsTable}}') is null then
                   return false;
                 end if;
