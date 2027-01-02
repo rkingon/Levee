@@ -303,7 +303,7 @@ public static partial class IdentityEndpoints
             // A partition ended refuses what the token reaches, and leaves its consent as the member's record.
             if (await holds.PartitionRefusedAsync(HeldToken.Of(issued), http.RequestAborted) is { } partitionEnded)
             {
-                return Refused(Errors.InvalidGrant, partitionEnded);
+                return Refused(partitionEnded == TokenHolds.PartitionUnread ? Errors.TemporarilyUnavailable : Errors.InvalidGrant, partitionEnded);
             }
             // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone. A guest whose
             // move is under way may yet stay the guest: answered below, never ended.

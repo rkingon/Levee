@@ -71,12 +71,29 @@ internal sealed record HeldToken(string? Subject, bool Guest, string? Registered
 internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions, AccountEndings accounts,
     IEndedPartitions partitions, IServiceProvider services)
 {
+    /// <summary>What <see cref="PartitionRefusedAsync"/> answers where the partition's tombstone couldn't be read: refused, for now.</summary>
+    public const string PartitionUnread = "Whether the partition this token is bound to has ended couldn't be read just now; try again.";
+
     /// <summary>
     /// Why <paramref name="token"/> no longer holds for the partition it's bound to, or null while it does: a refusal of what the
-    /// token may reach, never of the consent or sign-in it came from, which goes on as a record.
+    /// token may reach, never of the consent or sign-in it came from, which goes on as a record. A tombstone that couldn't be
+    /// read refuses it too (<see cref="PartitionUnread"/>), never lets it pass.
     /// </summary>
-    public async Task<string?> PartitionRefusedAsync(HeldToken token, CancellationToken ct) =>
-        token.Partition is { } partition && await partitions.EndedAsync(partition, ct) ? "The partition this token is bound to has ended." : null;
+    public async Task<string?> PartitionRefusedAsync(HeldToken token, CancellationToken ct)
+    {
+        if (token.Partition is not { } partition)
+        {
+            return null;
+        }
+        try
+        {
+            return await partitions.EndedAsync(partition, ct) ? "The partition this token is bound to has ended." : null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return PartitionUnread;
+        }
+    }
 
     /// <summary>
     /// Why <paramref name="token"/> no longer holds, or null while it does. A guest's while a move of it is under way doesn't,

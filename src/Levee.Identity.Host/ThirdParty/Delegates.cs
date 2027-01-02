@@ -408,10 +408,23 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         }
         if (held is null)
         {
-            // A partition that ended keeps its members' consents as records: refused, never revoked.
-            if (target.Partition is { } partition && await ended.EndedAsync(new WorkScope(partition, ReadOnly: true).Partition!, ct))
+            // A partition that ended keeps its members' consents as records: refused, never revoked; nor revoked where whether it
+            // ended couldn't be read.
+            if (target.Partition is { } partition)
             {
-                return IdentityEndpoints.Refused(Errors.InvalidGrant, "The partition this token is bound to has ended.");
+                bool partitionEnded;
+                try
+                {
+                    partitionEnded = await ended.EndedAsync(new WorkScope(partition, ReadOnly: true).Partition!, ct);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    return IdentityEndpoints.Refused(Errors.TemporarilyUnavailable, TokenHolds.PartitionUnread);
+                }
+                if (partitionEnded)
+                {
+                    return IdentityEndpoints.Refused(Errors.InvalidGrant, "The partition this token is bound to has ended.");
+                }
             }
             // No longer a member there: the consent goes, and every token issued under it.
             await RevokeAsync(consented, ct);

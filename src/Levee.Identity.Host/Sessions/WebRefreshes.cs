@@ -125,9 +125,11 @@ internal static class WebRefreshes
                         context.Reject(Errors.InvalidGrant, "The account this token was issued to has ended.");
                         return;
                     }
-                    if (answer.Remove(PartitionKept, out var partition) && await services.GetRequiredService<IEndedPartitions>().EndedAsync(partition, ct))
+                    if (answer.Remove(PartitionKept, out var partition)
+                        && await services.GetRequiredService<TokenHolds>().PartitionRefusedAsync(new HeldToken(subject, false, null, null, false, null, false, null, null, null)
+                            { Partition = partition }, ct) is { } partitionEnded)
                     {
-                        context.Reject(Errors.InvalidGrant, "The partition this token is bound to has ended.");
+                        context.Reject(partitionEnded == TokenHolds.PartitionUnread ? Errors.TemporarilyUnavailable : Errors.InvalidGrant, partitionEnded);
                         return;
                     }
                     context.Transaction.SetProperty(Recorded, new RecordedAnswer(answer, recorded.Issued, recorded.Expires));

@@ -142,7 +142,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<TokenHolds>();
         services.AddScoped<AccountEndings>();
         services.AddScoped<IProviderEndings>(sp => sp.GetRequiredService<AccountEndings>());
-        services.TryAddSingleton<IEndedPartitions, NoEndedPartitions>();
+        services.TryAddScoped<IEndedPartitions, TombstoneEndedPartitions>();
         // Staff approve the destructive calls their callers ask for here, where they sign in.
         services.AddScoped<IApprovals, StaffApprovals>();
         services.TryAddSingleton<StaffApprovalUnit>();
