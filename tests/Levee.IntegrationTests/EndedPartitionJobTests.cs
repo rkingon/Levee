@@ -47,21 +47,6 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
         return builder.Build();
     }
 
-    /// <summary>
-    /// Each module keeping a partition's rows ends them through a function of its own; one installed from before its release
-    /// refuses every ending, so a stand-in is made where it's missing, never over the module's own.
-    /// </summary>
-    internal static string StandIns { get; } = string.Concat(LeveeSchema.EndingModules.Select(m => $$"""
-        do $stand_in$ begin
-          if to_regprocedure('public.levee_partition_end_{{m.Module}}(text)') is null then
-            execute 'create function public.levee_partition_end_{{m.Module}}(p_partition text) returns void language plpgsql security definer set search_path = public, pg_temp as $f$ begin perform 1; end $f$';
-            execute 'revoke all on function public.levee_partition_end_{{m.Module}}(text) from public';
-          end if;
-        end $stand_in$;
-
-        """));
-
-    private Task StandInsAsync() => postgres.ExecuteAsync(StandIns);
 
     private static (string Tenant, Member Member) NewTenant(string who = "ada")
     {
@@ -79,7 +64,6 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
 
     private async Task CloseAsync(IHost host, string tenant, Principal by)
     {
-        await StandInsAsync();
         var closed = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CloseEndedTenant(tenant), by, Ct);
         Assert.True(closed.IsSuccess, closed.Error?.Message);
         Assert.Equal(1L, await postgres.CountAsync("select count(*) from levee_partition_ended where partition = $1", tenant));
@@ -479,7 +463,6 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
         {
             queued = [await EnqueueAsync(enqueuer, ada, tenant, job, EndedKind.Job), await EnqueueAsync(enqueuer, ada, tenant, process, EndedKind.Process)];
         }
-        await StandInsAsync();
         var closing = host.Services.GetRequiredService<Dispatcher>().SendAsync(new CloseEndedTenant(tenant, gate, Fails: true), ada, Ct);
         await EndedRuns.Gate(gate).Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
