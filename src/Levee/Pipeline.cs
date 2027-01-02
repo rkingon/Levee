@@ -520,10 +520,10 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     internal bool Consenting { get; init; }
 
     /// <summary>
-    /// Its write ends its partition (<see cref="OperationAttribute.EndsPartition"/>): its unit of work holds the partition from
-    /// every other write as it opens.
+    /// The operation whose write ends its partition (<see cref="OperationAttribute.EndsPartition"/>): its unit of work holds the
+    /// partition from every other write as it opens.
     /// </summary>
-    internal bool EndsPartition { get; init; }
+    internal string? Ending { get; init; }
 
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;

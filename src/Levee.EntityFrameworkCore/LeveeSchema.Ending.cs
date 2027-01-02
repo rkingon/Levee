@@ -48,6 +48,7 @@ public static partial class LeveeSchema
     internal static string[] EndingFunctions(string schema) =>
     [
         $"{schema}.levee_partition_fence(text, text)", $"{schema}.levee_partition_end()", $"{schema}.levee_partition_end_finish()",
+        $"{schema}.levee_partition_fenced(text, text)",
     ];
 
     /// <summary>
@@ -87,42 +88,8 @@ public static partial class LeveeSchema
                     and l.database = (select d.oid from pg_catalog.pg_database d where d.datname = current_database())
                     and l.classid = ((v_key >> 32) & 4294967295)::oid and l.objid = (v_key & 4294967295)::oid);
               end $$;
-            -- The partition p_key is in, held as p_mode says, then refused where it was ended, read in a statement of its own: at
-            -- read committed what committed while it waited, at repeatable read the transaction's own snapshot. 'read': no lock,
-            -- a read's. 'shared': a write's. 'exclusive': the write that ends it, polled and never queued, so no shared request
-            -- beside a holder ever waits behind it; then the mapping's lock, shared, before any pin holds the mapping's row.
-            create or replace function {{schema}}.levee_partition_fence(p_key text, p_mode text) returns void language plpgsql volatile security definer
-              set search_path = {{schema}}, pg_temp
-              as $$
-              declare v_partition text := split_part(coalesce(p_key, ''), '{{WorkScope.PartitionSeparator}}', 1);
-              declare v_until timestamptz;
-              declare v_wait double precision := 0.005;
-              begin
-                if v_partition = '' then
-                  return;
-                end if;
-                if p_mode = 'exclusive' then
-                  if current_setting('transaction_read_only') = 'on' then
-                    raise exception 'A partition is ended in a write' using errcode = '25006';
-                  end if;
-                  v_until := clock_timestamp() + interval '{{EndingFenceWait}} seconds';
-                  while not pg_try_advisory_xact_lock(hashtextextended('{{PartitionEndedTable}}:' || v_partition, 0)) loop
-                    if clock_timestamp() >= v_until then
-                      raise exception 'The partition %''s writes kept its ending waiting', v_partition using errcode = '55P03';
-                    end if;
-                    perform pg_sleep(v_wait);
-                    v_wait := least(v_wait * 2, 0.1);
-                  end loop;
-                  perform pg_advisory_xact_lock_shared(hashtextextended('{{ScopeParentTable}}:' || v_partition, 0));
-                elsif p_mode = 'shared' then
-                  perform pg_advisory_xact_lock_shared(hashtextextended('{{PartitionEndedTable}}:' || v_partition, 0));
-                elsif p_mode is distinct from 'read' then
-                  raise exception 'A partition is fenced to read, shared or exclusive' using errcode = '22023';
-                end if;
-                if exists (select 1 from {{schema}}.{{PartitionEndedTable}} e where e.partition = v_partition) then
-                  raise exception 'The partition % was ended', v_partition using errcode = '{{PartitionEndedState}}';
-                end if;
-              end $$;
+            {{Fence(schema, answering: false)}}
+            {{Fence(schema, answering: true)}}
             -- What a writer of the partition p_key is in takes, beside its caller's transaction (levee.beside_of, the caller's
             -- backend): where that caller holds the partition exclusively, it's the ending, whose own work goes on until its
             -- EndAsync (a token to disconnect a connection at its vendor) and none after; otherwise the fence shared, then the
@@ -537,6 +504,56 @@ public static partial class LeveeSchema
             """;
 
     /// <summary>
+    /// The partition p_key is in, held as p_mode says, then looked up in the tombstone in a statement of its own: at read
+    /// committed what committed while it waited, at repeatable read the transaction's own snapshot. 'read': no lock, a read's.
+    /// 'shared': a write's. 'exclusive': the write that ends it, polled and never queued, so no shared request beside a holder
+    /// ever waits behind it; then the mapping's lock, shared, before any pin holds the mapping's row. <c>levee_partition_fence</c>
+    /// raises an ended one (the functions that write into a partition); <c>levee_partition_fenced</c> answers whether it was
+    /// ended, for the opening batch, whose refusal is then no failed statement. Each whole on its own, so a schema with the
+    /// first alone (upgraded by a prerelease of 0.37.0) still refuses an ended partition.
+    /// </summary>
+    private static string Fence(string schema, bool answering)
+    {
+        var ended = $"select 1 from {schema}.{PartitionEndedTable} e where e.partition = v_partition";
+        var refused = answering
+            ? $"return exists ({ended});"
+            : $"if exists ({ended}) then raise exception 'The partition % was ended', v_partition using errcode = '{PartitionEndedState}'; end if;";
+        return $$"""
+        create or replace function {{schema}}.levee_partition_{{(answering ? "fenced" : "fence")}}(p_key text, p_mode text) returns {{(answering ? "boolean" : "void")}}
+          language plpgsql volatile security definer
+          set search_path = {{schema}}, pg_temp
+          as $$
+          declare v_partition text := split_part(coalesce(p_key, ''), '{{WorkScope.PartitionSeparator}}', 1);
+          declare v_until timestamptz;
+          declare v_wait double precision := 0.005;
+          begin
+            if v_partition = '' then
+              return{{(answering ? " false" : "")}};
+            end if;
+            if p_mode = 'exclusive' then
+              if current_setting('transaction_read_only') = 'on' then
+                raise exception 'A partition is ended in a write' using errcode = '25006';
+              end if;
+              v_until := clock_timestamp() + interval '{{EndingFenceWait}} seconds';
+              while not pg_try_advisory_xact_lock(hashtextextended('{{PartitionEndedTable}}:' || v_partition, 0)) loop
+                if clock_timestamp() >= v_until then
+                  raise exception 'The partition %''s writes kept its ending waiting', v_partition using errcode = '55P03';
+                end if;
+                perform pg_sleep(v_wait);
+                v_wait := least(v_wait * 2, 0.1);
+              end loop;
+              perform pg_advisory_xact_lock_shared(hashtextextended('{{ScopeParentTable}}:' || v_partition, 0));
+            elsif p_mode = 'shared' then
+              perform pg_advisory_xact_lock_shared(hashtextextended('{{PartitionEndedTable}}:' || v_partition, 0));
+            elsif p_mode is distinct from 'read' then
+              raise exception 'A partition is fenced to read, shared or exclusive' using errcode = '22023';
+            end if;
+            {{refused}}
+          end $$;
+        """;
+    }
+
+    /// <summary>
     /// Whether a partition below <paramref name="relation"/> is one the discovery names: its own declaration, by its own column,
     /// decides its rows, so none go through its partitioned table's delete.
     /// </summary>
@@ -596,7 +613,7 @@ public static partial class LeveeSchema
         var escaped = reason.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "''", StringComparison.Ordinal)
             .Replace("$", "\\x24", StringComparison.Ordinal).Replace("\r", "\\r", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal);
-        return Declared(schema, relation, $"'kept', E'{escaped}', {(period.DaysKept is { } days ? $"interval '{days} days'" : "null")}");
+        return Declared(schema, relation, $"'kept', E'{escaped}', {(period.DaysKept is { } days ? $"interval '{days} days'" : "null")}", nameof(KeepAfterEnding), table);
     }
 
     /// <summary>
@@ -609,12 +626,18 @@ public static partial class LeveeSchema
     {
         Identifier(schema, nameof(schema));
         var relation = Relation(table, nameof(table));
-        return Declared(schema, relation, "'removed', null, null");
+        return Declared(schema, relation, "'removed', null, null", nameof(RemoveAtEnding), table);
     }
 
-    // A block, not a select: an idempotent script runs each migration's statements inside PL/pgSQL of its own.
-    private static string Declared(string schema, string relation, string disposition) =>
-        $"do $levee$ begin perform {schema}.levee_partition_disposition_declare('{relation}', {disposition}); end $levee$;";
+    // A block, not a select: an idempotent script runs each migration's statements inside PL/pgSQL of its own. The refusal's Fix
+    // is in its message, not a hint: a failed migration is read by its first line.
+    private static string Declared(string schema, string relation, string disposition, string call, string table)
+    {
+        var refusal = PostgresChecks.DispositionBeforeUpgrade.Format(call, table, schema, schema == "public" ? "" : $"\"{schema}\"");
+        return $"do $levee$ begin if to_regprocedure('{schema}.levee_partition_disposition_declare(text, text, text, interval)') is null then "
+            + $"raise exception using message = '{refusal.Replace("'", "''", StringComparison.Ordinal)}'; end if; "
+            + $"perform {schema}.levee_partition_disposition_declare('{relation}', {disposition}); end $levee$;";
+    }
 }
 
 /// <summary>

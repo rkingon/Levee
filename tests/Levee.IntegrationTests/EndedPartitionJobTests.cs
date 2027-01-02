@@ -495,7 +495,7 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
         var gate = $"outside:{id}";
         var job = await EnqueueAsync(host, ada, tenant, id, EndedKind.ProcessWithDiscard, EndedWork.SwallowsFailures, maxAttempts: 1, gate: gate);
         await EndedRuns.Gate(gate).Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        await postgres.ExecuteAsync("revoke execute on function public.levee_partition_fence(text, text) from app");
+        await postgres.ExecuteAsync("revoke execute on function public.levee_partition_fence(text, text), public.levee_partition_fenced(text, text) from app");
         try
         {
             EndedRuns.Gate(gate).Go.TrySetResult();
@@ -504,7 +504,7 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
         }
         finally
         {
-            await postgres.ExecuteAsync("grant execute on function public.levee_partition_fence(text, text) to app");
+            await postgres.ExecuteAsync("grant execute on function public.levee_partition_fence(text, text), public.levee_partition_fenced(text, text) to app");
         }
         await postgres.ExecuteAsync($"update oxbow_job set scheduled_at = now() where id = {job}");
 
@@ -527,11 +527,14 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
         {
             job = await EnqueueAsync(enqueuer, ada, tenant, id, EndedKind.ProcessWithDiscard, maxAttempts: 1);
         }
-        await postgres.ExecuteAsync("revoke execute on function public.levee_partition_fence(text, text) from app");
+        // Held until the Host has started, whose start refuses a fence it can't run.
+        await postgres.ExecuteAsync($"update oxbow_job set scheduled_at = now() + interval '1 hour' where id = {job}");
+        using var host = Build();
+        await host.StartAsync(Ct);
+        await postgres.ExecuteAsync("revoke execute on function public.levee_partition_fence(text, text), public.levee_partition_fenced(text, text) from app");
         try
         {
-            using var host = Build();
-            await host.StartAsync(Ct);
+            await postgres.ExecuteAsync($"update oxbow_job set scheduled_at = now() where id = {job}");
             await StepHosts.EventuallyAsync(async () => await postgres.TextAsync("select state::text || '|' || (attempted_at is not null)::text from oxbow_job where id = $1", job)
                 == "scheduled|true");
             Assert.Equal((0, ""), (EndedRuns.Of(id, "body"), await EndAsync(job)));
@@ -539,7 +542,7 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
         }
         finally
         {
-            await postgres.ExecuteAsync("grant execute on function public.levee_partition_fence(text, text) to app");
+            await postgres.ExecuteAsync("grant execute on function public.levee_partition_fence(text, text), public.levee_partition_fenced(text, text) to app");
         }
         await postgres.ExecuteAsync($"update oxbow_job set scheduled_at = now() where id = {job}");
         using var again = Build();

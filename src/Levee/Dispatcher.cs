@@ -1061,7 +1061,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             // A write that ends its partition holds it from every other as it opens, never by taking more later.
-            scope = descriptor.EndsPartition ? scope with { EndsPartition = true } : scope;
+            scope = descriptor.EndsPartition ? scope with { Ending = descriptor.Name } : scope;
             await using var unit = await OpenAsync(factory, scope, principal, observed, ct, await JoinOfAsync(descriptor, operation, principal, services.ServiceProvider, ct));
             var roles = Held(unit);
             if (RoleRefuses(descriptor, principal, scope, roles) is { } unentitled)

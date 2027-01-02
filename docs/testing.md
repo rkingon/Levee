@@ -438,6 +438,76 @@ A failure is asserted by its kind and code, the contract a client branches on, n
 or the local the send initializes), returning the error for whatever else the test asserts of it. A subscription's
 refusal as it opens is asserted the same way, on what its `SubscribeAsync` answered.
 
+## An account's ending, over HTTP
+
+A person's own write ending their account (`ICallerAccount.EndAsync`) is held to their own token, validated by Levee's
+sign-in for that request ([An account ended by its person](security.md#an-account-ended-by-its-person)): sent through the
+dispatcher in process, as any principal, it's refused `account.person_only`, and a Host on Levee.Identity honors no
+Development token. Levee.Testing makes no such token, on purpose: it would stand in for the provider the rule is about. Its
+test signs the person in as a web does, on the pipeline fixture's Host's own pages with the code its faked wire caught, and
+redeems the code at `connect/token` as the client the Tool registers:
+
+<!-- snippet: own-account-test-sign-in -->
+```csharp
+/// <summary>
+/// Signed in by a texted code on the provider's pages, as the web's OpenID Connect handler drives them for the client the Tool
+/// registered: the access token, and the account the phone proved.
+/// </summary>
+private async Task<(string Token, string Subject)> SignInAsync(HttpClient http, string phone)
+{
+    var verifier = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    var challenge = Convert.ToBase64String(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(verifier))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    const string back = "https://web.test/signin-oidc";
+    using var authorize = await http.GetAsync($"connect/authorize?client_id=portal&response_type=code&scope=openid%20offline_access"
+        + $"&redirect_uri={Uri.EscapeDataString(back)}&code_challenge={challenge}&code_challenge_method=S256&state=s", Ct);
+    using var login = await http.GetAsync(authorize.Headers.Location!.PathAndQuery.TrimStart('/'), Ct);
+    var returnUrl = System.Web.HttpUtility.ParseQueryString(authorize.Headers.Location!.Query)["ReturnUrl"]!;
+    var form = PageToken().Match(await login.Content.ReadAsStringAsync(Ct)).Groups[1].Value;
+    pipeline.Texts.Answers(HttpStatusCode.Accepted);
+    using var sent = await PostFormAsync(http, "Identity/Account/Code?handler=Send", ("Via", "sms"), ("Address", phone), ("ReturnUrl", returnUrl), ("__RequestVerificationToken", form));
+    var code = Code().Match(JsonDocument.Parse(pipeline.Texts.Sent.Last(s => s.Body.Contains(phone[1..], StringComparison.Ordinal)).Body)
+        .RootElement.GetProperty("body").GetString()!).Groups[1].Value;
+    using var verified = await PostFormAsync(http, "Identity/Account/Code?handler=Verify", ("Code", code), ("__RequestVerificationToken", form));
+    using var authorized = await http.GetAsync(verified.Headers.Location!.OriginalString.TrimStart('/'), Ct);
+    Assert.StartsWith(back, authorized.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    using var tokens = await http.PostAsync("connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+    {
+        ["grant_type"] = "authorization_code",
+        ["code"] = System.Web.HttpUtility.ParseQueryString(authorized.Headers.Location!.Query)["code"]!,
+        ["redirect_uri"] = back,
+        ["client_id"] = "portal",
+        ["client_secret"] = pipeline.PortalSecret,
+        ["code_verifier"] = verifier,
+    }), Ct);
+    var issued = await tokens.Content.ReadFromJsonAsync<JsonElement>(Ct);
+    return (issued.GetProperty("access_token").GetString()!, await AccountAsync(phone));
+}
+```
+<!-- end-snippet -->
+
+then sends the write to `POST /ops/<operation>` with that token as the bearer, as the person's web does:
+
+<!-- snippet: own-account-test-send -->
+```csharp
+private static async Task<(HttpStatusCode Status, JsonElement Body)> SendAsync(HttpClient http, string operation, object input, string token,
+    string? origin = null)
+{
+    using var request = new HttpRequestMessage(HttpMethod.Post, $"ops/{operation}") { Content = JsonContent.Create(input) };
+    request.Headers.Authorization = new("Bearer", token);
+    if (origin is not null)
+    {
+        request.Headers.Add("Levee-Origin", origin);
+    }
+    using var response = await http.SendAsync(request, Ct);
+    var text = await response.Content.ReadAsStringAsync(Ct);
+    return (response.StatusCode, text.Length == 0 ? default : JsonSerializer.Deserialize<JsonElement>(text));
+}
+```
+<!-- end-snippet -->
+
+The docs' example (`OwnAccountTests`) has the rest: a write sent with the person's token once the ending committed, refused
+(401), and the last owner of another tenant refused.
+
 ## What the catalog declares, a test asserts
 
 What must be tested follows from what's declared, so the build holds the pipeline project to it

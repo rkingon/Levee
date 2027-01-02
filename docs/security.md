@@ -1250,10 +1250,19 @@ internal sealed class CloseAccountHandler(IMemberships memberships) : IOperation
   sends from inside its handler or a transaction beside it (an OAuth grant's tokens the vendor issued once), are never held
   up by an ending waiting; a partition written steadily can keep its ending waiting up to ten seconds, then it's answered
   `store.contention`, to send again. Reads take no hold: one begun before the commit reads as before it. A write sent again
-  after the ending committed is answered `scope.ended`.
+  after the ending committed is answered `scope.ended`, unless the same write ended its person's account too: then their
+  token is refused first (401), the same idempotency key or not, so a web that lost the answer treats that 401 as signed
+  out ([An account ended by its person](#an-account-ended-by-its-person)).
+- **Told to a caller who was never a member, on purpose.** The ending removes every membership, so nothing tells a past
+  member from anyone else, and a founding at the key must be refused: any caller whose call reaches the partition (the
+  app's policy admits it) is answered `scope.ended` there, where a live partition answers a stranger `scope.member`. So
+  whoever can name a key learns that it was a tenant and was closed. Where a key says something of its own (an address, a
+  company's name), key partitions by an id that says nothing instead, or refuse strangers in the policy first
+  (`access.denied`), as an account of one's own does by comparing the key with the caller.
 - **Refused, with its fix, where the schema is older:** Levee's, a module keeping partitions' rows, or the runtime role's
-  grants. No partition is ended until every Host, worker and Tool runs the release that ends them
-  ([From 0.36 to 0.37](deploying.md#from-036-to-037)).
+  grants; a Host whose catalog declares an ending doesn't start on a schema that can't end one. No partition is ended
+  until every Host, worker and Tool runs the release that ends them, which for an app that deploys by rolling is two
+  deploys: the upgrade, then the operation that ends one ([From 0.36 to 0.37](deploying.md#from-036-to-037)).
 
 **Held:** only the partition's own write declaring it ends it, with every row of Levee's there, and the database refuses
 every unit of work in it from the commit (`scope.ended`); a row of it left in a table no migration declared fails the
@@ -1350,7 +1359,9 @@ app.MapPost("/account/delete", async (HttpContext http, LeveeClient platform, Ca
   ([the order](decisions/an-account-ended-by-its-person.md)).
 - **Refused everywhere from the commit, the rest erased after it.** Every token of the account, its refresh, the provider's
   cookie and every sign-in are refused from the commit; the finisher erases its user, tokens and codes once the write has
-  committed, or the provider's sweep where that fails ([Revoking, and what's immediate](sign-in.md#revoking-and-whats-immediate)).
+  committed, or the provider's sweep where that fails; a code a vendor checked and that was spent keeps its row, the address
+  with it, until the sweep's hour, since that row is what refuses the vendor's reference again
+  ([Revoking, and what's immediate](sign-in.md#revoking-and-whats-immediate)).
   The web's own session, signed out here, ends at once; another browser's lasts on pages the web renders alone until its
   `Recheck` (five minutes by default), every call it makes refused. Sent again after it committed, the write's token is refused
   (401): it's done. A sign-up at the same address is someone new.

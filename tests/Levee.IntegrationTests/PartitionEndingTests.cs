@@ -135,10 +135,10 @@ public sealed partial class PartitionEndingTests(PostgresFixture postgres) : ICl
         return (string)(await command.ExecuteScalarAsync(Ct))!;
     }
 
-    private static IHost Build(Database db)
+    private static IHost Build(Database db, ILoggerProvider? logs = null)
     {
         var builder = Host.CreateApplicationBuilder();
-        builder.Logging.AddProvider(Logged);
+        builder.Logging.AddProvider(logs ?? Logged);
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
@@ -214,6 +214,35 @@ public sealed partial class PartitionEndingTests(PostgresFixture postgres) : ICl
         Assert.Equal(1L, elsewhere.Value);
         Assert.Equal(PostgresChecks.OwnerPartitionEnded.Format(Acme), seeded.Message);
     }
+
+    /// <summary>
+    /// The fence's refusal of an ended partition is an answer, not a failed statement: no query of EF's logged as failing, for a
+    /// pinned read, a write, a client's read or the ending again. A refusal the database raises elsewhere still is.
+    /// </summary>
+    [Fact]
+    public async Task The_fences_refusal_of_an_ended_partition_logs_no_failed_query_and_a_raised_one_still_does()
+    {
+        var db = await DatabaseAsync();
+        using var logs = new LevelledLogs();
+        using var host = Build(db, logs);
+        var dispatcher = DispatcherOf(host);
+        var client = new Integration("tool-client", Acme, new HashSet<string> { "ending.read" });
+        Assert.True((await dispatcher.SendAsync(new CloseAccount(Acme), new Person("ada"), Ct)).IsSuccess);
+
+        var read = await dispatcher.SendAsync(new EndingNotes(Acme), new Person("bo"), Ct);
+        var written = await dispatcher.SendAsync(new AddEndingNote(Acme, "after"), new Person("bo"), Ct);
+        var readByClient = await dispatcher.SendAsync(new EndingNotes(Acme), client, Ct);
+        var again = await dispatcher.SendAsync(new CloseAccount(Acme), new Person("ada"), Ct);
+        var quiet = logs.Entries.Where(EfError).ToList();
+        var granted = await dispatcher.SendAsync(new CloseAccount(Globex, GrantAfter: "zed"), new Person("cy"), Ct);
+
+        Assert.All(new[] { read.Error, written.Error, readByClient.Error, again.Error, granted.Error }, e => Assert.Equal(LeveeErrors.PartitionEnded, e?.Code));
+        Assert.Empty(quiet);
+        Assert.Contains(logs.Entries, e => EfError(e) && e.Exception is PostgresException { SqlState: LeveeSchema.PartitionEndedState });
+    }
+
+    private static bool EfError((string Category, LogLevel Level, string Message, Exception? Exception) e) =>
+        e.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) && e.Level >= LogLevel.Error;
 
     [Fact]
     public async Task The_write_that_ends_a_partition_grants_nothing_after_and_rolls_back_whole()
