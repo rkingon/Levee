@@ -25,7 +25,7 @@ public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOpe
 
 // begin-snippet: own-account-delete-contract
 // A person deleting their account, and the tenant of one that's theirs with it, in one write: it holds the tenant as it opens,
-// and it's External, since it removes their saved cards at the payment vendor first.
+// and it's External, since it removes their saved cards at the payment vendor before anything ends.
 [Operation("accounts.delete", "owner", Summary = "Deletes the caller's account and the tenant that's theirs.", Effects = Effects.Write | Effects.External,
     Idempotency = Idempotency.Idempotent, EndsPartition = true)]
 public sealed record DeleteAccount(string Account) : IOperation<Unit>, IScopedOperation

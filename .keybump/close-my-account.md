@@ -10,6 +10,11 @@ bump: minor
   delegate, staff, a guest, a key, a client, a job or process, a write sent from inside another, an assistant's or an MCP
   call), and no write sent after it. Levee.Identity's; refused where a process doesn't activate its Host side
   ([An account ended by its person](docs/security.md#an-account-ended-by-its-person)).
+- **`ICallerAccount.JudgeAsync`: the caller judged first**, awaited before the handler does anything no rollback reaches (a
+  vendor's act): it refuses everything `EndAsync` would of who sent the write and of the deployment (`account.person_only`, a
+  schema, grants or sign-in store from before, a process without Levee.Identity's Host side), changing nothing and holding no
+  lock, the refusal failing the write even where the handler catches it. It doesn't promise the ending: `scope.last_owner`,
+  `store.contention` and the tenant's own refusals come after.
 - **`account.ended`**: every membership made for a subject whose account ended, whichever way in, one that waited on the
   ending included.
 
