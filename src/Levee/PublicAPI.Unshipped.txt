@@ -1,1 +1,8 @@
 #nullable enable
+const Levee.LeveeErrors.PartitionEnded = "scope.ended" -> string!
+const Levee.LeveeErrors.PartitionHeld = "scope.partition_held" -> string!
+Levee.IMemberships.EndAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.OperationAttribute.EndsPartition.get -> bool
+Levee.OperationAttribute.EndsPartition.set -> void
+Levee.OperationDescriptor.EndingPartition() -> Levee.OperationDescriptor!
+Levee.OperationDescriptor.EndsPartition.get -> bool

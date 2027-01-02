@@ -10,7 +10,7 @@ namespace Levee;
 /// that grants it.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IMemberships in the partition's write: GrantAsync(subject, [\"<YourRole>\", ...]) (the member's whole set of roles), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; a platform write names an organization: FoundParentAsync(parent, subject), GrantAsync(parent, subject, roles); a platform read lists them, ParentsAsync(after, limit); a platform write ends one, EndParentAsync(parent), retiring the app's rows of it in the same write (scope.parent_held).",
+    Shape = "IMemberships in the partition's write: GrantAsync(subject, [\"<YourRole>\", ...]) (the member's whole set of roles), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; a platform write names an organization: FoundParentAsync(parent, subject), GrantAsync(parent, subject, roles); a platform read lists them, ParentsAsync(after, limit); a platform write ends one, EndParentAsync(parent), retiring the app's rows of it in the same write (scope.parent_held); the partition's own write declaring EndsPartition = true ends it, EndAsync(), its tables' rows removed or kept as its migrations declare (scope.partition_held, then scope.ended).",
     Index = "`IMemberships` in the partition's write",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberships
@@ -97,6 +97,19 @@ public interface IMemberships
     /// </summary>
     Task<Result<Unit>> EndParentAsync(string parent, CancellationToken ct) =>
         throw new NotSupportedException(MembershipChecks.Unimplemented.Format(GetType().Name, nameof(EndParentAsync)));
+
+    /// <summary>
+    /// Ends the operation's partition, a tenant closed (an account of one person's own): every member removed, the top role's last
+    /// holder included, with Levee's other rows of it in every scope of it (its tenant roles, its route claims, its connections'
+    /// grants, and each installed module's), from the partition's own write declaring it (<c>EndsPartition = true</c>), at its
+    /// key alone, by a caller bound to no subscope and holding no holder, never one sent from inside another operation. The app's
+    /// rows of it, in every table held to a scope, go in the same write: removed by its handler, or kept or removed as its
+    /// migrations declare (<c>KeepAfterEnding</c>, <c>RemoveAtEnding</c>); one left undeclared fails the write. Refused with
+    /// <see cref="LeveeErrors.PartitionHeld"/>, changing nothing, while the partition is under a parent. From its commit nothing in
+    /// it is read or written (<see cref="LeveeErrors.PartitionEnded"/>), and its key never comes back.
+    /// </summary>
+    Task<Result<Unit>> EndAsync(CancellationToken ct) =>
+        throw new NotSupportedException(MembershipChecks.Unimplemented.Format(GetType().Name, nameof(EndAsync)));
 }
 
 /// <summary>A parent in the membership directory (<see cref="IMemberships.ParentsAsync"/>), as Levee holds it.</summary>
@@ -660,6 +673,26 @@ internal static class MembershipChecks
     public static readonly StartupCheck AssignableUndeclared = new(Area,
         "LeveeOptions.Membership lets a tenant's role grant '{0}' (Assignable), which no operation declares, so no role a tenant defines could do anything with it. "
         + "Fix: name the access word of an operation the app declares, or take it off Assignable.");
+
+    public static readonly RunTimeCheck EndUndeclared = new(Area,
+        "{0} asked IMemberships to end its partition without declaring it: the write that ends a partition holds it from every other write as its unit of work opens, which only its declaration does. "
+        + "Fix: declare it [Operation(\"{0}\", \"<your-access>\", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)], its input an IScopedOperation whose ScopeKey is the partition.");
+
+    public static readonly RunTimeCheck EndOutsidePartition = new(Area,
+        "{0} asked IMemberships to end {1}: a partition is ended whole, from a write at its own key, never a mode or subscope of it (the part after the key's first ':'). "
+        + "Fix: send {0} with the partition's own key as its ScopeKey{2}.");
+
+    public static readonly RunTimeCheck EndByHeld = new(Area,
+        "{0} asked IMemberships to end its partition as {1}, a caller {2}, which reaches a part of it, never all of it. "
+        + "Fix: end it as a caller bound to the partition whole, a person who's its member or a credential issued at its own key with no holder.");
+
+    public static readonly RunTimeCheck EndSent = new(Area,
+        "{0} ends its partition, and it was sent from inside {1}, whose transaction may hold the partition until it commits, so the ending would wait on it. "
+        + "Fix: send {0} from the caller, as its own request, once {1} has committed.");
+
+    public static readonly RunTimeCheck EndingSends = new(Area,
+        "{0} ends its partition, which holds the partition from every other write until it commits, and it sends {1}, a write, which would wait on it. "
+        + "Fix: do what {1} does to the partition in {0}'s own handler, which shares its transaction; send {1} from the caller once {0} has committed where it's another partition's.");
 
     public static readonly RunTimeCheck FoundParentOutsidePlatform = new(Area,
         "{0} asked IMemberships to found the parent {1} as {2}, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). "

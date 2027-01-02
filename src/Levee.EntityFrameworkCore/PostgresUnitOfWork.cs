@@ -100,6 +100,12 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// <summary>An invitee's acceptance at a parent's level: its membership is pinned there, and it writes none of the parent's rows.</summary>
     internal bool JoinsAtParent { get; init; }
 
+    /// <summary>The server's backend its transaction is on: what a transaction beside it names as its caller's (<c>levee.beside_of</c>).</summary>
+    internal int Backend { get; init; }
+
+    /// <summary>The partition its write ended (<c>IMemberships.EndAsync</c>), finished last before it commits; null where it ended none.</summary>
+    internal string? EndedPartition { get; set; }
+
     public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
 
     public void NameRead(IOperation operation) => Aggregates.NameRead(db, operation);
@@ -247,7 +253,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
             $"select {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}(hashtextextended({{0}}, 0))", "levee.guest\n" + guest), ct);
 
-    public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target);
+    public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target) { Of = Backend };
 
     // Installations whose runtime role reads generations, by where the transaction resolves names: once it does, it does.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Generations = new(StringComparer.Ordinal);
@@ -381,6 +387,11 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
                 : System.Runtime.CompilerServices.FormattableStringFactory.Create(
                     $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}})", key.Subject, key.Operation, key.Key, kept), ct);
         }
+        // Last before COMMIT, after the audit and the kept answer, so it sees every row the write leaves.
+        if (EndedPartition is { } ended)
+        {
+            await FinishEndingAsync(ended, ct);
+        }
         // The last point the caller's cancellation is heard: COMMIT, once sent, is waited for.
         ct.ThrowIfCancellationRequested();
         var answer = await CommitOnServerAsync();
@@ -408,6 +419,27 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
+    }
+
+    /// <summary>
+    /// The ending's finish: each table declared removed emptied of the partition's rows, then what's left undeclared, named in the
+    /// log with the fix and never to the caller, failing the write, which rolls back.
+    /// </summary>
+    private async Task FinishEndingAsync(string partition, CancellationToken ct)
+    {
+        var left = await db.Database.SqlQuery<LeftRow>(FormattableStringFactory.Create(
+            $"select o_table as \"Table\", o_problem as \"Problem\" from {Schema}.levee_partition_end_finish()")).ToListAsync(ct);
+        if (left.Count > 0)
+        {
+            throw new InvalidOperationException(PostgresChecks.PartitionLeftBehind.Format(_audit?.Operation ?? "The write", partition,
+                string.Join("; ", left.Select(l => $"{l.Table} ({l.Problem})"))));
+        }
+    }
+
+    private sealed class LeftRow
+    {
+        public string Table { get; init; } = "";
+        public string Problem { get; init; } = "";
     }
 
     /// <summary>

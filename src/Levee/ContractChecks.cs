@@ -45,6 +45,9 @@ internal static class ContractChecks
     public static readonly StartupCheck JoinUnfit = new(Area,
         "{0} joins its caller to a partition (Joins = Join.{1}) and {2}. Fix: {3} (LEVEE129).");
 
+    public static readonly StartupCheck EndUnfit = new(Area,
+        "{0} ends its partition (EndsPartition = true) and {1}. Fix: {2} (LEVEE293).");
+
     public static readonly StartupCheck WordUnfit = new(Area,
         "The access word '{0}' is described by an [assembly: AccessWord] that can't be shown to a person consenting: {1}. "
         + "Fix: one line, written to them, [assembly: AccessWord(\"{0}\", \"<YourLine>\")] (LEVEE154).");

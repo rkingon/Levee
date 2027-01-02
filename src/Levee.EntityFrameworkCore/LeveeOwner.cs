@@ -144,6 +144,8 @@ public static class LeveeOwner
         }
         var connection = transaction.Connection
             ?? throw new InvalidOperationException("The transaction has ended: grant in an open one.");
+        // The partition's fence before its turn, as every write of it holds it: an ending that committed while this waited is seen.
+        await FencedAsync(connection, transaction, schema, partition, ct);
         // The partition's turn first, as every change of an operation's takes it.
         await using (var turn = connection.CreateCommand())
         {
@@ -289,6 +291,7 @@ public static class LeveeOwner
         {
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedIsolated.Format(clientId));
         }
+        await FencedAsync(connection, transaction, schema, scopeKey, ct);
         // Before any schema's leads are looked for: one whose first leads are written in a transaction still open has a table this
         // couldn't see, let alone lock. Before the id's reservation too, so two adopting several ids each never wait on the other's.
         await ScalarAsync(connection, transaction, $"select {LeveeSchema.CredentialLeadsLock}::text", ct);
@@ -406,6 +409,32 @@ public static class LeveeOwner
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// <paramref name="key"/>'s partition held from its ending until the owner's transaction ends, refused where it was ended: read
+    /// committed, so the look after the lock sees an ending that committed while it waited. An installation that ends no partition
+    /// (from before 0.37.0) holds none ended.
+    /// </summary>
+    private static async Task FencedAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, string schema, string key,
+        CancellationToken ct)
+    {
+        if (await ScalarAsync(connection, transaction, $"select to_regprocedure('{schema}.levee_partition_fence(text, text)')::text", ct) is null)
+        {
+            return;
+        }
+        if (await ScalarAsync(connection, transaction, "select current_setting('transaction_isolation')", ct) != "read committed")
+        {
+            throw new InvalidOperationException(PostgresChecks.OwnerWriteIsolated.Format(key));
+        }
+        try
+        {
+            await ScalarAsync(connection, transaction, $"select 'fenced' from (select {schema}.levee_partition_fence($1, 'shared')) f", ct, key);
+        }
+        catch (Npgsql.PostgresException ended) when (ended.SqlState == LeveeSchema.PartitionEndedState)
+        {
+            throw new InvalidOperationException(PostgresChecks.OwnerPartitionEnded.Format(key), ended);
+        }
     }
 
     private static async Task<string?> ScalarAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, string sql,

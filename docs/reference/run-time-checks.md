@@ -1249,6 +1249,18 @@ A feed's cursor at now was asked of a standby, whose snapshot doesn't say which 
 The app's DbContext ran a command outside an operation's unit of work (…), so it's not authorized, scoped or audited. Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().
 ```
 
+### Owner partition ended
+
+```text wrap
+The owner's transaction writes into …, which was ended, and an ended partition is never written again, so nothing is changed. Fix: write into a partition that's live; an ended one's key never comes back.
+```
+
+### Owner write isolated
+
+```text wrap
+The owner's transaction writes into …, and it isn't at read committed, so it couldn't see the partition ended while it waited. Fix: begin it at read committed, the default: connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).
+```
+
 ### Parent admin not installed
 
 ```text wrap
@@ -1271,6 +1283,24 @@ The app's DbContext ran a command outside an operation's unit of work (…), so 
 
 ```text wrap
 Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee schema can't hold it to its membership there (an installation from before 0.10.0), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Partition end not installed
+
+```text wrap
+… ends its partition, and …'s Levee schema can't end one (an installation from before 0.37.0), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Partition fence ungranted
+
+```text wrap
+Work in … can't be held to its partition: …'s Levee schema ends partitions, and the runtime role isn't granted what holds a partition's work from its ending (an earlier release's grants rerun since), so it's refused rather than run unheld. Fix: as the schema's owner, run this release's grants for the runtime role (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Partition left behind
+
+```text wrap
+… ended the partition …, and rows of it are left in …, so the write is rolled back and the partition stays. Fix: remove them in …'s handler before it returns, or declare what each table's rows become in a migration, as the schema's owner: migrationBuilder.RemoveAtEnding("<your_table>") where Levee removes them, or migrationBuilder.KeepAfterEnding("<your_table>", "<why they're kept>", KeptFor.Days(<days>)) where they're kept (KeptFor.Ever for no end). A table declared removed whose rows another still references keeps them: declare or remove that one too.
 ```
 
 ### Quota uncounted
@@ -1591,6 +1621,36 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 
 ```text wrap
 … asked IMemberships for the membership directory, every parent's, which is the platform's to read, from an operation across every scope (Platform = true). Fix: list the parents from a platform operation, [Operation(..., Platform = true)]; a member lists their own with MineAsync, from an unscoped read.
+```
+
+### End by held
+
+```text wrap
+… asked IMemberships to end its partition as …, a caller …, which reaches a part of it, never all of it. Fix: end it as a caller bound to the partition whole, a person who's its member or a credential issued at its own key with no holder.
+```
+
+### End outside partition
+
+```text wrap
+… asked IMemberships to end …: a partition is ended whole, from a write at its own key, never a mode or subscope of it (the part after the key's first ':'). Fix: send … with the partition's own key as its ScopeKey….
+```
+
+### End sent
+
+```text wrap
+… ends its partition, and it was sent from inside …, whose transaction may hold the partition until it commits, so the ending would wait on it. Fix: send … from the caller, as its own request, once … has committed.
+```
+
+### End undeclared
+
+```text wrap
+… asked IMemberships to end its partition without declaring it: the write that ends a partition holds it from every other write as its unit of work opens, which only its declaration does. Fix: declare it [Operation("…", "<your-access>", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)], its input an IScopedOperation whose ScopeKey is the partition.
+```
+
+### Ending sends
+
+```text wrap
+… ends its partition, which holds the partition from every other write until it commits, and it sends …, a write, which would wait on it. Fix: do what … does to the partition in …'s own handler, which shares its transaction; send … from the caller once … has committed where it's another partition's.
 ```
 
 ### Enqueued
