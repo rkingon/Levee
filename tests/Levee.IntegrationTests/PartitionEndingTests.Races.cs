@@ -417,4 +417,30 @@ public sealed partial class PartitionEndingTests
             Assert.Equal("members=2 ended=0 notes=2 kept=1 removed=1 held=4 plan=1 profiles=1 addresses=1", await LeftAsync(db, Acme));
         }
     }
+    /// <summary>
+    /// The fence installed and the runtime role's grant of it taken back: a scoped client's stream that reads nothing is refused
+    /// at its opening and at its recheck, rather than run unheld.
+    /// </summary>
+    [Fact]
+    public async Task A_scoped_clients_stream_is_refused_where_the_fence_is_ungranted()
+    {
+        var db = await DatabaseAsync();
+        const string Revoked = "revoke execute on function levee_partition_fence(text, text) from app";
+        await OwnerAsync(db.Owner, Revoked);
+        using var host = Build(db);
+        var dispatcher = DispatcherOf(host);
+        var client = new Integration("tool-client", Acme, new HashSet<string> { "ending.read" });
+        var input = System.Text.Json.JsonSerializer.SerializeToElement(new { account = Acme });
+
+        var refusedOpening = await dispatcher.OpenFromClientAsync(Entry.Http, "ending.watch", input, client, Ct);
+        await OwnerAsync(db.Owner, LeveeSchema.Grants("app"));
+        var opened = await dispatcher.OpenFromClientAsync(Entry.Http, "ending.watch", input, client, Ct);
+        await OwnerAsync(db.Owner, Revoked);
+        var rechecked = await dispatcher.RecheckAsync(opened.Value, client, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, refusedOpening.Error?.Code);
+        Assert.Contains(Logged.Entries, e => e.Exception?.Message == PostgresChecks.PartitionFenceUngranted.Format(Acme, "public"));
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        Assert.Equal(LeveeErrors.Internal, rechecked?.Code);
+    }
 }
