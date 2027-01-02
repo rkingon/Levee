@@ -1003,6 +1003,12 @@ internal interface IUnitOfWork : IAsyncDisposable
     Task SweepProcessKeysAsync(string jobs, CancellationToken ct);
 
     /// <summary>
+    /// Removes, in this transaction, each kept table's rows of an ended partition past the period it's kept for; a table whose
+    /// rows can't be removed is logged, with why, and the rest go on.
+    /// </summary>
+    Task ExpireKeptAsync(CancellationToken ct);
+
+    /// <summary>
     /// Returns once the store answered that it committed. <paramref name="ct"/> stops what comes before COMMIT (the last save,
     /// the audit, the key's result), which then rolls back; once COMMIT is sent it isn't cancelled, since a cancelled wait
     /// would leave the caller not knowing whether it happened. A refusal the store answers (a deferred constraint) rolled it

@@ -283,6 +283,31 @@ public sealed class CredentialHandoverTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal((0, 0), (run.Used, running.Opens));
     }
 
+    /// <summary>
+    /// A long step's credential read once its partition has ended: refused at its unit's open, nothing opened or handed, and the
+    /// run ends there, though its process goes on after the refusal; it isn't run again.
+    /// </summary>
+    [Fact]
+    public async Task A_long_steps_credential_read_after_its_partition_ended_is_refused_and_the_run_ends()
+    {
+        await using var running = await StartAsync();
+        var (tenant, ada) = NewTenant();
+        var id = await ConnectAsync(running, tenant, ada, "key-ended");
+        var (key, job) = await RunAsync(running, tenant, ada, id, HandoverMode.Gated);
+        var run = HandoverRun.For(key);
+        await run.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await ScalarAsync(running.Db.Owner, EndedPartitionJobTests.StandIns + LeveeSchema.RemoveAtEnding(HandoverDb.Table));
+        var closed = await running.Dispatcher.SendAsync(new CloseEndedTenant(tenant), ada, Ct);
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+
+        run.Proceed.TrySetResult();
+
+        Assert.Equal("cancelled", await SettledAsync(running, job));
+        Assert.Equal($"JobCancelException: {LeveeErrors.PartitionEnded}", await LastErrorAsync(running, job));
+        Assert.Equal((LeveeErrors.PartitionEnded, 0, 0), (run.Error?.Code, run.Used, running.Opens));
+        Assert.Equal(1L, await ScalarAsync(running.Db.Owner, "select attempt::bigint from oxbow_job where id = $1", job));
+    }
+
     [Fact]
     public async Task A_superseded_attempt_is_refused_its_credential()
     {

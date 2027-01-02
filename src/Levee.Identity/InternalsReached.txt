@@ -69,6 +69,7 @@ Levee.EntityFrameworkCore.ISchemaModule
 Levee.EntityFrameworkCore.ISchemaModule.Schema
 Levee.EntityFrameworkCore.IdentitySchema
 Levee.EntityFrameworkCore.IdentitySchema.Name
+Levee.EntityFrameworkCore.LeveeSchema.AccountEndingFunctions(string)
 Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
@@ -84,6 +85,6 @@ Levee.EntityFrameworkCore.OperationRefusedException.Refusal
 Levee.EntityFrameworkCore.PostgresChecks
 Levee.EntityFrameworkCore.PostgresChecks.AccountEndNotInstalled
 Levee.EntityFrameworkCore.SubjectEndings
-Levee.EntityFrameworkCore.SubjectEndings.AfterCommit(Microsoft.EntityFrameworkCore.DbContext, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task>)
+Levee.EntityFrameworkCore.SubjectEndings.AfterCommit(Microsoft.EntityFrameworkCore.DbContext, System.Func<System.Threading.Tasks.Task>)
 Levee.EntityFrameworkCore.SubjectEndings.EndAsync(Microsoft.EntityFrameworkCore.DbContext, string, System.Threading.CancellationToken)
-Levee.EntityFrameworkCore.SubjectEndings.InstalledAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.SubjectEndings.ExecutableAsync(Microsoft.EntityFrameworkCore.DbContext, string, System.Threading.CancellationToken)

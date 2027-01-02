@@ -60,7 +60,7 @@ public static partial class LeveeSchema
             );
             create index if not exists {AuditTable}_scope_at on {schema}.{AuditTable} (scope, at);
             drop trigger if exists {AuditTable}_append_only on {schema}.{AuditTable};
-            {AppendOnly($"{schema}.{AuditTable}", schema)}
+            {AuditAppendOnly($"{schema}.{AuditTable}", schema)}
             alter table {schema}.{AuditTable} enable row level security;
             alter table {schema}.{AuditTable} force row level security;
             {Admit($"{schema}.{AuditTable}", schema, "select")}
@@ -87,7 +87,7 @@ public static partial class LeveeSchema
         // transaction's parent or holder (idempotency keys, generations, the audit); the once markers before what a job's end reads of them. The leads'
         // lock before all of it, as every owner's step takes it first (then the modules' lock, then DDL): a migration that goes on
         // to write the leads, or install a module, never holds this DDL's locks while it waits for another schema's owner.
-        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Holders(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Usage(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Founding(schema) + "\n" + ParentMembership(schema) + "\n" + TenantRoles(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + KeptAnswers(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ReadOncePolicies(schema) + "\n" + ModuleRegistry(schema) + "\n" + Ending(schema) + "\n" + AccountEnding(schema) + "\n" + SearchUpgrade(schema);
+        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Holders(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Usage(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Founding(schema) + "\n" + ParentMembership(schema) + "\n" + TenantRoles(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + KeptAnswers(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ReadOncePolicies(schema) + "\n" + ModuleRegistry(schema) + "\n" + Ending(schema) + "\n" + Retention(schema) + "\n" + AccountEnding(schema) + "\n" + SearchUpgrade(schema);
     }
 
     /// <summary>
@@ -593,7 +593,7 @@ public static partial class LeveeSchema
         """;
 
     /// <summary>Every policy one of Levee's installers writes on an app's table.</summary>
-    internal static readonly string[] LeveePolicies =
+    internal static string[] LeveePolicies =>
         ["levee_scope", "levee_shared_read", "levee_shared_write", "levee_parent_read", "levee_parent_write", "levee_parent_member_write", "levee_platform_only", "levee_partition_read", "levee_partition_write"];
 
     /// <summary><see cref="LeveePolicies"/> as SQL's list of literals.</summary>
@@ -602,8 +602,27 @@ public static partial class LeveeSchema
     /// <summary>Drops each of Levee's own policies on the table <paramref name="table"/> (a plpgsql regclass) names, inside a <c>do</c> block.</summary>
     private static string DropLevees(string table) => string.Join("\n", LeveePolicies.Select(p => $"  execute format('drop policy if exists {p} on %s', {table});"));
 
-    /// <summary>Refuses every update and delete on <paramref name="table"/>, whoever asks.</summary>
+    /// <summary>
+    /// Refuses every update and delete on <paramref name="table"/>, whoever asks, but, where the table's kept for a period after
+    /// a partition ends (<see cref="KeepAfterEnding"/>), Levee's removal of its rows past that period, whichever is declared first.
+    /// </summary>
     public static string AppendOnly(string table, string schema = "public")
+    {
+        var trigger = AuditAppendOnly(table, schema);
+        var relation = Relation(table, nameof(table));
+        return $"""
+            {trigger}
+            do $levee$
+            begin
+              if to_regprocedure('{schema}.levee_partition_kept_hold(regclass)') is not null then
+                perform {schema}.levee_partition_kept_hold('{relation}'::regclass);
+              end if;
+            end $levee$;
+            """;
+    }
+
+    /// <summary>The audit's own: every update and delete on <paramref name="table"/> refused, whoever asks.</summary>
+    private static string AuditAppendOnly(string table, string schema)
     {
         Identifier(schema, nameof(schema));
         var relation = Relation(table, nameof(table));

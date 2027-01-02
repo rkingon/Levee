@@ -253,7 +253,8 @@ public static class LeveeErrors
 
     /// <summary>
     /// The partition was ended (<c>IMemberships.EndAsync</c>): nothing in it is read or written from then on, in any scope of it,
-    /// by any caller; and the write that ended it grants, invites and issues nothing after. Its key never comes back.
+    /// by any caller; and the write that ended it grants, invites and issues nothing after. Its key never comes back. A job or a
+    /// process of it ends with it, never attempted again.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string PartitionEnded = "scope.ended";

@@ -218,6 +218,9 @@ public static partial class LeveeSchema
               if to_regprocedure('{EndingFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", EndingFunctions(schema))} to {role}';
               end if;
+              if to_regprocedure('{KeptSweepFunction(schema)}') is not null then
+                execute 'grant execute on function {KeptSweepFunction(schema)} to {role}';
+              end if;
               -- An installation from before 0.37.0 ends no person's account until the owner upgrades it.
               if to_regprocedure('{AccountEndingFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", AccountEndingFunctions(schema))} to {role}';

@@ -213,6 +213,53 @@ public static partial class LeveeSchema
                   end if;
                 end loop;
               end $$;
+            -- Whether a row the predicate p_rows names in p_relation is referenced by a foreign key of any table, any action, into
+            -- the rows a delete from it reaches: its own, and each table inheriting from it, or one of its partitions. A row that
+            -- is itself among them doesn't hold them. What Levee removes goes only where this is false, so no cascade or
+            -- refusal of another's fires. A key whose action reaches the referencing rows (cascade, set null, set default) goes
+            -- past row-level security, and this read doesn't: its table counts as referencing unless the caller is shown all of
+            -- it, row security not active, or a permissive policy of Levee's that calls levee_platform() and none but Levee's.
+            -- So does a deferrable one, whose refusal would come at COMMIT; any other that only refuses fails the delete instead.
+            create or replace function {{schema}}.levee_partition_referenced(p_relation regclass, p_rows text) returns boolean
+              language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_fk record;
+              declare v_referenced boolean;
+              begin
+                for v_fk in
+                  with recursive tree(relation) as (
+                    select p_relation::oid
+                    union select i.inhrelid from pg_catalog.pg_inherits i join tree t on i.inhparent = t.relation)
+                  select k.conrelid::regclass as child, k.confrelid::regclass as parent, k.conrelid in (select t.relation from tree t) as inside,
+                    k.confdeltype in ('c', 'n', 'd') or k.condeferrable as reaching,
+                    (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.conkey) with ordinality u(attnum, n)
+                      join pg_catalog.pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.attnum) as child_columns,
+                    (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.confkey) with ordinality u(attnum, n)
+                      join pg_catalog.pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.attnum) as parent_columns
+                  from pg_catalog.pg_constraint k where k.contype = 'f' and k.confrelid in (select t.relation from tree t)
+                loop
+                  -- Held first, so no policy changes between the look at it and the read.
+                  execute format('lock table %s in access share mode', v_fk.child);
+                  if v_fk.reaching and pg_catalog.row_security_active(v_fk.child) and (
+                      exists (select 1 from pg_catalog.pg_policy p
+                        where p.polrelid = v_fk.child and p.polname not in ({{LeveePolicyList}}, '{{HolderPolicy}}', '{{HolderReadsPolicy}}'))
+                      or not exists (select 1 from pg_catalog.pg_policy p
+                        join pg_catalog.pg_depend d on d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
+                          and d.refclassid = 'pg_catalog.pg_proc'::regclass and d.refobjid = '{{schema}}.levee_platform()'::regprocedure
+                        where p.polrelid = v_fk.child and p.polpermissive and p.polcmd in ('*', 'r')
+                          and (0 = any (p.polroles) or exists (select 1 from unnest(p.polroles) r(oid) where pg_catalog.pg_has_role(current_user, r.oid, 'USAGE'))))) then
+                    return true;
+                  end if;
+                  execute format('select exists (select 1 from %s where (%s) in (select %s from %s where %s)%s)',
+                    v_fk.child, v_fk.child_columns, v_fk.parent_columns, v_fk.parent, p_rows,
+                    case when v_fk.inside then format(' and (%s) is not true', p_rows) else '' end) into v_referenced;
+                  if v_referenced then
+                    return true;
+                  end if;
+                end loop;
+                return false;
+              end $$;
             -- Levee's ledger of a partition's OAuth grants retired, every subscope's: each grant's tokens and what's staged cleared
             -- and its consent moved on, as a row's removal retires it, and each attempt begun there, a grant made or not, gone.
             create or replace function {{schema}}.levee_oauth_grants_end(p_partition text) returns void language plpgsql volatile
@@ -319,12 +366,9 @@ public static partial class LeveeSchema
               declare v_holders text := coalesce(current_setting('levee.holders', true), '');
               declare v_aggregate text := coalesce(current_setting('levee.aggregate', true), '');
               declare v_table record;
-              declare v_fk record;
               declare v_rows text;
               declare v_done regclass[] := '{}';
-              declare v_held text[];
               declare v_moved boolean;
-              declare v_referenced boolean;
               declare v_problems text[] := '{}';
               declare v_tables text[] := '{}';
               begin
@@ -350,26 +394,7 @@ public static partial class LeveeSchema
                       continue;
                     end if;
                     execute format('select 1 from %s where %s for update', v_table.relation, v_rows);
-                    v_referenced := false;
-                    -- Every foreign key into the rows the delete reaches: the table's own, and each table inheriting from it, or one of
-                    -- its partitions, whose rows the delete takes too.
-                    for v_fk in
-                      with recursive tree(relation) as (
-                        select v_table.relation::oid
-                        union select i.inhrelid from pg_catalog.pg_inherits i join tree t on i.inhparent = t.relation)
-                      select k.conrelid::regclass as child, k.confrelid::regclass as parent, k.conrelid in (select t.relation from tree t) as inside,
-                        (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.conkey) with ordinality u(attnum, n)
-                          join pg_catalog.pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.attnum) as child_columns,
-                        (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.confkey) with ordinality u(attnum, n)
-                          join pg_catalog.pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.attnum) as parent_columns
-                      from pg_catalog.pg_constraint k where k.contype = 'f' and k.confrelid in (select t.relation from tree t)
-                    loop
-                      execute format('select exists (select 1 from %s where (%s) in (select %s from %s where %s)%s)',
-                        v_fk.child, v_fk.child_columns, v_fk.parent_columns, v_fk.parent, v_rows,
-                        case when v_fk.inside then format(' and not %s', v_rows) else '' end) into v_referenced;
-                      exit when v_referenced;
-                    end loop;
-                    continue when v_referenced;
+                    continue when {{schema}}.levee_partition_referenced(v_table.relation, v_rows);
                     execute format('delete from %s where %s', v_table.relation, v_rows);
                     v_done := v_done || v_table.relation;
                     v_moved := true;
@@ -434,6 +459,7 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_relation regclass := to_regclass(p_table);
+              declare v_unsweepable text;
               begin
                 if v_relation is null then
                   raise exception 'There''s no table %', p_table using errcode = '42P01',
@@ -450,15 +476,22 @@ public static partial class LeveeSchema
                   raise exception '% is kept after a partition ends, and says no reason why', v_relation using errcode = '22023',
                     hint = 'Fix: KeepAfterEnding("<your_table>", "<why it''s kept, as a person would read it>", KeptFor.Days(<days>)).';
                 end if;
+                v_unsweepable := case when p_disposition = 'kept' and p_kept_for is not null then {{schema}}.levee_partition_kept_unsweepable(v_relation) end;
+                if v_unsweepable is not null then
+                  raise exception '% is kept for a period after a partition ends, and %', v_relation, v_unsweepable using errcode = '22023',
+                    hint = 'Fix: KeepAfterEnding("<your_table>", "<why it''s kept>", KeptFor.Ever), and remove its rows yourself once they''re past their period.';
+                end if;
                 insert into {{schema}}.{{PartitionDispositionTable}} (relation, name, disposition, reason, kept_for)
                   values (v_relation, (select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where c.oid = v_relation),
                     p_disposition, case when p_disposition = 'kept' then p_reason end, case when p_disposition = 'kept' then p_kept_for end)
                   on conflict (relation) do update set name = excluded.name, disposition = excluded.disposition, reason = excluded.reason,
                     kept_for = excluded.kept_for, declared_at = now();
+                perform {{schema}}.levee_partition_kept_hold(v_relation);
               end $$;
             revoke all on function {{schema}}.levee_lock_held(text, text, integer) from public;
             revoke all on function {{schema}}.levee_partition_unended(text) from public;
             revoke all on function {{schema}}.levee_partition_left(text) from public;
+            revoke all on function {{schema}}.levee_partition_referenced(regclass, text) from public;
             revoke all on function {{schema}}.levee_oauth_grants_end(text) from public;
             revoke all on function {{schema}}.levee_partition_ended_held() from public;
             revoke all on function {{schema}}.levee_partition_disposition_declare(text, text, text, interval) from public;
@@ -484,7 +517,10 @@ public static partial class LeveeSchema
     /// <paramref name="reason"/> (the law's, a dispute's, said as a person reads it), for <paramref name="period"/> after the
     /// ending, or for ever where it's <see cref="KeptFor.Ever"/>. Run by the owner in a migration, after the table's isolation
     /// (the table must be one <c>levee_scope()</c> holds to a partition); declared again, it replaces what was. A table renamed
-    /// or made again loses its declaration, and an ending refuses its rows until it's declared again.
+    /// or made again loses its declaration, and an ending refuses its rows until it's declared again. Past the period, Levee's
+    /// sweep removes them (its jobs', or <see cref="SweepExpiredKeys"/>); a period is refused for a table that's partitioned,
+    /// inherits or is inherited from, is held to a scope by more than one column, or carries a policy of the app's own. A table append-only too gives its rows
+    /// up only to the installation's expiry role, which the owner makes here: one that can't make roles is refused, with the fix.
     /// </summary>
     public static string KeepAfterEnding(string table, string reason, KeptFor period, string schema = "public")
     {
@@ -524,7 +560,7 @@ public sealed class KeptFor
     /// <summary>The days kept after the ending; null for <see cref="Ever"/>.</summary>
     internal int? DaysKept { get; }
 
-    /// <summary>Kept <paramref name="days"/> days after the ending, then removed.</summary>
+    /// <summary>Kept <paramref name="days"/> days after the ending (days of UTC), then removed by Levee's sweep.</summary>
     public static KeptFor Days(int days)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(days);

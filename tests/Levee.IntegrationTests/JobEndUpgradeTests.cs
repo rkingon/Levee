@@ -82,7 +82,7 @@ public sealed class JobEndUpgradeTests
         await AsOwner(PostgresFixture.Grants);
         var after = await StartAsync();
 
-        Assert.Contains("probe.inbound_relay_or_mark, probe.send_message, jobs' operations, and GivingUp, a process's input, declare a discard, and public's Levee schema has no levee_job_end or its functions",
+        Assert.Contains("probe.inbound_relay_or_mark, probe.send_message, jobs' operations, and EndedProcessWithDiscard, GivingUp, processes' inputs, declare a discard, and public's Levee schema has no levee_job_end or its functions",
             before, StringComparison.Ordinal);
         Assert.Contains("probe.inbound_relay_or_mark, probe.send_message, jobs' operations, declare a discard, and Oxbow's attempt guard holds a process's attempt alone", guardStale, StringComparison.Ordinal);
         Assert.Equal("", after);

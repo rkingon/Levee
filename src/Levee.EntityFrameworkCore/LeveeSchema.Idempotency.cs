@@ -218,15 +218,18 @@ public static partial class LeveeSchema
 
     /// <summary>
     /// Removes the keys whose lifetime has passed, every scope's, the once markers past their keeping that no job's end still
-    /// waits on, and the consents no one decided on and attempts past their lifetime, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's
-    /// jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has
-    /// run; this only keeps the table small.
+    /// waits on, the consents no one decided on and attempts past their lifetime, and a kept table's rows of an ended partition
+    /// past the period it's kept for (<see cref="KeepAfterEnding"/>), run by the owner: for an app no process of which works a
+    /// queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A table whose rows it
+    /// can't remove is a warning, with why and the fix, and the rest go on. A key past its lifetime is claimed afresh whether or
+    /// not this has run; this only keeps the table small.
     /// </summary>
     public static string SweepExpiredKeys(string schema = "public")
     {
         Identifier(schema, nameof(schema));
         return $"""
             do $levee$
+            declare uncleared record;
             begin
               perform set_config('levee.platform', 'on', true);
               delete from {schema}.{IdempotencyTable} where expires_at <= clock_timestamp();
@@ -238,6 +241,11 @@ public static partial class LeveeSchema
               end if;
               if to_regprocedure('{schema}.levee_oauth_sweep()') is not null then
                 perform {schema}.levee_oauth_sweep();
+              end if;
+              if to_regprocedure('{KeptSweepFunction(schema)}') is not null then
+                for uncleared in select * from {KeptSweepFunction(schema)} loop
+                  raise warning '{KeptUnclearedMessage}', uncleared.o_table, uncleared.o_problem using hint = '{KeptUnclearedFix}';
+                end loop;
               end if;
             end $levee$;
             """;

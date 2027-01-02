@@ -1211,13 +1211,17 @@ internal sealed class CloseAccountHandler(IMemberships memberships) : IOperation
   own part of the ending. The write's audit is the record of who ended it.
 - **The app's, as its migrations say.** Each table held to a scope is looked in, every subscope's and holder's rows:
   what the handler removed is gone, a table declared `RemoveAtEnding` is emptied by Levee after the handler's last save,
-  and one declared `KeepAfterEnding` keeps its rows, with the reason and period it was declared with
+  and one declared `KeepAfterEnding` keeps its rows, with the reason and period it was declared with, until that period has
+  passed since the ending, when Levee's sweep removes them
   ([Rows when a partition ends](postgres.md#rows-when-a-partition-ends)). A row left in any other fails the write, rolled
   back: the log names the tables and the fix, the caller is answered `internal`.
 - **Its key never comes back.** The partition's tombstone (`levee_partition_ended`) holds every unit of work from then on:
   a read, a write, a founding, a Tool-provisioned client with no membership to lose, in any subscope, is answered
   `scope.ended`; so is a grant or a tenant role after `EndAsync` in the same write. The Tool's
   `LeveeOwner.GrantMembershipAsync` refuses it too, and a platform's write that would map it under a parent.
+- **Its background work ends with it.** A job or a process of it, queued or running, ends once with `scope.ended`
+  recorded, its discard refused, and isn't attempted again; a process running as it ends finishes its step and nothing of
+  it follows ([A job in an ended partition](jobs.md#a-job-in-an-ended-partition)).
 - **Refused, nothing changed.** `scope.partition_held` while the partition is under a parent (the platform's write removes
   or moves its row first), or a module refuses it (a credential receipt still open). The call is refused outright from a
   write that doesn't declare it, at a subscope's key, by a caller bound to a subscope or holding a holder, or sent from

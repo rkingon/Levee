@@ -38,7 +38,7 @@ public static partial class LeveeSchema
             alter table {schema}.{AuditAggregateTable} add column if not exists parent text;
             create index if not exists {AuditAggregateTable}_root on {schema}.{AuditAggregateTable} (root_id, root_table, root_schema);
             drop trigger if exists {AuditAggregateTable}_append_only on {schema}.{AuditAggregateTable};
-            {AppendOnly($"{schema}.{AuditAggregateTable}", schema)}
+            {AuditAppendOnly($"{schema}.{AuditAggregateTable}", schema)}
             alter table {schema}.{AuditAggregateTable} enable row level security;
             alter table {schema}.{AuditAggregateTable} force row level security;
             drop policy if exists levee_scope on {schema}.{AuditAggregateTable};
@@ -68,7 +68,7 @@ public static partial class LeveeSchema
             alter table {schema}.{AuditPartTable} add column if not exists parent text;
             create index if not exists {AuditPartTable}_root on {schema}.{AuditPartTable} (root_id, root_table, root_schema);
             drop trigger if exists {AuditPartTable}_append_only on {schema}.{AuditPartTable};
-            {AppendOnly($"{schema}.{AuditPartTable}", schema)}
+            {AuditAppendOnly($"{schema}.{AuditPartTable}", schema)}
             alter table {schema}.{AuditPartTable} enable row level security;
             alter table {schema}.{AuditPartTable} force row level security;
             drop policy if exists levee_scope on {schema}.{AuditPartTable};
