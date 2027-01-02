@@ -44,38 +44,26 @@ internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation curre
 
     private string Schema => db.LeveeSchemaName();
 
-    public async Task EndAsync(CancellationToken ct)
+    public async Task JudgeAsync(CancellationToken ct)
     {
-        var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
-            ? running
-            : throw new InvalidOperationException(AccountChecks.OutsideHandler.Format());
+        var context = Running();
         try
         {
-            if (!context.DeclaresWrite)
-            {
-                throw new InvalidOperationException(AccountChecks.NotWrite.Format(context.Descriptor.Name));
-            }
-            if (NotThePerson(context) is { } who)
-            {
-                throw new OperationRefusedException(Error.Forbidden(LeveeErrors.AccountPersonOnly,
-                    $"An account is ended by its own person, signed in with their own token and sending the write themselves; {context.Descriptor.Name} was sent {who}, so nothing was ended."));
-            }
-            if (services.GetService<IProviderEndings>() is not { } provider)
-            {
-                throw new InvalidOperationException(AccountEndingChecks.NoProvider.Format(context.Descriptor.Name));
-            }
-            if (!await SubjectEndings.ExecutableAsync(db, LeveeSchema.AccountEndingFunctions(Schema)[0], ct))
-            {
-                throw new InvalidOperationException(PostgresChecks.AccountEndNotInstalled.Format(context.Descriptor.Name, Schema));
-            }
-            if (!await SubjectEndings.ExecutableAsync(db, IdentityModuleSchema.EndFunction(Schema), ct))
-            {
-                throw new InvalidOperationException(AccountEndingChecks.Older.Format(IdentityModuleSchema.Name, Schema, IdentityModuleSchema.Version));
-            }
-            if (await provider.MissingAsync(ct) is { } missing)
-            {
-                throw new InvalidOperationException(AccountEndingChecks.ProviderUngranted.Format(context.Descriptor.Name, missing));
-            }
+            await JudgedAsync(context, ct);
+        }
+        catch (Exception e)
+        {
+            Hold(context, e);
+            throw;
+        }
+    }
+
+    public async Task EndAsync(CancellationToken ct)
+    {
+        var context = Running();
+        try
+        {
+            var provider = await JudgedAsync(context, ct);
             var subject = context.Principal.Subject;
             // Core's first: it takes each partition's and parent's turn before the subject's lock, the order every way a membership is
             // made takes them in; the identity provider's ending takes the subject's lock again, already held.
@@ -91,10 +79,48 @@ internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation curre
         }
         catch (Exception e)
         {
-            context.Refuse(e is OperationRefusedException refused ? refused.Refusal
-                : factory.Classify(e) ?? Error.Internal(System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString()));
+            Hold(context, e);
             throw;
         }
+    }
+
+    private OperationContext Running() => AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
+        ? running
+        : throw new InvalidOperationException(AccountChecks.OutsideHandler.Format());
+
+    private void Hold(OperationContext context, Exception e) =>
+        context.Refuse(e is OperationRefusedException refused ? refused.Refusal
+            : factory.Classify(e) ?? Error.Internal(System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString()));
+
+    /// <summary>Everything about the caller and the deployment an ending can judge before it changes anything: reads alone, no lock.</summary>
+    private async Task<IProviderEndings> JudgedAsync(OperationContext context, CancellationToken ct)
+    {
+        if (!context.DeclaresWrite)
+        {
+            throw new InvalidOperationException(AccountChecks.NotWrite.Format(context.Descriptor.Name));
+        }
+        if (NotThePerson(context) is { } who)
+        {
+            throw new OperationRefusedException(Error.Forbidden(LeveeErrors.AccountPersonOnly,
+                $"An account is ended by its own person, signed in with their own token and sending the write themselves; {context.Descriptor.Name} was sent {who}, so nothing was ended."));
+        }
+        if (services.GetService<IProviderEndings>() is not { } provider)
+        {
+            throw new InvalidOperationException(AccountEndingChecks.NoProvider.Format(context.Descriptor.Name));
+        }
+        if (!await SubjectEndings.ExecutableAsync(db, LeveeSchema.AccountEndingFunctions(Schema)[0], ct))
+        {
+            throw new InvalidOperationException(PostgresChecks.AccountEndNotInstalled.Format(context.Descriptor.Name, Schema));
+        }
+        if (!await SubjectEndings.ExecutableAsync(db, IdentityModuleSchema.EndFunction(Schema), ct))
+        {
+            throw new InvalidOperationException(AccountEndingChecks.Older.Format(IdentityModuleSchema.Name, Schema, IdentityModuleSchema.Version));
+        }
+        if (await provider.MissingAsync(ct) is { } missing)
+        {
+            throw new InvalidOperationException(AccountEndingChecks.ProviderUngranted.Format(context.Descriptor.Name, missing));
+        }
+        return provider;
     }
 
     /// <summary>How the call was sent, where it isn't by the person themselves with their own token; null where it is.</summary>

@@ -10,3 +10,4 @@ const Levee.LeveeErrors.AccountEnded = "account.ended" -> string!
 const Levee.LeveeErrors.AccountPersonOnly = "account.person_only" -> string!
 Levee.ICallerAccount
 Levee.ICallerAccount.EndAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.ICallerAccount.JudgeAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

@@ -1263,13 +1263,14 @@ long, and what the handler removes itself.
 ### An account ended by its person
 
 A person deletes their own account in a write of their own, and the tenant of one that's theirs with it: the handler ends the
-partition (`IMemberships.EndAsync`) and the account (`ICallerAccount.EndAsync`, Levee.Identity's), in either order. Here what
-a vendor keeps of them goes first, and what the app keeps is copied while the account still answers:
+partition (`IMemberships.EndAsync`) and the account (`ICallerAccount.EndAsync`, Levee.Identity's), in either order. Here the
+caller is judged first (`ICallerAccount.JudgeAsync`), what a vendor keeps of them goes next, and what the app keeps is copied
+while the account still answers:
 
 <!-- snippet: own-account-delete-contract -->
 ```csharp
 // A person deleting their account, and the tenant of one that's theirs with it, in one write: it holds the tenant as it opens,
-// and it's External, since it removes their saved cards at the payment vendor first.
+// and it's External, since it removes their saved cards at the payment vendor before anything ends.
 [Operation("accounts.delete", "owner", Summary = "Deletes the caller's account and the tenant that's theirs.", Effects = Effects.Write | Effects.External,
     Idempotency = Idempotency.Idempotent, EndsPartition = true)]
 public sealed record DeleteAccount(string Account) : IOperation<Unit>, IScopedOperation
@@ -1286,7 +1287,9 @@ internal sealed class DeleteAccountHandler(ISavedCards cards, ICallerAddresses a
 {
     public async Task<Result<Unit>> HandleAsync(DeleteAccount operation, OperationContext context, CancellationToken ct)
     {
-        // The vendor first: a rollback can't undo it, so it's one that's safe to repeat when the write is sent again.
+        // Judged before the vendor: a call the ending would refuse (an assistant's, an MCP call, a Host from before) reaches nothing.
+        await account.JudgeAsync(ct);
+        // The vendor next: a rollback can't undo it, so it's one that's safe to repeat when the write is sent again.
         if (await cards.ForgetAsync(operation.Account, ct) is { IsSuccess: false } failed)
         {
             return failed.Error;
@@ -1323,8 +1326,9 @@ app.MapPost("/account/delete", async (HttpContext http, LeveeClient platform, Ca
   themselves ends it: their own token, validated by Levee's sign-in for that very request, mapped to them, and sent by their own
   client over Levee's routes (the ops route, or the app's own API route). A third-party client acting for them, staff, a guest,
   an API key, a server's client, a job or a process run for them, a write sent from inside another, an assistant's call (its
-  `Levee-Origin`) and an MCP call are all refused `account.person_only`, nothing in the database changed (what the handler
-  did at a vendor before it stands); the policy's comparison refuses anyone else first (`access.denied`). A write with no tenant of the person's (an `Unscoped` one) ends the account alone, which
+  `Levee-Origin`) and an MCP call are all refused `account.person_only`, nothing changed: `ICallerAccount.JudgeAsync`, awaited
+  first, refuses them before the handler reaches the vendor, and `EndAsync` judges the same again; the policy's comparison
+  refuses anyone else first (`access.denied`). A write with no tenant of the person's (an `Unscoped` one) ends the account alone, which
   in an app of accounts of one's own leaves the tenant's rows with no one to reach them: end both.
 - **Every membership of theirs goes with it.** Their memberships of other partitions and of organizations are removed in the same
   transaction, and every partition's cached reads move on. The top role is judged once the write is done, with what each
@@ -1332,10 +1336,13 @@ app.MapPost("/account/delete", async (HttpContext http, LeveeClient platform, Ca
   organization with no holder of it fails the write `scope.last_owner`, and everything in the database rolls back, the tenant's
   ending included; an act at a vendor before it doesn't.
   The app tells them to hand that one to another owner, or close it, and delete again.
-- **The vendor first, and safe to repeat.** What a vendor keeps of them (their saved cards at the payment vendor) is removed before
-  anything ends, since no rollback reaches it: a delete by id (`Acts.Idempotently`), its "already gone" answer read as done,
-  so the write sent again after a refusal finds it done. It runs before Levee judges the caller, so a call the account's
-  ending refuses (`account.person_only`) has reached the vendor too: an act there that's harmful alone doesn't go first.
+- **Judged first, then the vendor, safe to repeat.** `ICallerAccount.JudgeAsync` refuses, changing nothing and holding no lock,
+  everything the ending would of the caller and the deployment: anyone but the person, a process without Levee.Identity's Host
+  side, a schema, grants or sign-in store from before. Refused, it fails the write even where the handler catches it. Then what
+  a vendor keeps of them (their saved cards at the payment vendor) is removed before anything ends, since no rollback reaches it:
+  a delete by id (`Acts.Idempotently`), its "already gone" answer read as done, so the write sent again after a refusal finds it
+  done. Judging first doesn't promise the ending: `scope.last_owner`, `store.contention`, the tenant's own refusals and the
+  provider's proof that it reaches the app's database come after the vendor's act, which stands.
 - **Copy what you keep before ending it.** `ICallerAddresses.MineAsync` answers in the same handler before
   `ICallerAccount.EndAsync` (the phone onto the agreement, whose table is kept,
   [Rows when a partition ends](postgres.md#rows-when-a-partition-ends)). From the commit, every unit of work in the ended

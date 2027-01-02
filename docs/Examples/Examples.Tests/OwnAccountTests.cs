@@ -111,7 +111,7 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
     }
 
     [Fact]
-    public async Task An_assistants_call_with_the_persons_token_is_refused_the_account_after_the_vendors_call_has_gone()
+    public async Task An_mcp_call_and_an_assistants_call_with_the_persons_token_are_refused_before_the_vendor_is_reached()
     {
         using var http = Client();
         var (token, person) = await SignInAsync(http, Phone());
@@ -119,10 +119,12 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
         pipeline.Payments.Answers(HttpStatusCode.NoContent);
 
         var assisted = await SendAsync(http, "accounts.delete", new { account = person }, token, origin: "assistant");
+        var tool = await CallToolAsync(http, "accounts_delete", new { account = person }, token);
 
         Assert.Equal((HttpStatusCode.Forbidden, "account.person_only"), (assisted.Status, assisted.Body.GetProperty("code").GetString()));
-        // The handler's vendor call comes before the account's ending judges who sent it: the cards are gone, nothing else is.
-        Assert.Single(pipeline.Payments.Sent, s => s.Path.EndsWith($"cards/{person}", StringComparison.Ordinal));
+        Assert.True(tool.GetProperty("isError").GetBoolean(), tool.ToString());
+        Assert.Contains("account.person_only", tool.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(pipeline.Payments.Sent, s => s.Path.EndsWith(person, StringComparison.Ordinal));
         Assert.Equal(0, await CountAsync("select count(*) from identity.levee_account_endings where subject = $1", person));
         Assert.Equal(1, await CountAsync("select count(*) from agreements where \"Account\" = $1 and \"ClosedAt\" is null", person));
     }
@@ -190,6 +192,33 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
         using var response = await http.SendAsync(request, Ct);
         var text = await response.Content.ReadAsStringAsync(Ct);
         return (response.StatusCode, text.Length == 0 ? default : JsonSerializer.Deserialize<JsonElement>(text));
+    }
+
+    /// <summary>A tool called over the Host's MCP route with the person's own token, in a session opened as a client opens one.</summary>
+    private static async Task<JsonElement> CallToolAsync(HttpClient http, string tool, object arguments, string token)
+    {
+        string? session = null;
+        async Task<JsonElement> RpcAsync(object message)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "mcp") { Content = JsonContent.Create(message) };
+            request.Headers.Authorization = new("Bearer", token);
+            request.Headers.Accept.ParseAdd("application/json");
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            if (session is not null)
+            {
+                request.Headers.Add("Mcp-Session-Id", session);
+            }
+            using var response = await http.SendAsync(request, Ct);
+            session ??= response.Headers.TryGetValues("Mcp-Session-Id", out var id) ? id.Single() : null;
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            var json = text.Split('\n').Select(l => l.StartsWith("data:", StringComparison.Ordinal) ? l[5..].Trim() : l.Trim()).FirstOrDefault(l => l.StartsWith('{'));
+            return json is null ? default : JsonSerializer.Deserialize<JsonElement>(json);
+        }
+        await RpcAsync(new { jsonrpc = "2.0", id = 1, method = "initialize",
+            @params = new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "test", version = "1" } } });
+        await RpcAsync(new { jsonrpc = "2.0", method = "notifications/initialized" });
+        var called = await RpcAsync(new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name = tool, arguments } });
+        return called.GetProperty("result");
     }
 
     /// <summary>The account the identity store holds for a confirmed phone.</summary>
