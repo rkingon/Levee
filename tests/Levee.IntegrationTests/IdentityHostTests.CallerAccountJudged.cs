@@ -223,8 +223,8 @@ internal sealed class JudgeMineInHandler(ICallerAccount account) : IOperationHan
     }
 }
 
-/// <summary>A person's write that sends the judging write from inside it.</summary>
-[Operation("accounts.judge_mine_sent", "signed-in", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+/// <summary>A person's write that sends the judging write from inside it; External, so what it sends is within what it declares.</summary>
+[Operation("accounts.judge_mine_sent", "signed-in", Unscoped = true, Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
 public sealed record JudgeMineSent(string Vendor) : IOperation<Unit>;
 
 internal sealed class JudgeMineSentHandler(Dispatcher dispatcher) : IOperationHandler<JudgeMineSent, Unit>
