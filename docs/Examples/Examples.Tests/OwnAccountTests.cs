@@ -209,16 +209,20 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
                 request.Headers.Add("Mcp-Session-Id", session);
             }
             using var response = await http.SendAsync(request, Ct);
+            Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync(Ct)}");
             session ??= response.Headers.TryGetValues("Mcp-Session-Id", out var id) ? id.Single() : null;
             var text = await response.Content.ReadAsStringAsync(Ct);
             var json = text.Split('\n').Select(l => l.StartsWith("data:", StringComparison.Ordinal) ? l[5..].Trim() : l.Trim()).FirstOrDefault(l => l.StartsWith('{'));
             return json is null ? default : JsonSerializer.Deserialize<JsonElement>(json);
         }
-        await RpcAsync(new { jsonrpc = "2.0", id = 1, method = "initialize",
+        var initialized = await RpcAsync(new { jsonrpc = "2.0", id = 1, method = "initialize",
             @params = new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "test", version = "1" } } });
+        Assert.True(initialized.TryGetProperty("result", out _), initialized.ToString());
+        Assert.NotNull(session);
         await RpcAsync(new { jsonrpc = "2.0", method = "notifications/initialized" });
         var called = await RpcAsync(new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name = tool, arguments } });
-        return called.GetProperty("result");
+        Assert.True(called.TryGetProperty("result", out var result), called.ToString());
+        return result;
     }
 
     /// <summary>The account the identity store holds for a confirmed phone.</summary>

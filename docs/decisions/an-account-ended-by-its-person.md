@@ -14,11 +14,11 @@ Only the person, their own token validated by Levee for that very request and se
 delegate, staff, a guest, a key, a client, a job or a process, a write sent from inside another, an assistant's or an MCP call
 is refused `account.person_only`. `ICallerAccount.JudgeAsync()`, awaited first in the handler, refuses every caller and every
 deployment the ending would (the person alone, the schema, grants and sign-in store of this release), changing nothing and
-holding no lock, so what no rollback reaches (a vendor's act) is done only for a call the ending would take; `EndAsync` judges
-the same again, and what only ending judges (the last owner, contention, the tenant's own refusals, the provider's proof that
-it reaches the app's database) comes after. The top role is judged as the write commits, what organizations give counted and
-the partition the write ends left out: the last owner elsewhere fails the write `scope.last_owner`, everything rolled back. From the commit
-every way a membership is made (a grant, an acceptance, a founding, the Tool's) refuses the subject `account.ended`, one that
+holding no lock, so what no rollback reaches (a vendor's act) is never done for a caller or a deployment it refuses;
+`EndAsync` judges the same again, and what only ending judges (the last owner, contention, the tenant's own refusals, the
+provider's proof that it reaches the app's database) comes after. The top role is judged as the write commits, what
+organizations give counted and the partition the write ends left out: the last owner elsewhere fails the write
+`scope.last_owner`, everything rolled back. From the commit every way a membership is made (a grant, an acceptance, a founding, the Tool's) refuses the subject `account.ended`, one that
 waited on the ending included, by a trigger on the membership tables reading the subject's record after its lock. Refused,
 nothing changed, where the schema or grants are older; every validating Host, writer and queue worker runs this release first
 ([An account ended by its person](../security.md#an-account-ended-by-its-person)).
