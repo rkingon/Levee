@@ -122,6 +122,11 @@ public static partial class LeveeSchema
                 if current_setting('transaction_read_only') = 'on' then
                   raise exception 'A membership is changed in a write' using errcode = '25006';
                 end if;
+                -- An ended partition's write grants nothing after the ending, its own unit's included.
+                if to_regclass('{{schema}}.{{PartitionEndedTable}}') is not null and exists (select 1 from {{schema}}.{{PartitionEndedTable}} e
+                    where e.partition = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1)) then
+                  raise exception 'The partition % was ended', split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1) using errcode = '{{PartitionEndedState}}';
+                end if;
                 return split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1);
               end $$;
             {{RolesFunction(schema)}}

@@ -12,3 +12,13 @@ public sealed record OpenAccount(string Account) : IOperation<Unit>, IScopedOper
     string IScopedOperation.ScopeKey => Account;
 }
 // end-snippet
+
+// begin-snippet: own-account-close-contract
+// A person's own account closed: its write ends the partition, holding it from every other write as it opens.
+[Operation("accounts.close", "account", Summary = "Closes the caller's own account.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+// end-snippet

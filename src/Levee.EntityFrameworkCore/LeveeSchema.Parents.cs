@@ -371,6 +371,19 @@ public static partial class LeveeSchema
                   perform 1 from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched) order by m.partition for update;
                   execute format('select coalesce(array_agg(%1$I::text), ''{}''), coalesce(array_agg(%2$I::text), ''{}'') from %3$s where %1$I::text = any ($1) and %1$I::text collate "C" = any ($1)',
                     s.partition_column, s.parent_column, s.relation) into v_partitions, v_parents using v_touched;
+                  -- An ended partition is never mapped again: read in a statement of its own, after the mapping's lock an ending
+                  -- holds from its write's open, which only read committed sees committed while it waited.
+                  if exists (select 1 from unnest(v_partitions, v_parents) n(p, g)
+                             where not exists (select 1 from {{schema}}.{{ScopeParentTable}} m where m.partition = n.p and m.parent = n.g)) then
+                    if current_setting('transaction_isolation') <> 'read committed' then
+                      raise exception 'A partition is mapped to its parent in a transaction at read committed' using errcode = '25001',
+                        hint = 'Fix: make, or move, the partition''s row in a transaction at read committed, the default: only it sees an ending that committed while it waited.';
+                    end if;
+                    select string_agg(e.partition, ', ' order by e.partition) into v_empty from {{schema}}.{{PartitionEndedTable}} e where e.partition = any (v_partitions);
+                    if v_empty is not null then
+                      raise exception 'The partition % was ended, and an ended partition is never mapped again', v_empty using errcode = '{{PartitionEndedState}}';
+                    end if;
+                  end if;
                   delete from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched) and not (m.partition = any (v_partitions));
                   insert into {{schema}}.{{ScopeParentTable}} (partition, parent) select * from unnest(v_partitions, v_parents)
                     on conflict (partition) do update set parent = excluded.parent where {{schema}}.{{ScopeParentTable}}.parent is distinct from excluded.parent;
@@ -433,6 +446,7 @@ public static partial class LeveeSchema
             declare v_was text := current_setting('levee.platform', true);
             declare v_declared regclass;
             declare v_problems text;
+            declare v_keys text[];
             begin
               if to_regprocedure('{{schema}}.levee_parent()') is null then
                 raise exception 'Levee''s schema has no parents yet' using hint = 'Fix: run LeveeSchema.Upgrade (UpgradeLeveeSchema in a migration) as the owner first.';
@@ -491,6 +505,24 @@ public static partial class LeveeSchema
                 || 'for each statement execute function {{schema}}.levee_scope_parent_sync()', v_table);
               -- The rows already there, read past the table's own policy as the platform, for this statement alone.
               perform set_config('levee.platform', 'on', true);
+              -- Each key's mapping lock, tried: an ending holds it from its write's open and may go on to remove the partition's row
+              -- here, which this statement's own lock on the table would hold up. An ended partition is never mapped.
+              execute format('select coalesce(array_agg(p order by p), ''{}'') from (select distinct %1$I::text collate "C" p from %2$s) t', '{{partitionColumn}}', v_table)
+                into v_keys;
+              if exists (select 1 from unnest(v_keys) k where not pg_try_advisory_xact_lock(hashtextextended('{{ScopeParentTable}}:' || k, 0))) then
+                raise exception 'A partition in % is being ended as its parents are mapped', v_table using errcode = '55P03',
+                  hint = 'Fix: run the migration again once that write has committed.';
+              end if;
+              if cardinality(v_keys) > 0 and to_regclass('{{schema}}.{{PartitionEndedTable}}') is not null then
+                if current_setting('transaction_isolation') <> 'read committed' then
+                  raise exception 'Partitions are mapped to their parents in a transaction at read committed' using errcode = '25001';
+                end if;
+                select string_agg(e.partition, ', ' order by e.partition) into v_problems from {{schema}}.{{PartitionEndedTable}} e where e.partition = any (v_keys);
+                if v_problems is not null then
+                  raise exception 'The partition % was ended, and % still has its row', v_problems, v_table using errcode = '{{PartitionEndedState}}',
+                    hint = 'Fix: delete the ended partition''s row from ' || v_table::text || ' in the same migration, before EnableScopeParents.';
+                end if;
+              end if;
               delete from {{schema}}.{{ScopeParentTable}};
               execute format('insert into {{schema}}.{{ScopeParentTable}} (partition, parent) select %1$I::text, %2$I::text from %3$s',
                 '{{partitionColumn}}', '{{parentColumn}}', v_table);

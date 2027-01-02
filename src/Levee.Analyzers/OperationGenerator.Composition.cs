@@ -291,10 +291,11 @@ public sealed partial class OperationGenerator
         var holders = op.EveryHolder ? ".ReachingEveryHolder()" : op.Consenting ? ".ConsentingForHolder()" : "";
         var module = op.Module is null ? "" : $".OfModule({Literal(op.Module)})";
         var destructive = op.Destructive ? ".DestructiveCall()" : "";
+        var ends = op.EndsPartition ? ".EndingPartition()" : "";
         return (op.Streams
             ? $"global::Levee.OperationDescriptor.CreateSubscription<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, {flags})"
             : $"global::Levee.OperationDescriptor.{(joins ? "CreateJoining" : "Create")}<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, "
-                + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})") + nulls + holders + module + destructive;
+                + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})") + nulls + holders + module + destructive + ends;
     }
 
     /// <summary>

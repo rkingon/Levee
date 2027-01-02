@@ -163,6 +163,38 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         };
     }
 
+    public async Task<Result<Unit>> EndAsync(CancellationToken ct)
+    {
+        var context = Running("end the partition");
+        if (!context.Descriptor.EndsPartition || !context.DeclaresWrite)
+        {
+            throw new InvalidOperationException(MembershipChecks.EndUndeclared.Format(context.Descriptor.Name));
+        }
+        if (context.Scope.Key is not { } key || context.Scope.Subscope is not null)
+        {
+            throw new InvalidOperationException(MembershipChecks.EndOutsidePartition.Format(context.Descriptor.Name,
+                context.Scope.Key is null ? "outside any partition" : $"{context.Scope.Key}, a subscope of {context.Scope.Partition}",
+                context.Scope.Key is null ? ", an IScopedOperation, or CallerScoped by a caller bound to it" : $", {context.Scope.Partition}"));
+        }
+        if (context.Principal is IScopedPrincipal { ScopeKey: var bound } && bound.Contains(WorkScope.PartitionSeparator, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(MembershipChecks.EndByHeld.Format(context.Descriptor.Name, context.Principal.GetType().Name, $"bound to the subscope {bound}"));
+        }
+        if (context.Scope.Holder is { } holder)
+        {
+            throw new InvalidOperationException(MembershipChecks.EndByHeld.Format(context.Descriptor.Name, context.Principal.GetType().Name, $"holding the holder {holder}"));
+        }
+        var ended = await db.Database.SqlQuery<EndRow>(FormattableStringFactory.Create(
+            $"select o_refused as \"Refused\", o_detail as \"Detail\" from {Schema}.levee_partition_end()")).SingleAsync(ct);
+        if (ended.Refused is { } refused)
+        {
+            return Error.Conflict(LeveeErrors.PartitionHeld, $"The partition {key} {refused}, so nothing was ended. {ended.Detail}");
+        }
+        // Its finish is the unit's, last before it commits: what the handler does after is the app's rows of it.
+        ((PostgresUnitOfWork)Aggregates.SealingOf(db)!.Work).EndedPartition = key;
+        return Unit.Value;
+    }
+
     public async Task<ParentsPage> ParentsAsync(string? after, int limit, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);

@@ -60,6 +60,7 @@ jobs and `LeveeClient` try it again.
 | `role.taken` | Conflict | 409 | no | A role a tenant defines named as another role its home has already: nothing was written. |
 | `role.unknown` | Validation | 400 | no | A role a tenant defined (`TenantRole`) asked for where it isn't one: not homed at the partition or its parent, or at the parent's level not the parent's, or deleted; or an invitation accepted that names such a role, which stays pending. Nothing was written. |
 | `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
+| `scope.ended` | Forbidden | 403 | no | The partition was ended (`IMemberships.EndAsync`): nothing in it is read or written from then on, in any scope of it, by any caller; and the write that ended it grants, invites and issues nothing after. Its key never comes back. |
 | `scope.guest` | Forbidden | 403 | no | An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants. |
 | `scope.holder` | Forbidden | 403 | no | A holder where none may be: a caller held to one (`IHeldPrincipal`) outside its own scope's key or reaching every holder (`Any`), an input naming one (`IHeldOperation`) sent by anyone but the platform, or named outside a partition; or a stream's caller now holding another. Nothing was read. |
 | `scope.last_owner` | Conflict | 409 | no | It would leave no holder of the top role (the first `LeveeOptions.Membership` declares), in a partition or at a parent's level: a change that takes it from its last holder, revoking them included, or a lesser role granted where no one holds it yet. Nothing was written. |
@@ -67,6 +68,7 @@ jobs and `LeveeClient` try it again.
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
 | `scope.parent` | Forbidden | 403 | no | An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`Parent`) where it runs under none: nothing was counted, and its handler didn't run. |
 | `scope.parent_held` | Conflict | 409 | no | A parent's ending (`IMemberships.EndParentAsync`) refused while something Levee can't end with it still holds it: a partition under it whose only holder of the top role is the parent's, or a credential receipt still open for a client at it. Nothing was changed. |
+| `scope.partition_held` | Conflict | 409 | no | A partition's ending (`IMemberships.EndAsync`) refused while something Levee can't end with it still holds it: the partition is under a parent, or a module keeping rows of it refuses (a credential receipt still open). Nothing was changed. |
 | `scope.role` | Forbidden | 403 | no | None of the member's roles grants the access (`LeveeOptions.Membership`): nothing was read. |
 | `scope.taken` | Conflict | 409 | no | A founding write (`Joins = Join.Found`) for a partition with a member or an audited write: nothing was read or written. |
 | `scope.undeclared` | Forbidden | 403 | no | No scope declared, or several: the contract is wrong (LEVEE106). |

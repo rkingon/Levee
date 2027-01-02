@@ -1177,6 +1177,69 @@ there (`scope.member`); a key already occupied is `scope.taken`. **You decide:**
 the policy's comparison and its test, and no rule's: a policy granting a person by kind builds, and admits a second member;
 and what a new account starts with.
 
+### A partition ended
+
+A tenant closed (an account of one person's own, a workspace wound down) ends Levee's rows of it and the app's in one write:
+the partition's own write, declaring it with `EndsPartition = true`, calls `IMemberships.EndAsync`:
+
+<!-- snippet: own-account-close-contract -->
+```csharp
+// A person's own account closed: its write ends the partition, holding it from every other write as it opens.
+[Operation("accounts.close", "account", Summary = "Closes the caller's own account.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: own-account-close-handler -->
+```csharp
+internal sealed class CloseAccountHandler(IMemberships memberships) : IOperationHandler<CloseAccount, Unit>
+{
+    // Levee's rows of the account and the app's end together: what the migrations declare removed or kept is finished before the
+    // commit, and a table left undeclared with rows fails the write. Under a parent it's refused (scope.partition_held).
+    public Task<Result<Unit>> HandleAsync(CloseAccount operation, OperationContext context, CancellationToken ct) => memberships.EndAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+- **Levee's, at once, in every scope of it.** Every member, the last owner included; every tenant role homed there; its
+  route claims; every OAuth grant of its connections (its tokens and anything staged cleared, its consent moved on, as a
+  row's removal retires it) and every attempt begun there; and each installed module's rows of it, through the module's
+  own part of the ending. The write's audit is the record of who ended it.
+- **The app's, as its migrations say.** Each table held to a scope is looked in, every subscope's and holder's rows:
+  what the handler removed is gone, a table declared `RemoveAtEnding` is emptied by Levee after the handler's last save,
+  and one declared `KeepAfterEnding` keeps its rows, with the reason and period it was declared with
+  ([Rows when a partition ends](postgres.md#rows-when-a-partition-ends)). A row left in any other fails the write, rolled
+  back: the log names the tables and the fix, the caller is answered `internal`.
+- **Its key never comes back.** The partition's tombstone (`levee_partition_ended`) holds every unit of work from then on:
+  a read, a write, a founding, a Tool-provisioned client with no membership to lose, in any subscope, is answered
+  `scope.ended`; so is a grant or a tenant role after `EndAsync` in the same write. The Tool's
+  `LeveeOwner.GrantMembershipAsync` refuses it too, and a platform's write that would map it under a parent.
+- **Refused, nothing changed.** `scope.partition_held` while the partition is under a parent (the platform's write removes
+  or moves its row first), or a module refuses it (a credential receipt still open). The call is refused outright from a
+  write that doesn't declare it, at a subscope's key, by a caller bound to a subscope or holding a holder, or sent from
+  inside another operation, and a write declaring it sends no write of its own.
+- **Held still while it commits.** The write declaring it holds the partition from every other write as its unit of work
+  opens: a write begun before it commits first (its rows the ending's to remove), one begun after waits and is refused
+  `scope.ended`. It polls for that hold rather than queue for it, so a write already holding the partition, and one it
+  sends from inside its handler or a transaction beside it (an OAuth grant's tokens the vendor issued once), are never held
+  up by an ending waiting; a partition written steadily can keep its ending waiting up to ten seconds, then it's answered
+  `store.contention`, to send again. Reads take no hold: one begun before the commit reads as before it. A write sent again
+  after the ending committed is answered `scope.ended`.
+- **Upgrading.** The call is this release's: Levee's schema upgraded by a migration (`UpgradeLeveeSchema`), then its
+  modules and the runtime role's grants, as the Tool deploys them. Every Host, worker and Tool runs this release, and every
+  unit of work begun before the upgrade has ended, before any partition is ended: one of a release before holds no
+  partition from its ending. A module keeping rows of partitions installed from before it ends them refuses the ending,
+  rather than leave its rows live.
+
+**Held:** only the partition's own write declaring it ends it, with every row of Levee's there, and the database refuses
+every unit of work in it from the commit (`scope.ended`); a row of it left in a table no migration declared fails the
+write. **You decide:** when a partition is ended and who may send the write, what of the app's each table keeps and for how
+long, and what the handler removes itself.
+
 ### An invitation by address
 
 An owner invites someone by their email address or phone number, never by a subject they can't know, and the person who

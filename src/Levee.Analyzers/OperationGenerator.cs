@@ -535,6 +535,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var everyHolder = named.TryGetValue("Holders", out var hd) && hd is 1;
         var consenting = hd is 2;
         var destructive = named.TryGetValue("Destructive", out var de) && de is true;
+        var ends = named.TryGetValue("EndsPartition", out var ep) && ep is true;
         var module = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.ModuleOperationAttribute)
             ?.ConstructorArguments.FirstOrDefault().Value as string;
         var metadata = type.GetAttributes()
@@ -642,6 +643,11 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.JoinUnfit, location, name, joins == 1 ? "Found" : "Invited", unfit.Why, unfit.Fix));
         }
 
+        if (ends && EndFit.Refusal(streams, (effects & 2) != 0, (scoped || callerScoped) && scopes == 1, joins != 0) is { } unending)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.EndUnfit, location, name, unending.Why, unending.Fix));
+        }
+
         if (destructive && (streams ? ("is a subscription, which no approval holds as it streams", "take Destructive off")
                 : (effects & ~1) == 0 ? ("only reads, so nothing it does needs taking back", "take Destructive off")
                 : idempotency is not (1 or 2) ? ($"declares Idempotency.{IdempotencyText(idempotency)}, and a call whose answer was lost is approved again and runs again",
@@ -657,7 +663,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             Reserved(type, name, access, module, location, context);
         }
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
-            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder, Consenting = consenting, Destructive = destructive, Module = module };
+            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder, Consenting = consenting, Destructive = destructive, EndsPartition = ends, Module = module };
     }
 
     /// <summary>Whether <paramref name="type"/>'s <c>HolderKey</c> is always a literal <c>null</c>, <c>""</c> or <c>default</c>.</summary>
@@ -806,6 +812,9 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
         /// <summary>It declares <c>Destructive = true</c>.</summary>
         public bool Destructive { get; init; }
+
+        /// <summary>It declares <c>EndsPartition = true</c>.</summary>
+        public bool EndsPartition { get; init; }
 
         /// <summary>The module of Levee's own contributing it (<c>[LeveeModuleOperation]</c>), or null for the app's own.</summary>
         public string? Module { get; init; }

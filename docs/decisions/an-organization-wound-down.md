@@ -6,6 +6,8 @@ from: a trial
 
 # An organization wound down, its last member removed
 
+Partly superseded by [A partition ended, its last owner included, so a person can close their own account](a-partition-ended.md): the organization's ending still holds; a partition is now ended by its own write.
+
 Built: `IMemberships.EndParentAsync(organization)`, from the platform's write naming it, ends Levee's rows of the
 organization at once: every member, the last owner included, every client registered at it and every pending invitation
 to it. The app retires its own rows of it in the same handler, so both commit or neither does, with no callback of

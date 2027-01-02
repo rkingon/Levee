@@ -328,9 +328,9 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
 
     private static async Task<Beside> BesideAsync(OperationContext call, string provider, CancellationToken ct)
     {
-        var (connection, schema, target) = await (call.Unit?.BesideAsync(ct)
+        var beside = await (call.Unit?.BesideAsync(ct)
             ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, provider)));
-        return new Beside((NpgsqlConnection)connection, schema, target, call.Scope, call.Descriptor.Name);
+        return new Beside((NpgsqlConnection)beside.Connection, beside.Schema, beside.Target, call.Scope, call.Descriptor.Name, beside.Of);
     }
 
     private static NpgsqlParameter[] Key(WorkScope scope, OAuthGrantKey key) =>
@@ -366,7 +366,7 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
     /// A connection of the grant's own, held to the operation's scope and its database, each use a transaction of its own that's
     /// committed before the connection goes back to the pool: what a claim's end keeps once the operation has ended.
     /// </summary>
-    private sealed class Beside(NpgsqlConnection connection, string schema, object target, WorkScope scope, string operation) : IAsyncDisposable
+    private sealed class Beside(NpgsqlConnection connection, string schema, object target, WorkScope scope, string operation, int of) : IAsyncDisposable
     {
         public WorkScope Scope => scope;
 
@@ -389,7 +389,8 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
             {
                 // Read committed whatever the database's default: each writer sees a retirement that committed while it waited.
                 await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
-                await PostgresBilledSendLedger.ScopeAsync(connection, tx, scope, target, ct);
+                // Its caller named, so a partition's ending deciding to disconnect at the vendor uses its own grant (levee_partition_unended).
+                await PostgresBilledSendLedger.ScopeAsync(connection, tx, scope, target, ct, besideOf: of);
                 var (answer, commit) = await work(connection, tx);
                 if (commit)
                 {

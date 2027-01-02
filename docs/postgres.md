@@ -484,6 +484,37 @@ was enqueued holding doesn't run. A policy installed by hand and later dropped i
 spelling, which tables are held and the column naming each row's, which operations reach every holder, and who may
 call them.
 
+### Rows when a partition ends
+
+A partition ended ([A partition ended](security.md#a-partition-ended)) leaves no row of the app's behind that no migration
+spoke for: each table `levee_scope()` holds to a partition says, once, in the migration that makes it, what its rows of an
+ended partition become:
+
+<!-- snippet: partition-ending-migration -->
+```csharp
+migrationBuilder.KeepAfterEnding("bills", "Invoices are kept seven years for the tax authority.", KeptFor.Days(2555));
+migrationBuilder.RemoveAtEnding("digests"); // every mode's and holder's rows, which the handler doesn't reach
+```
+<!-- end-snippet -->
+
+- **`KeepAfterEnding(table, reason, period)`** keeps them, every subscope's and holder's: the reason as a person reads it,
+  the period after the ending (`KeptFor.Days(n)`, or `KeptFor.Ever`, said so). Both are recorded
+  (`levee_partition_disposition`).
+- **`RemoveAtEnding(table)`** has Levee remove them as the ending write finishes, after its handler's last save: what the
+  handler can't reach (another subscope's, another holder's, a table only the platform writes). Levee removes a row only
+  from a table so declared, only once no row of another table references it, children before their parents whatever was
+  declared first; a row still referenced (another partition's, or an undeclared table's) fails the ending instead of
+  cascading.
+- **Neither:** the handler removes them itself, or the ending fails, rolled back, its log naming the table.
+
+Each refuses, as the migration runs, a table no scope holds a partition's row in, one of Levee's own, and a kept table with
+no reason. Declared again, a table's rows become what it now says. A table renamed, or dropped and made again, loses its
+declaration, so an ending refuses its rows until it's declared again.
+
+**Held:** Levee deletes only from a table its owner declared, and every table held to a scope holds none of an ended
+partition's rows but those declared kept, or the ending's write doesn't commit. **You decide:** which tables keep their rows,
+why and for how long, and which are removed.
+
 ### The Tool, whole
 
 The docs' Tool is every step above, in its order, compiled with the rest; on Levee.Identity it opens

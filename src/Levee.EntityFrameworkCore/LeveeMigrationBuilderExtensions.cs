@@ -17,6 +17,10 @@ namespace Levee.EntityFrameworkCore;
     Shape = "migrationBuilder.EnableScopeParentWrites(table, \"OrganizationId\") on the organization's table; an [Operation(..., Level = ScopeLevel.Parent, Effects = Effects.Write)] on an IParentScopedOperation input writes it, its role there granting the access. Never a platform write sent as the member.",
     Index = "`EnableScopeParentWrites`, a write at `Level = ScopeLevel.Parent`",
     Doc = "docs/security.md#An organization's own rows")]
+[Brief("Rows a closed tenant leaves (kept for the law or a dispute, or removed with it)",
+    Shape = "In the migration that makes each table held to a scope, after its isolation: migrationBuilder.KeepAfterEnding(table, \"<why it's kept>\", KeptFor.Days(<days>)) (KeptFor.Ever for no end) or migrationBuilder.RemoveAtEnding(table); the write declaring EndsPartition = true calls IMemberships.EndAsync and removes the rest itself. Never a table left undeclared with rows, which fails the ending.",
+    Index = "`KeepAfterEnding` / `RemoveAtEnding`, in a migration",
+    Doc = "docs/postgres.md#Rows when a partition ends")]
 public static class LeveeMigrationBuilderExtensions
 {
     /// <summary>
@@ -264,6 +268,25 @@ public static class LeveeMigrationBuilderExtensions
             [var one] => (IDesignTimeDbContextFactory<TContext>)Activator.CreateInstance(one, nonPublic: true)!,
             _ => throw new InvalidOperationException(PostgresChecks.HoldFactories.Format(typeof(TContext).Name, string.Join(", ", found.Select(t => t.Name)))),
         };
+    }
+
+    /// <summary>
+    /// <see cref="LeveeSchema.KeepAfterEnding"/>: <paramref name="table"/>'s rows of an ended partition kept, for
+    /// <paramref name="reason"/>, <paramref name="period"/> after the ending (<see cref="KeptFor.Ever"/> for no end).
+    /// </summary>
+    public static MigrationBuilder KeepAfterEnding(this MigrationBuilder migrationBuilder, string table, string reason, KeptFor period, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.KeepAfterEnding(table, reason, period, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary><see cref="LeveeSchema.RemoveAtEnding"/>: <paramref name="table"/>'s rows of an ended partition removed as its ending finishes.</summary>
+    public static MigrationBuilder RemoveAtEnding(this MigrationBuilder migrationBuilder, string table, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.RemoveAtEnding(table, schema));
+        return migrationBuilder;
     }
 
     public static MigrationBuilder MakeAppendOnly(this MigrationBuilder migrationBuilder, string table, string schema = "public")
