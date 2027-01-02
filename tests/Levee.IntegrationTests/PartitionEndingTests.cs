@@ -283,6 +283,39 @@ public sealed partial class PartitionEndingTests(PostgresFixture postgres) : ICl
         Assert.Equal("members=2 ended=0 notes=2 kept=1 removed=1 held=4 plan=1 profiles=1 addresses=1", await LeftAsync(db, Acme));
     }
 
+    /// <summary>
+    /// A table declared removed whose rows are inherited by another, and another partition's row referencing the inheriting one's
+    /// with a cascade: nothing is removed through the cascade, and the ending refuses.
+    /// </summary>
+    [Fact]
+    public async Task A_row_another_partition_references_through_an_inheriting_table_holds_the_ending()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"""
+            create table ending_base (id uuid primary key, account text not null);
+            {LeveeSchema.Isolation("ending_base", "account")}
+            create table ending_sub () inherits (ending_base);
+            alter table ending_sub add primary key (id);
+            {LeveeSchema.Isolation("ending_sub", "account")}
+            create table ending_refs (id uuid primary key, account text not null, sub uuid references ending_sub (id) on delete cascade);
+            {LeveeSchema.Isolation("ending_refs", "account")}
+            {LeveeSchema.RemoveAtEnding("ending_base")}
+            {LeveeSchema.RemoveAtEnding("ending_sub")}
+            {LeveeSchema.KeepAfterEnding("ending_refs", "Another account's records.", KeptFor.Ever)}
+            {LeveeSchema.Grants("app")}
+            select set_config('levee.platform', 'on', true);
+            insert into ending_sub values ('00000000-0000-0000-0000-0000000000d1', '{Acme}');
+            insert into ending_refs values (gen_random_uuid(), '{Globex}', '00000000-0000-0000-0000-0000000000d1');
+            """);
+        using var host = Build(db);
+
+        var closed = await DispatcherOf(host).SendAsync(new CloseAccount(Acme), new Person("ada"), Ct);
+
+        Assert.Equal(LeveeErrors.Internal, closed.Error?.Code);
+        Assert.Equal(1L, await ScalarAsync(db, "select count(*) from ending_refs"));
+        Assert.Equal(1L, await ScalarAsync(db, "select count(*) from ending_sub"));
+    }
+
     [Fact]
     public async Task A_table_is_declared_only_where_a_partition_can_have_rows_and_kept_only_for_a_reason()
     {

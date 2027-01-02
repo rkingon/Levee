@@ -30,7 +30,8 @@ The shapes later work builds on:
   `AdoptClientAsync` do; a platform-named issue or redemption (API access' credentials and receipts) calls
   `levee_partition_fence(<scope key>, 'shared')` the same way. A writer beside a unit's transaction calls
   `levee_partition_unended(<key>)`, which defers to its caller where the caller is the ending (`levee.beside_of`, its
-  backend): its work goes on until the caller's `EndAsync`, and is refused after.
+  backend): it holds the ending's marker (`levee_partition_ending:<partition>`) shared until it commits, so the caller's
+  `EndAsync` waits for it and ends what it wrote, and once `EndAsync` holds the marker it's refused.
 - **A module's part.** Each module keeping a partition's rows (`api_access`, `inbound`, `invitations`, `plans`, `webhooks`)
   defines `levee_partition_end_<module>(p_partition text) returns void`, security definer, granted to no one; core calls it
   inside the ending, after its own rows and before the tombstone. It ends its rows of the partition and every subscope; to
@@ -47,8 +48,8 @@ The shapes later work builds on:
   still holding its rows; a deferred trigger on the tombstone runs it again at COMMIT, so no ending commits unfinished.
 
 What a nested write or a beside writer can't lose, and the ending's own vendor call before it ends, were a consumer's
-requirements. A beside writer inserting a connection's first grant as the ending commits, for a connection whose app row is
-kept, is ordered by the fence like any writer.
+requirements. A removed table's rows go only where no row references them through a foreign key into it or any table
+inheriting from it, so no cascade reaches a row the owner didn't declare.
 
 **Why:** a person who's the only member of their own account couldn't leave it: `scope.last_owner` refuses the last owner's
 revoke, and `EndParentAsync` is an organization's. The ending is Levee's because the rows are, and the app's rows are its

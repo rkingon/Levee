@@ -136,9 +136,11 @@ public static partial class LeveeSchema
                 if v_partition = '' then
                   return;
                 end if;
+                -- The ending's own: the ending marker held shared until this commits, so its EndAsync waits for what's written
+                -- here and ends it; once the ending holds the marker, nothing more is.
                 if v_of is not null and v_of <> pg_backend_pid()
                   and {{schema}}.levee_lock_held('{{PartitionEndedTable}}:' || v_partition, 'ExclusiveLock', v_of) then
-                  if {{schema}}.levee_lock_held('levee_partition_ending:' || v_partition, 'ExclusiveLock', v_of) then
+                  if not pg_try_advisory_xact_lock_shared(hashtextextended('levee_partition_ending:' || v_partition, 0)) then
                     raise exception 'The partition % was ended', v_partition using errcode = '{{PartitionEndedState}}';
                   end if;
                   return;
@@ -274,7 +276,8 @@ public static partial class LeveeSchema
                 end if;
                 -- A block of its own, so a module's refusal takes back everything it changed and leaves the write's transaction usable.
                 begin
-                  -- What a transaction beside this one reads as the ending done (levee_partition_unended), released with the block.
+                  -- What a transaction beside this one reads as the ending done (levee_partition_unended), waiting for any of them
+                  -- still writing, and released with the block.
                   perform pg_advisory_xact_lock(hashtextextended('levee_partition_ending:' || v_partition, 0));
                   perform {{schema}}.levee_membership_turn(v_partition);
                   delete from {{schema}}.{{MembershipTable}} m where m.partition = v_partition;
@@ -339,17 +342,22 @@ public static partial class LeveeSchema
                     end if;
                     execute format('select 1 from %s where %s for update', v_table.relation, v_rows);
                     v_referenced := false;
+                    -- Every foreign key into the rows the delete reaches: the table's own, and each table inheriting from it, or one of
+                    -- its partitions, whose rows the delete takes too.
                     for v_fk in
-                      select k.conrelid::regclass as child,
+                      with recursive tree(relation) as (
+                        select v_table.relation::oid
+                        union select i.inhrelid from pg_catalog.pg_inherits i join tree t on i.inhparent = t.relation)
+                      select k.conrelid::regclass as child, k.confrelid::regclass as parent, k.conrelid in (select t.relation from tree t) as inside,
                         (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.conkey) with ordinality u(attnum, n)
                           join pg_catalog.pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.attnum) as child_columns,
                         (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.confkey) with ordinality u(attnum, n)
                           join pg_catalog.pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.attnum) as parent_columns
-                      from pg_catalog.pg_constraint k where k.contype = 'f' and k.confrelid = v_table.relation
+                      from pg_catalog.pg_constraint k where k.contype = 'f' and k.confrelid in (select t.relation from tree t)
                     loop
                       execute format('select exists (select 1 from %s where (%s) in (select %s from %s where %s)%s)',
-                        v_fk.child, v_fk.child_columns, v_fk.parent_columns, v_table.relation, v_rows,
-                        case when v_fk.child = v_table.relation then format(' and not %s', v_rows) else '' end) into v_referenced;
+                        v_fk.child, v_fk.child_columns, v_fk.parent_columns, v_fk.parent, v_rows,
+                        case when v_fk.inside then format(' and not %s', v_rows) else '' end) into v_referenced;
                       exit when v_referenced;
                     end loop;
                     continue when v_referenced;

@@ -676,7 +676,7 @@ internal static class MembershipChecks
 
     public static readonly RunTimeCheck EndUndeclared = new(Area,
         "{0} asked IMemberships to end its partition without declaring it: the write that ends a partition holds it from every other write as its unit of work opens, which only its declaration does. "
-        + "Fix: declare it [Operation(..., Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)], its input an IScopedOperation whose ScopeKey is the partition.");
+        + "Fix: declare it [Operation(\"{0}\", \"<your-access>\", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)], its input an IScopedOperation whose ScopeKey is the partition.");
 
     public static readonly RunTimeCheck EndOutsidePartition = new(Area,
         "{0} asked IMemberships to end {1}: a partition is ended whole, from a write at its own key, never a mode or subscope of it (the part after the key's first ':'). "

@@ -278,4 +278,34 @@ public sealed partial class PartitionEndingTests
         Assert.Equal(LeveeSchema.PartitionUnfinishedState, refused.SqlState);
         Assert.Equal("members=2 ended=0 notes=2 kept=1 removed=1 held=4 plan=1 profiles=1 addresses=1", await LeftAsync(db, Acme));
     }
+    /// <summary>
+    /// A connection's first consent begun beside the ending before its EndAsync, still uncommitted as the ending goes on: the
+    /// ending waits for it, then retires what it made.
+    /// </summary>
+    [Fact]
+    public async Task A_first_grant_begun_beside_the_ending_is_waited_for_and_retired()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var before = Gate();
+
+        var closing = Task.Run(() => DispatcherOf(host).SendAsync(new CloseAccountAtVendor(Acme, before), new Person("ada"), Ct), Ct);
+        await EndingGate.For(before).Reached.Task.WaitAsync(Patience, Ct);
+        await using var beside = new NpgsqlConnection(db.App);
+        await beside.OpenAsync(Ct);
+        await using var consenting = await beside.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct);
+        await using (var begun = new NpgsqlCommand($"""
+            select set_config('levee.scope', '{Acme}', true), set_config('levee.platform', 'off', true), set_config('levee.beside_of', '{EndingGate.For(before).Backend}', true);
+            select turn from levee_oauth_consent_begin('{Acme}', 'bank', 'public', 'ending_notes', '{GrantRow}', '{GrantRow}', decode(repeat('ab', 32), 'hex'));
+            """, beside, consenting))
+        {
+            await begun.ExecuteNonQueryAsync(Ct);
+        }
+        EndingGate.For(before).Released.TrySetResult();
+        await WaitingAsync(db);
+        await consenting.CommitAsync(Ct);
+
+        Assert.True((await closing).IsSuccess, (await closing).Error?.Message);
+        Assert.Equal("none:true:1", await ScalarAsync(db, "select state || ':' || (pending is null) || ':' || (select count(*) from levee_oauth_grant_retired) from levee_oauth_grant"));
+    }
 }

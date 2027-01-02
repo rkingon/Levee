@@ -1638,7 +1638,7 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 ### End undeclared
 
 ```text wrap
-… asked IMemberships to end its partition without declaring it: the write that ends a partition holds it from every other write as its unit of work opens, which only its declaration does. Fix: declare it [Operation(..., Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)], its input an IScopedOperation whose ScopeKey is the partition.
+… asked IMemberships to end its partition without declaring it: the write that ends a partition holds it from every other write as its unit of work opens, which only its declaration does. Fix: declare it [Operation("…", "<your-access>", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)], its input an IScopedOperation whose ScopeKey is the partition.
 ```
 
 ### Ending sends
