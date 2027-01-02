@@ -1332,7 +1332,7 @@ app.MapPost("/account/delete", async (HttpContext http, LeveeClient platform, Ca
   organization with no holder of it fails the write `scope.last_owner`, and everything in the database rolls back, the tenant's
   ending included; an act at a vendor before it doesn't.
   The app tells them to hand that one to another owner, or close it, and delete again.
-- **The vendor first, and safe to repeat.** What a vendor keeps of them (a customer at the payment vendor) is removed before
+- **The vendor first, and safe to repeat.** What a vendor keeps of them (their saved cards at the payment vendor) is removed before
   anything ends, since no rollback reaches it: a delete by id (`Acts.Idempotently`), its "already gone" answer read as done,
   so the write sent again after a refusal finds it done. It runs before Levee judges the caller, so a call the account's
   ending refuses (`account.person_only`) has reached the vendor too: an act there that's harmful alone doesn't go first.

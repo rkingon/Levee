@@ -5297,5 +5297,6 @@ public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOpe
 ```
 <!-- end-snippet -->
 
-Staff ending someone else's account from the platform isn't built
-([its decision](decisions/staff-deleting-another-persons-account.md)): the partition's own write ends it, sent by its owner.
+A platform's write ending a partition isn't built, nor staff deleting a person's account
+([its decision](decisions/staff-deleting-another-persons-account.md)): the partition's own write ends it, and who may send it
+is the app's policy.
