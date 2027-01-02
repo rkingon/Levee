@@ -40,6 +40,28 @@ public sealed partial class PartitionEndingTests
         Assert.Equal("acme", await ScalarAsync(db, "select string_agg(account, ',') from ending_consents"));
     }
 
+    /// <summary>A child held to its scope by a column of its own: its rows are the partition's by that column, not its parent's.</summary>
+    [Fact]
+    public async Task A_child_isolated_by_its_own_column_is_judged_by_it_under_a_kept_parent()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"""
+            {Parent(LeveeSchema.KeepAfterEnding("ending_parent", "Receipts, kept for the tax authority.", KeptFor.Ever))}
+            create table ending_transfers (owner_account text not null) inherits (ending_parent);
+            {LeveeSchema.Isolation("ending_transfers", "owner_account")}
+            {LeveeSchema.RemoveAtEnding("ending_transfers")}
+            {LeveeSchema.Grants("app")}
+            select set_config('levee.platform', 'on', true);
+            insert into ending_transfers values (gen_random_uuid(), '{Acme}', '{Globex}'), (gen_random_uuid(), '{Globex}', '{Acme}');
+            """);
+        using var host = Build(db);
+
+        var closed = await DispatcherOf(host).SendAsync(new CloseAccount(Acme), new Person("ada"), Ct);
+
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal("globex", await ScalarAsync(db, "select string_agg(owner_account, ',') from ending_transfers"));
+    }
+
     [Fact]
     public async Task A_child_isolated_and_undeclared_holds_the_ending_rather_than_emptied_through_its_parent()
     {
@@ -88,7 +110,6 @@ public sealed partial class PartitionEndingTests
         Assert.Equal(2L, await ScalarAsync(db, "select count(*) from ending_parent"));
     }
 
-    /// <summary>A row written after the finish into a child the discovery doesn't name, under a parent declared kept: refused at COMMIT.</summary>
     [Fact]
     public async Task A_row_written_after_the_finish_into_a_child_the_discovery_does_not_name_fails_the_commit()
     {
@@ -120,7 +141,6 @@ public sealed partial class PartitionEndingTests
         Assert.Contains("ending_unisolated", refused.MessageText, StringComparison.Ordinal);
     }
 
-    /// <summary>A kept child's row referencing a removed parent's: the parent's row stays, and the ending refuses.</summary>
     [Fact]
     public async Task A_kept_childs_row_referencing_its_removed_parents_holds_the_ending()
     {
@@ -158,6 +178,29 @@ public sealed partial class PartitionEndingTests
             select set_config('levee.platform', 'on', true);
             insert into ending_events values (gen_random_uuid(), '{Acme}', 'note'), (gen_random_uuid(), '{Globex}', 'note'),
               (gen_random_uuid(), '{Acme}', 'consent');
+            """);
+        using var host = Build(db);
+
+        var closed = await DispatcherOf(host).SendAsync(new CloseAccount(Acme), new Person("ada"), Ct);
+
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal("globex", await ScalarAsync(db, "select string_agg(account, ',') from ending_events"));
+    }
+
+    [Fact]
+    public async Task A_partitioned_table_emptied_by_its_partitions_own_removal_is_done()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"""
+            create table ending_events (id uuid not null, account text not null, kind text not null) partition by list (kind);
+            create table ending_events_note partition of ending_events for values in ('note');
+            {LeveeSchema.Isolation("ending_events", "account")}
+            {LeveeSchema.Isolation("ending_events_note", "account")}
+            {LeveeSchema.RemoveAtEnding("ending_events")}
+            {LeveeSchema.RemoveAtEnding("ending_events_note")}
+            {LeveeSchema.Grants("app")}
+            select set_config('levee.platform', 'on', true);
+            insert into ending_events values (gen_random_uuid(), '{Acme}', 'note'), (gen_random_uuid(), '{Globex}', 'note');
             """);
         using var host = Build(db);
 

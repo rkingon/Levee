@@ -188,10 +188,9 @@ public static partial class LeveeSchema
                 end if;
                 return format('(%1$I = %2$L::%3$s and %1$I::text = %2$L collate "C")', p_name, p_partition, p_type);
               end $$;
-            -- Each table not declared kept holding a row of p_partition, any holder's: each the discovery names, an ordinary table's
-            -- own rows alone, and each inheriting from one it names, read through that one's policy, which shows them where the
-            -- child's own may not; one it doesn't name too, whose rows no declaration decides. Read as the platform, by the caller,
-            -- who sets it.
+            -- Each table the discovery names, not declared kept, holding a row of p_partition, any holder's, by its own column (an
+            -- ordinary table's own rows alone); and each inheriting from one it names that it doesn't, holding one by that one's,
+            -- whose rows no declaration decides. Read as the platform, by the caller, who sets it.
             create or replace function {{schema}}.levee_partition_left(p_partition text) returns table (relation regclass)
               language plpgsql volatile
               set search_path = {{schema}}, pg_temp
@@ -200,25 +199,25 @@ public static partial class LeveeSchema
               declare v_rows text;
               declare v_left regclass[] := '{}';
               declare v_found regclass[];
-              declare v_kept oid[] := array(select d.relation from {{schema}}.{{PartitionDispositionTable}} d
-                                            where d.disposition = 'kept' and to_regclass(d.name) = d.relation);
               begin
                 for v_table in
                   select t.*, c.relkind = 'r' as ordinary,
-                    not (t.relation = any (v_kept)) as unkept
+                    not exists (select 1 from {{schema}}.{{PartitionDispositionTable}} d
+                                where d.relation = t.relation and d.disposition = 'kept' and to_regclass(d.name) = d.relation) as unkept
                   from {{schema}}.levee_partition_tables() t join pg_catalog.pg_class c on c.oid = t.relation
                 loop
                   v_rows := {{schema}}.levee_partition_rows(v_table.name, v_table.type, v_table.partition_level, v_table.spelled, p_partition);
                   continue when v_rows is null;
-                  if v_table.ordinary and exists (select 1 from pg_catalog.pg_inherits i where i.inhparent = v_table.relation) then
-                    execute format('select array_agg(distinct tableoid::regclass) from %s where %s and tableoid <> all (%L::oid[])',
-                      v_table.relation, v_rows, v_kept) into v_found;
-                  elsif v_table.unkept then
-                    execute format('select array[%L::regclass] from %s where %s limit 1', v_table.relation, v_table.relation, v_rows) into v_found;
-                  else
-                    continue;
+                  if v_table.unkept then
+                    execute format('select array[%L::regclass] from %s %s where %s limit 1', v_table.relation,
+                      case when v_table.ordinary then 'only' else '' end, v_table.relation, v_rows) into v_found;
+                    v_left := v_left || v_found;
                   end if;
-                  v_left := v_left || v_found;
+                  if v_table.ordinary and exists (select 1 from pg_catalog.pg_inherits i where i.inhparent = v_table.relation) then
+                    execute format('select array_agg(distinct tableoid::regclass) from %s where %s '
+                      || 'and tableoid <> all (array(select t.relation::oid from {{schema}}.levee_partition_tables() t))', v_table.relation, v_rows) into v_found;
+                    v_left := v_left || v_found;
+                  end if;
                 end loop;
                 return query select l.relation from (select distinct unnest(v_left) as relation) l order by l.relation::text;
               end $$;
@@ -382,6 +381,8 @@ public static partial class LeveeSchema
               declare v_rows text;
               declare v_done regclass[] := '{}';
               declare v_moved boolean;
+              declare v_partitions bigint;
+              declare v_held boolean;
               declare v_problems text[] := '{}';
               declare v_tables text[] := '{}';
               begin
@@ -408,9 +409,20 @@ public static partial class LeveeSchema
                       continue;
                     end if;
                     if not v_table.ordinary then
-                      -- What conflicts with a partition attached below it, so the look at its partitions holds through its delete.
-                      execute format('lock table %s in share update exclusive mode', v_table.relation);
-                      continue when {{PartitionOfItsOwn(schema, "v_table.relation")}};
+                      -- What conflicts with a partition attached below it, so the look at its partitions holds through its delete; again
+                      -- until no partition was attached below one while it waited, whose own partitions that lock didn't reach.
+                      loop
+                        v_partitions := (select count(*) from pg_catalog.pg_partition_tree(v_table.relation));
+                        execute format('lock table %s in share update exclusive mode', v_table.relation);
+                        exit when v_partitions = (select count(*) from pg_catalog.pg_partition_tree(v_table.relation));
+                      end loop;
+                      if {{PartitionOfItsOwn(schema, "v_table.relation")}} then
+                        execute format('select exists (select 1 from %s where %s)', v_table.relation, v_rows) into v_held;
+                        continue when v_held;
+                        v_done := v_done || v_table.relation;
+                        v_moved := true;
+                        continue;
+                      end if;
                     end if;
                     execute format('select 1 from %s %s where %s for update', case when v_table.ordinary then 'only' else '' end, v_table.relation, v_rows);
                     continue when {{schema}}.levee_partition_referenced(v_table.relation, v_rows);
