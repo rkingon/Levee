@@ -195,8 +195,16 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 // Its partition ended: refused for good under this attempt's lock, the discard not sent, since its scope opens to nothing now.
                 if (failed is PartitionEndedRun partition)
                 {
-                    await RefuseAsync(link, attempt.AttemptedAt, partition.Error.Code, new JobDiscarded(JobEnd.Refused, partition.Error.Code, partition.Error.Kind,
-                        partition.Ran ? attempt.Number : attempt.Number - 1, MayHaveReached: false), caller, target, ct);
+                    try
+                    {
+                        await RefuseAsync(link, attempt.AttemptedAt, partition.Error.Code, new JobDiscarded(JobEnd.Refused, partition.Error.Code, partition.Error.Kind,
+                            partition.Ran ? attempt.Number : attempt.Number - 1, MayHaveReached: false), caller, target, ct);
+                    }
+                    // Recorded on a later run, spending no attempt: spent, the next would be taken for attempts run out.
+                    catch (Exception e) when (Passing(e) && !ct.IsCancellationRequested)
+                    {
+                        return new JobSnoozeException(Wait);
+                    }
                     attempt.Outcome(JobEndRow.Refused);
                     return null;
                 }

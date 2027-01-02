@@ -1151,14 +1151,18 @@ each kind ends once, with `scope.ended` recorded, and isn't attempted again. Not
   the process makes of the refusal; a step that would act with no unit to meet (a port's read, a long step) checks the
   partition first. It's cancelled with `scope.ended`; with a discard, its end is recorded refused, `scope.ended`, with the
   attempts that ran its body (none where the check refused it).
-- **A retry by hand,** staff's or `dotnet levee dev jobs`', runs one attempt more, refused the same way; a job whose end is
-  recorded runs nothing and keeps it.
+- **A retry by hand** of a cancelled job or process, staff's or `dotnet levee dev jobs`', runs one attempt more, refused the
+  same way. One whose end is recorded keeps it: staff's retry answers that it completed or ended, and Oxbow's own runs
+  nothing of it.
 
 Only an ending that has committed ends work. A write waiting on an ending still holding the partition runs once it rolls
 back; a process's check reads before it, and its first write waits instead. `store.contention` and every other failure that
 may pass keep their retries, a handler's own answer of `scope.ended` is a failure like any other, and a failed read of the
 partition never ends a process: it waits and tries again, spending no attempt. The platform's work, enqueued from the
 partition's write or not, and another partition's run as before.
+
+The check costs a process held to a partition one short read transaction before its body and one before each step it
+runs, not one answered from its record: a backfill of many pages pays it per page.
 
 ## What holds it
 

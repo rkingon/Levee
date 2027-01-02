@@ -151,7 +151,7 @@ public sealed partial class Dispatcher
         try
         {
             var reading = scope with { ReadOnly = true };
-            await using var unit = await factory.BeginAsync(reading, principal, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
+            await using var unit = await OpenAsync(factory, reading, principal, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
             var held = Held(unit);
             if (view is not null)
             {

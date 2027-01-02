@@ -300,16 +300,18 @@ public sealed class ProcessContext
         catch (Exception e) when (e is not OperationCanceledException)
         {
             ProcessLog.PartitionUnread(_long.Log, e, name, run.Partition);
+            run.ReadFailed();
             throw new ProcessSnoozed(PartitionUnread, Principal.Subject);
         }
-        if (ended is not null)
+        // Read again as the callback's let in: a send beside this step may have met the ending since this one's read.
+        if ((ended ?? run.Ended) is { } refused)
         {
-            throw new StepFailed(ended);
+            throw new StepFailed(refused);
         }
     }
 
     /// <summary>How long a run whose partition couldn't be read waits before it's run again.</summary>
-    private static readonly TimeSpan PartitionUnread = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan PartitionUnread = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// A step's result read back as a caller reads an answer (<see cref="LeveeJson.Answers"/>): one recorded before a deploy
@@ -620,6 +622,16 @@ internal sealed class ProcessRun
     public string? Partition { get; init; }
 
     private Error? _ended;
+
+    private int _unread;
+
+    /// <summary>
+    /// Whether a step couldn't read its partition: the run then snoozes as it ends, whatever its body made of the step's snooze,
+    /// so a read that failed never lets it complete past the step, nor spends an attempt.
+    /// </summary>
+    public bool Unread => Volatile.Read(ref _unread) == 1;
+
+    public void ReadFailed() => Volatile.Write(ref _unread, 1);
 
     /// <summary>Its partition's ending, once a unit's open there found it committed: every later send and step is answered it.</summary>
     public Error? Ended => Volatile.Read(ref _ended);

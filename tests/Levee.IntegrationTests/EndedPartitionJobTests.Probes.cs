@@ -30,6 +30,12 @@ public enum EndedWork
 
     /// <summary>A process's second write answers <c>scope.ended</c> from its handler, in a partition that's live.</summary>
     AnswersEnded,
+
+    /// <summary>A process sends its second write, then returns at once: no step after it to find the ending.</summary>
+    SendsThenReturns,
+
+    /// <summary>A process that swallows whatever its sends and steps after its long step throw, a snooze included.</summary>
+    SwallowsFailures,
 }
 
 /// <summary>What each probe ran, by its input's id and what it is, and the gates a test holds them at.</summary>
@@ -264,12 +270,28 @@ internal static class EndedBody
             return;
         }
         await context.SendAsync(new EndedWrite(id, tenant, "second", AnswersEnded: work == EndedWork.AnswersEnded), ct);
-        await dispatcher.SendAsync(new EndedWrite(id, tenant, "helper"), context.Principal, ct);
-        await context.StepAsync("after", _ => Task.FromResult<Result<int>>(EndedRuns.Count(id, "step-after")), ct);
-        await context.LongStepAsync<IEndedOutside, int>("long-after", (outside, t) => outside.RunAsync(id, "long-after", null, t), ct);
+        if (work == EndedWork.SendsThenReturns)
+        {
+            return;
+        }
+        await Swallowing(work, () => dispatcher.SendAsync(new EndedWrite(id, tenant, "helper"), context.Principal, ct));
+        await Swallowing(work, () => context.StepAsync("after", _ => Task.FromResult<Result<int>>(EndedRuns.Count(id, "step-after")), ct));
+        await Swallowing(work, () => context.LongStepAsync<IEndedOutside, int>("long-after", (outside, t) => outside.RunAsync(id, "long-after", null, t), ct));
         if (work == EndedWork.TransientOnce && ran == 1)
         {
             throw new InvalidOperationException($"{LeveeErrors.StoreUnavailable}: Try again.");
+        }
+    }
+
+    private static async Task Swallowing(EndedWork work, Func<Task> act)
+    {
+        try
+        {
+            await act();
+        }
+        catch (Exception e) when (work == EndedWork.SwallowsFailures && e is not OperationCanceledException)
+        {
+            EndedRuns.Count(Guid.Empty, "swallowed");
         }
     }
 }

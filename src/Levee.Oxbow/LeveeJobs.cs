@@ -1211,13 +1211,11 @@ internal static partial class Run
                         {
                             traced?.Step(DevStepName.Handler, running, returned ? type.Name : $"{type.Name} threw");
                         }
-                        return run.Ended is { } ended ? new PartitionEndedRun(ended, ran: true) : null;
+                        return Partitioned(run, ending: null);
                     }
                     catch (Exception e)
                     {
-                        // A superseded attempt's end is its rescuer's; otherwise its partition's ending stands, whatever the body made of it.
-                        var ending = Ending(e);
-                        return ending is not JobAttemptSupersededException && run.Ended is { } ended ? new PartitionEndedRun(ended, ran: true) : ending;
+                        return Partitioned(run, Ending(e));
                     }
                 }
                 if (end.Ending is { } ending)
@@ -1249,6 +1247,16 @@ internal static partial class Run
             }
         });
     }
+
+    /// <summary>
+    /// A process's run as its partition left it, whatever its body made of what its steps were answered: a superseded attempt's
+    /// end is its rescuer's; else the partition's ending stands; else a step that couldn't read the partition snoozes the run.
+    /// </summary>
+    private static Exception? Partitioned(ProcessRun run, Exception? ending) =>
+        ending is JobAttemptSupersededException ? ending
+        : run.Ended is { } ended ? new PartitionEndedRun(ended, ran: true)
+        : run.Unread ? new JobSnoozeException(ProcessContext.PartitionUnread)
+        : ending;
 
     /// <summary>
     /// What Oxbow is told of a process's run that didn't return: a run whose attempt was superseded is its rescuer's, whatever

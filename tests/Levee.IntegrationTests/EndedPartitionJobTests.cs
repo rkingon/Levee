@@ -361,6 +361,26 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
         await host.StopAsync(Ct);
     }
 
+    /// <summary>A process whose last act is a send refused as the partition ended, returning at once: it ends with the partition all the same.</summary>
+    [Fact]
+    public async Task A_process_whose_last_send_meets_the_ending_ends_with_it()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var gate = $"outside:{id}";
+        var job = await EnqueueAsync(host, ada, tenant, id, EndedKind.Process, EndedWork.SendsThenReturns, gate: gate);
+        await EndedRuns.Gate(gate).Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        await CloseAsync(host, tenant, ada);
+        EndedRuns.Gate(gate).Go.TrySetResult();
+
+        Assert.Equal(Cancelled(1), await FinalAsync(job));
+        Assert.Equal((1, 0), (EndedRuns.Of(id, "outside"), EndedRuns.Of(id, "write:second")));
+        await host.StopAsync(Ct);
+    }
+
     /// <summary>Two long steps with no unit between them: the second doesn't follow the first across the ending.</summary>
     [Fact]
     public async Task A_long_step_doesnt_follow_another_across_the_ending()
@@ -475,6 +495,38 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
         Assert.StartsWith("completed|1|", await FinalAsync(queued[0]), StringComparison.Ordinal);
         Assert.StartsWith("completed|1|", await FinalAsync(queued[1]), StringComparison.Ordinal);
         Assert.Equal((1, 1), (EndedRuns.Of(job, "job"), EndedRuns.Of(process, "long-after")));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// A step whose partition can't be read, in a process that swallows the step's failure and returns: the run snoozes all the
+    /// same, spending no attempt, and the step runs once the partition can be read.
+    /// </summary>
+    [Fact]
+    public async Task A_step_whose_partition_cant_be_read_snoozes_the_run_whatever_its_body_makes_of_it()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var gate = $"outside:{id}";
+        var job = await EnqueueAsync(host, ada, tenant, id, EndedKind.ProcessWithDiscard, EndedWork.SwallowsFailures, maxAttempts: 1, gate: gate);
+        await EndedRuns.Gate(gate).Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await postgres.ExecuteAsync("revoke execute on function public.levee_partition_fence(text, text) from app");
+        try
+        {
+            EndedRuns.Gate(gate).Go.TrySetResult();
+            await StepHosts.EventuallyAsync(async () => await StateAsync(job) == "scheduled");
+            Assert.Equal((0, 0, ""), (EndedRuns.Of(id, "step-after"), EndedRuns.Of(id, "long-after"), await EndAsync(job)));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("grant execute on function public.levee_partition_fence(text, text) to app");
+        }
+        await postgres.ExecuteAsync($"update oxbow_job set scheduled_at = now() where id = {job}");
+
+        Assert.Equal("succeeded", await RecordedAsync(job));
+        Assert.Equal((2, 1, 1), (EndedRuns.Of(id, "body"), EndedRuns.Of(id, "step-after"), EndedRuns.Of(id, "long-after")));
         await host.StopAsync(Ct);
     }
 
