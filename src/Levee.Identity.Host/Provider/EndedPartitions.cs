@@ -10,9 +10,9 @@ internal interface IEndedPartitions
 }
 
 /// <summary>
-/// The partition's tombstone (<c>levee_partition_ended</c>), read as any unit in it reads it: a read unit at its key, whose
-/// opening fence refuses an ended partition (<see cref="LeveeErrors.PartitionEnded"/>) after any ending under way commits. An
-/// installation from before partitions could end fences nothing, and none has ended there.
+/// The partition's tombstone (<c>levee_partition_ended</c>), read as any read unit in it reads it: at its key, whose opening
+/// fence refuses an ended partition (<see cref="LeveeErrors.PartitionEnded"/>) in the unit's own snapshot, so an ending still
+/// under way is seen from its commit on. An installation from before partitions could end fences nothing, and none has ended there.
 /// </summary>
 internal sealed class TombstoneEndedPartitions(Dispatcher dispatcher) : IEndedPartitions
 {
