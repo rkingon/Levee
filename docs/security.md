@@ -1298,7 +1298,7 @@ internal sealed class DeleteAccountHandler(ISavedCards cards, ICallerAddresses a
         {
             return refused.Error;
         }
-        // Either order: their other memberships go too, and the last owner of another tenant rolls it all back.
+        // Either order: their other memberships go too, and the last owner of another tenant rolls back all but the vendor's act.
         await account.EndAsync(ct);
         return Unit.Value;
     }
@@ -1311,7 +1311,7 @@ The web sends it as the person and signs them out once it's done (`LeveeSignIn.S
 <!-- snippet: own-account-delete-web -->
 ```csharp
 // Deleted, then signed out: the web's session ends with the account, and the browser lands on the web's sign-in. Refused (the
-// last owner of another tenant), nothing of theirs has ended, and the person stays signed in to read why.
+// last owner of another tenant), neither their account nor their tenant has ended, and they stay signed in to read why.
 app.MapPost("/account/delete", async (HttpContext http, LeveeClient platform, CancellationToken ct) =>
     await platform.SendAsync(new DeleteAccount(http.User.FindFirstValue("sub")!), ct) is { IsSuccess: false } refused
         ? LeveeResults.Failure(refused.Error!)

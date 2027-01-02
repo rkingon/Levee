@@ -56,7 +56,7 @@ internal sealed class DeleteAccountHandler(ISavedCards cards, ICallerAddresses a
         {
             return refused.Error;
         }
-        // Either order: their other memberships go too, and the last owner of another tenant rolls it all back.
+        // Either order: their other memberships go too, and the last owner of another tenant rolls back all but the vendor's act.
         await account.EndAsync(ct);
         return Unit.Value;
     }

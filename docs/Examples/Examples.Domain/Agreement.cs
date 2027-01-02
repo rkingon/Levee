@@ -2,7 +2,7 @@ using Levee;
 
 namespace Examples.Domain;
 
-/// <summary>What a person agreed to as their account opened: kept after the account ends, with the phone they had then.</summary>
+/// <summary>What a person agreed to as their account opened: kept after the account ends, with the phone they had as it closed.</summary>
 public sealed class Agreement : IAggregateRoot
 {
     private Agreement(string account, DateTimeOffset agreedAt)
