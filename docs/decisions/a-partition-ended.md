@@ -65,8 +65,10 @@ The shapes later work builds on:
   still holding its rows; a deferred trigger on the tombstone runs it again at COMMIT, so no ending commits unfinished.
 
 What a nested write or a beside writer can't lose, and the ending's own vendor call before it ends, were a consumer's
-requirements. A removed table's rows go only where no row references them through a foreign key into it or any table
-inheriting from it, so no cascade reaches a row the owner didn't declare.
+requirements. A removed table's rows go only where no row references them through a foreign key, so no cascade reaches a row
+the owner didn't declare; and a table's own declaration decides its rows, whatever its parent's says: a removal reaches no
+table inheriting from it, a partitioned table's goes through its root unless a partition is held to a scope of its own, and a
+child held to none, which nothing declares, fails the ending while it holds a row of the partition.
 
 **Why:** a person who's the only member of their own account couldn't leave it: `scope.last_owner` refuses the last owner's
 revoke, and `EndParentAsync` is an organization's. The ending is Levee's because the rows are, and the app's rows are its
