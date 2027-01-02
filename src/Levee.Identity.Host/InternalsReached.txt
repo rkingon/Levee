@@ -444,6 +444,7 @@ Levee.EntityFrameworkCore.IdentitySchema.ServerHistory
 Levee.EntityFrameworkCore.IdentitySchema.UsersHistory
 Levee.EntityFrameworkCore.LeveeOwner.RegisteredClientHolderAsync(System.Data.Common.DbTransaction, string, string, System.Threading.CancellationToken)
 Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions.HostStartedAt(Microsoft.Extensions.DependencyInjection.IServiceCollection)
+Levee.EntityFrameworkCore.LeveeSchema.AccountEndingWait
 Levee.EntityFrameworkCore.MadeDataSource
 Levee.EntityFrameworkCore.MadeDataSource.Ceiling
 Levee.EntityFrameworkCore.MadeDataSource.Login

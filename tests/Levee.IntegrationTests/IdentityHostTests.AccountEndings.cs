@@ -28,6 +28,50 @@ public sealed partial class IdentityHostTests
 
     private static async Task<long> OwnerCountAsync(Database db, string sql) => (long)(await OwnerScalarAsync(db, sql))!;
 
+    private static async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> RuntimeAsync(Database db)
+    {
+        var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "app", Password = "app" }.ConnectionString);
+        await connection.OpenAsync(Ct);
+        return (connection, await connection.BeginTransactionAsync(Ct));
+    }
+
+    private static async Task<object?> LastAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql, params object[] values)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        foreach (var value in values)
+        {
+            command.Parameters.Add(new() { Value = value });
+        }
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        await reader.ReadAsync(Ct);
+        return reader.IsDBNull(reader.FieldCount - 1) ? null : reader.GetValue(reader.FieldCount - 1);
+    }
+
+    private static async Task EndAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject, Guid proof) =>
+        await LastAsync(connection, transaction, "select set_config('levee.subject', $1, true), levee_identity_account_end($1, $2)", subject, proof);
+
+    private static Task<object?> MatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject, string address) =>
+        LastAsync(connection, transaction, "select set_config('levee.platform', 'on', true), set_config('levee.system', 'on', true), "
+            + "set_config('levee.subject', $1, true), levee_staff_match($2, $3)", StaffText.Matcher, subject, new[] { address });
+
+    /// <summary>
+    /// Until <paramref name="taking"/>, on <paramref name="taker"/>, has the subject's turn (it's done), queues for it (an advisory
+    /// lock not granted), or polls for it (the ending's sleep, the finisher's try).
+    /// </summary>
+    private static async Task TurnWaitedAsync(Database db, NpgsqlConnection taker, Task taking)
+    {
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        patience.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!taking.IsCompleted && (long)(await OwnerScalarAsync(db, $"""
+            select count(*) from pg_stat_activity a where a.pid = {taker.ProcessID} and (a.wait_event = 'PgSleep'
+              or a.query like 'select pg_try_advisory_xact_lock%'
+              or exists (select from pg_locks l where l.pid = a.pid and l.locktype = 'advisory' and not l.granted))
+            """))! == 0)
+        {
+            await Task.Delay(25, patience.Token);
+        }
+    }
+
     [Fact]
     public async Task An_account_ended_is_refused_at_every_entry_point_from_its_commit_with_its_finisher_stopped()
     {
@@ -318,7 +362,6 @@ public sealed partial class IdentityHostTests
         await using var app = await HostAsync(db, staff: true);
         var proofs = app.Services.GetRequiredService<AccountEndings>();
         var staff = app.Services.GetRequiredService<StaffUnit>();
-        var runtime = new NpgsqlConnectionStringBuilder(db.Owner) { Username = "app", Password = "app" }.ConnectionString;
         var domain = $"d{Guid.NewGuid():N}.example.test";
         await StaffGrantAsync(app, "staff.grant_domain", new { domain });
 
@@ -330,31 +373,7 @@ public sealed partial class IdentityHostTests
             return (subject, address.ToUpperInvariant(), (await StaffGrantAsync(app, address)).Id);
         }
 
-        async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> OpenAsync()
-        {
-            var connection = new NpgsqlConnection(runtime);
-            await connection.OpenAsync(Ct);
-            return (connection, await connection.BeginTransactionAsync(Ct));
-        }
-
-        async Task<object?> LastAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql, params object[] values)
-        {
-            await using var command = new NpgsqlCommand(sql, connection, transaction);
-            foreach (var value in values)
-            {
-                command.Parameters.Add(new() { Value = value });
-            }
-            await using var reader = await command.ExecuteReaderAsync(Ct);
-            await reader.ReadAsync(Ct);
-            return reader.IsDBNull(reader.FieldCount - 1) ? null : reader.GetValue(reader.FieldCount - 1);
-        }
-
-        async Task EndAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject, Guid proof) =>
-            await LastAsync(connection, transaction, "select set_config('levee.subject', $1, true), levee_identity_account_end($1, $2)", subject, proof);
-
-        Task<object?> MatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject, string address) =>
-            LastAsync(connection, transaction, "select set_config('levee.platform', 'on', true), set_config('levee.system', 'on', true), "
-                + "set_config('levee.subject', $1, true), levee_staff_match($2, $3)", StaffText.Matcher, subject, new[] { address });
+        Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> OpenAsync() => RuntimeAsync(db);
 
         async Task<bool> SpendAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject) =>
             (bool)(await LastAsync(connection, transaction, "select set_config('levee.subject', $1, true), "
@@ -387,7 +406,7 @@ public sealed partial class IdentityHostTests
         Assert.NotNull(await MatchAsync(matching, matchingIn, bea.Subject, bea.Address));
         (ending, endingIn) = await OpenAsync();
         var ended = EndAsync(ending, endingIn, bea.Subject, await proofs.ProveAsync(bea.Subject, Ct));
-        await BlockedOnAsync(db, matching);
+        await TurnWaitedAsync(db, ending, ended);
         await matchingIn.CommitAsync(Ct);
         await ended;
         await endingIn.CommitAsync(Ct);
@@ -426,6 +445,87 @@ public sealed partial class IdentityHostTests
         foreach (var connection in new[] { ending, matching, spending })
         {
             await connection.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// A subject's turn held shared, as a membership's write holds it, holds up no other shared taker behind its match, its ending
+    /// or its finisher: the match takes it shared too, and the ending and the finisher poll for it, never queued. A finisher kept
+    /// from it past its wait leaves the ending to the sweep.
+    /// </summary>
+    [Fact]
+    public async Task No_shared_taker_of_a_subjects_turn_waits_behind_its_match_its_ending_or_its_finisher()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, staff: true);
+        var endings = app.Services.GetRequiredService<AccountEndings>();
+        var address = Address();
+        var subject = await UserAsync(app, address, "Correct-horse-95");
+        await ConfirmedAsync(app, subject, address);
+        var grant = await StaffGrantAsync(app, address);
+        const string Shared = "pg_advisory_xact_lock_shared(hashtextextended('levee_account:' || $1, 0))";
+
+        async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> HoldAsync()
+        {
+            var held = await RuntimeAsync(db);
+            await LastAsync(held.Connection, held.Transaction, "select " + Shared, subject);
+            return held;
+        }
+
+        async Task GrantedAtOnceAsync()
+        {
+            var (asking, askingIn) = await RuntimeAsync(db);
+            await using (asking)
+            {
+                await LastAsync(asking, askingIn, "select set_config('lock_timeout', '1s', true), " + Shared, subject);
+                await askingIn.RollbackAsync(Ct);
+            }
+        }
+
+        Task<long> FinishedAsync() =>
+            OwnerCountAsync(db, $"select count(*) from identity.levee_account_endings where subject = '{subject}' and finished_at is not null");
+
+        var (holding, holdingIn) = await HoldAsync();
+        await using (holding)
+        {
+            var (matching, matchingIn) = await RuntimeAsync(db);
+            await using (matching)
+            {
+                var matched = MatchAsync(matching, matchingIn, subject, address.ToUpperInvariant());
+                await TurnWaitedAsync(db, matching, matched);
+                await GrantedAtOnceAsync();
+                Assert.Equal<object?>(grant.Id, await matched);
+                await matchingIn.CommitAsync(Ct);
+            }
+
+            var (ending, endingIn) = await RuntimeAsync(db);
+            await using (ending)
+            {
+                var ended = EndAsync(ending, endingIn, subject, await endings.ProveAsync(subject, Ct));
+                await TurnWaitedAsync(db, ending, ended);
+                await GrantedAtOnceAsync();
+                await holdingIn.CommitAsync(Ct);
+                await ended;
+                await endingIn.CommitAsync(Ct);
+            }
+        }
+
+        (holding, holdingIn) = await HoldAsync();
+        await using (holding)
+        {
+            await using var finishing = await app.Services.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login).OpenConnectionAsync(Ct);
+            var finished = AccountFinisher.FinishAsync(finishing, subject, Ct);
+            await TurnWaitedAsync(db, finishing, finished);
+            await GrantedAtOnceAsync();
+            // Still polling, not given up at its first try: its wait is seconds, a shared taker's grant a moment.
+            Assert.False(finished.IsCompleted);
+            await finished;
+            Assert.Equal(0, await FinishedAsync());
+            Assert.NotNull(await FindAsync(app, subject));
+            await holdingIn.CommitAsync(Ct);
+            await AccountFinisher.FinishAsync(finishing, subject, Ct);
+            Assert.Equal(1, await FinishedAsync());
+            Assert.Null(await FindAsync(app, subject));
         }
     }
 
