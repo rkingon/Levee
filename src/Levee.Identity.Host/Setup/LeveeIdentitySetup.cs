@@ -258,7 +258,8 @@ public static class LeveeIdentitySetup
             {
                 // An account ended that still holds it (or gone as it's read, its finisher run meanwhile) is finished first, then
                 // the address claimed again, for a new one.
-                if (await claim.EndedAsync(holder, ct) || await users.FindByIdAsync(holder) is null)
+                var found = await users.FindByIdAsync(holder);
+                if (found is null || await claim.EndedAsync(holder, ct))
                 {
                     if (attempt > 1)
                     {
@@ -268,7 +269,7 @@ public static class LeveeIdentitySetup
                     await AccountFinisher.FinishAsync(connection, holder, ct);
                     continue;
                 }
-                if (await users.FindByIdAsync(holder) is not { } found || !Accounts.HeldAs(found, channel, held))
+                if (!Accounts.HeldAs(found, channel, held))
                 {
                     throw new InvalidOperationException(IdentitySetupChecks.AddressHeldAs.Format());
                 }

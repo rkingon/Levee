@@ -248,8 +248,10 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
         return ProvisionSent.Done;
     }
 
-    /// <summary>No guest, or one promoted into itself and not removed: a live guest's credentials are its promotion's to keep or take.</summary>
-    // An account ended is sent nothing: its provisioning goes with its user, as its finisher erases it.
+    /// <summary>
+    /// No guest, or one promoted into itself and not removed: a live guest's credentials are its promotion's to keep or take. And
+    /// no account ended, whose provisioning goes with its user as its finisher erases it.
+    /// </summary>
     private async Task<bool> EstablishedAsync(string subject, CancellationToken ct) =>
         await db.Database.SqlQuery<bool>($"""
             select not exists (select from identity.levee_guests g
