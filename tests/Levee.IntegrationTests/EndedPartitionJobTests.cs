@@ -1,7 +1,6 @@
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -109,21 +108,17 @@ public sealed class EndedPartitionJobTests(PostgresFixture postgres) : IClassFix
 
     private static string Cancelled(int attempt) => $"cancelled|{attempt}|JobCancelException{Told}";
 
-    private Task RetryByHandAsync(params long[] jobs) => WithOxbowAsync(async client =>
-    {
-        foreach (var job in jobs)
-        {
-            await client.RetryAsync(job, Ct);
-        }
-    });
-
-    private async Task WithOxbowAsync(Func<IOxbowClient, Task> act)
+    /// <summary>Each job run again through Oxbow's own client, as <c>dotnet levee dev jobs</c> retries one.</summary>
+    private async Task RetryByHandAsync(params long[] jobs)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.Jobs));
         builder.Services.AddOxbow();
         using var oxbow = builder.Build();
-        await act(oxbow.Services.GetRequiredService<IOxbowClient>());
+        foreach (var job in jobs)
+        {
+            await oxbow.Services.GetRequiredService<IOxbowClient>().RetryAsync(job, Ct);
+        }
     }
 
     [Fact]

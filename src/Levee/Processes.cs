@@ -309,7 +309,7 @@ public sealed class ProcessContext
     }
 
     /// <summary>How long a run whose partition couldn't be read waits before it's run again.</summary>
-    internal static readonly TimeSpan PartitionUnread = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PartitionUnread = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// A step's result read back as a caller reads an answer (<see cref="LeveeJson.Answers"/>): one recorded before a deploy
