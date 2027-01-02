@@ -157,11 +157,14 @@ public sealed partial class ReleaseUpgradeTests
         await postgres.ExecuteAsync($"create database {name}");
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
         var script = Script<DispositionsDb>(o => new(o));
+        const string Declared = "select string_agg(declared_at::text, ' ' order by name) from levee_partition_disposition";
 
         await OwnerAsync(owner, script);
+        var declared = await OwnerScalarAsync(owner, Declared);
         await OwnerAsync(owner, script);
 
         Assert.Equal(2L, await OwnerScalarAsync(owner, "select count(*) from \"__EFMigrationsHistory\""));
+        Assert.Equal(declared, await OwnerScalarAsync(owner, Declared));
         Assert.Equal($"public.script_connections:removed:: | public.script_invoices:kept:2555 days:{KeptReason}", await OwnerScalarAsync(owner,
             "select string_agg(name || ':' || disposition || ':' || coalesce(kept_for::text, '') || ':' || coalesce(reason, ''), ' | ' order by name) from levee_partition_disposition"));
     }
