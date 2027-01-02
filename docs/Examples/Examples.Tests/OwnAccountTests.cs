@@ -123,7 +123,10 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
 
         Assert.Equal((HttpStatusCode.Forbidden, "account.person_only"), (assisted.Status, assisted.Body.GetProperty("code").GetString()));
         Assert.True(tool.GetProperty("isError").GetBoolean(), tool.ToString());
-        Assert.Contains("account.person_only", tool.ToString(), StringComparison.Ordinal);
+        var problem = JsonDocument.Parse(tool.GetProperty("content")[0].GetProperty("text").GetString()!).RootElement;
+        // Refused in the handler's first line, the judgment, for what an MCP call lacks: Levee's proof of the person's own token.
+        Assert.Equal("account.person_only", problem.GetProperty("code").GetString());
+        Assert.Contains("without the person's own token", problem.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain(pipeline.Payments.Sent, s => s.Path.EndsWith(person, StringComparison.Ordinal));
         Assert.Equal(0, await CountAsync("select count(*) from identity.levee_account_endings where subject = $1", person));
         Assert.Equal(1, await CountAsync("select count(*) from agreements where \"Account\" = $1 and \"ClosedAt\" is null", person));
@@ -194,7 +197,10 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
         return (response.StatusCode, text.Length == 0 ? default : JsonSerializer.Deserialize<JsonElement>(text));
     }
 
-    /// <summary>A tool called over the Host's MCP route with the person's own token, in a session opened as a client opens one.</summary>
+    /// <summary>
+    /// A tool called over the Host's MCP route with the person's own token, initialized as a client does; a session id sent back
+    /// where the server issues one.
+    /// </summary>
     private static async Task<JsonElement> CallToolAsync(HttpClient http, string tool, object arguments, string token)
     {
         string? session = null;
@@ -218,7 +224,6 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
         var initialized = await RpcAsync(new { jsonrpc = "2.0", id = 1, method = "initialize",
             @params = new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "test", version = "1" } } });
         Assert.True(initialized.TryGetProperty("result", out _), initialized.ToString());
-        Assert.NotNull(session);
         await RpcAsync(new { jsonrpc = "2.0", method = "notifications/initialized" });
         var called = await RpcAsync(new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name = tool, arguments } });
         Assert.True(called.TryGetProperty("result", out var result), called.ToString());
