@@ -148,6 +148,9 @@ internal static class LeveeApiRoutes
 {
     private static readonly object Caller = new();
 
+    // Set with the caller, from the selection it was mapped from, and read only by that caller's send.
+    private static readonly object Proven = new();
+
     private static Error Unbound => Error.Validation(LeveeErrors.InvalidInput, "A route value, query value or header this route reads is missing or isn't its type.");
 
     /// <summary>
@@ -214,7 +217,7 @@ internal static class LeveeApiRoutes
             Error? refused = null;
             try
             {
-                var (principal, failure) = await LeveeEndpointRouteBuilderExtensions.IdentifyAsync(http, caller);
+                var (principal, failure, selection) = await LeveeEndpointRouteBuilderExtensions.IdentifySelectedAsync(http, caller);
                 if (principal is null)
                 {
                     refused = failure!;
@@ -222,6 +225,7 @@ internal static class LeveeApiRoutes
                 else
                 {
                     http.Items[Caller] = principal;
+                    http.Items[Proven] = LeveeEndpointRouteBuilderExtensions.ProvenPerson(http, selection, principal);
                     await inner(http);
                 }
             }
@@ -287,7 +291,7 @@ internal static class LeveeApiRoutes
         }
         var dispatcher = http.RequestServices.GetRequiredService<Dispatcher>();
         var result = await dispatcher.SendBoundAsync(operation, principal, LeveeEndpointRouteBuilderExtensions.IdempotencyKey(http),
-            LeveeEndpointRouteBuilderExtensions.Arrival(http), http.RequestAborted);
+            LeveeEndpointRouteBuilderExtensions.Arrival(http) with { Person = http.Items[Proven] as string }, http.RequestAborted);
         if (!result.IsSuccess)
         {
             return LeveeProblems.Result(answer.Translate(result.Error), http, LeveeJson.Options);

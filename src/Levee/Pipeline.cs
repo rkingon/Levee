@@ -235,6 +235,15 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// </summary>
     internal bool HoldsParentTurn { get; set; }
 
+    /// <summary>Whether its handler ended its caller's account (<see cref="ICallerAccount"/>): it sends no write after.</summary>
+    internal bool EndsAccount { get; set; }
+
+    /// <summary>
+    /// The subject of the person's own token a Levee entry point validated and mapped this very call's caller from: the request's,
+    /// never a send's, a job's or a process's. Null for any other call.
+    /// </summary>
+    internal string? Proven { get; init; }
+
     /// <summary>The key it was claimed under, which what its handler sends that commits on its own is kept by; null where none was.</summary>
     internal KeyedSend? Keyed { get; set; }
 

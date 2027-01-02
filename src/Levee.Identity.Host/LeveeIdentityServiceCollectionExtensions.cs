@@ -161,6 +161,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<LoginEvidence>();
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
         services.AddScoped<IAddressHolders, IdentityAddressHolders>();
+        services.AddScoped<ICallerAccount, IdentityCallerAccount>();
         services.AddHostedService<IdentitySweep>();
         services.TryAddSingleton<SweepTurns>();
         services.TryAddSingleton<HeldConnections>();

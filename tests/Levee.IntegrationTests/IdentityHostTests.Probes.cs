@@ -44,6 +44,8 @@ internal sealed class IdentityAccess : IAccessPolicy
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
+            // The platform naming an organization, for an account's ending to race.
+            ("account-close-platform", SystemPrincipal) when request.Scope.Platform => null,
             ("signed-in", Person or Integration or Backoffice or Visitor or StaffMember) when request.Scope.Unscoped => null,
             ("sign-in", SystemPrincipal { Subject: "levee.identity" } or ParentClientAdmitter or ParentNamer) => null,
             // The database holds an organization's client to the projects under it, and Levee to its own words.

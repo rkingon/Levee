@@ -299,6 +299,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void Credit(Principal principal, CredentialKind? credential) => Credited.AddOrUpdate(principal, new StrongBox<CredentialKind?>(credential));
 
+    /// <summary>Whether <paramref name="principal"/> is a job's or a process's run, restored from what its enqueuer was.</summary>
+    internal static bool Restored(Principal principal) => Credited.TryGetValue(principal, out _);
+
     // Who each job's or process's run is recorded as: its enqueuer's kind, kept with it where the run's own principal would say
     // another (a connection's job, which runs with no authority of the system's but is no person's either).
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StrongBox<SubjectKind>> Recorded = [];
@@ -389,6 +392,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException(MembershipChecks.EndingSends.Format(ending.Descriptor.Name, descriptor.Name));
         }
+        // An account's ending holds its person's memberships and subject until it commits: a write it sends could wait on them.
+        if (!descriptor.ReadOnly && EndingAccount(observed.SentBy) is { } closing)
+        {
+            throw new InvalidOperationException(AccountChecks.EndingSends.Format(closing.Descriptor.Name, descriptor.Name));
+        }
         // A parent's turn, and the membership rows it changed, are held until the sender commits: a write's pin could wait on them forever.
         if (!descriptor.ReadOnly && HoldingParentTurn(observed.SentBy) is { } holder)
         {
@@ -407,6 +415,19 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         for (var above = sending; above is not null; above = above.SentBy)
         {
             if (above.Descriptor.EndsPartition)
+            {
+                return above;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The operation sending, or one above it, that ended its caller's account: null where none did.</summary>
+    private static OperationContext? EndingAccount(OperationContext? sending)
+    {
+        for (var above = sending; above is not null; above = above.SentBy)
+        {
+            if (above.EndsAccount)
             {
                 return above;
             }
@@ -1090,6 +1111,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
                 AdmittedFor = observed.AdmittedFor,
                 HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),
+                // The request's own: no send, job or process carries what the entry point proved.
+                Proven = sender is null && observed.PartOf is null && job is null ? observed.Http?.Person : null,
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // A client staff connected writes only while its connection holds, held from here to the write's commit: a

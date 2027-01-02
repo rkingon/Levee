@@ -28,6 +28,29 @@ internal sealed class AccountEndings([FromKeyedServices(IdentitySchema.Login)] N
         return nonce;
     }
 
+    // What the proof, the finisher (AccountFinisher) and its sweep (RetryAsync) read and change, each privilege apiece.
+    private static readonly (string Table, string[] Privileges)[] Ending =
+    [
+        ("levee_account_endings", ["SELECT", "UPDATE"]),
+        ("levee_store_proofs", ["SELECT", "INSERT", "DELETE"]),
+        .. new[] { "levee_sign_in_codes", "levee_sign_in_challenges", "levee_consent_requests", "levee_staff_choices", "OpenIddictTokens",
+            "OpenIddictAuthorizations", "AspNetUsers" }.Select(t => (t, new[] { "SELECT", "DELETE" })),
+        ("OpenIddictApplications", ["SELECT"]),
+    ];
+
+    public async Task<string?> MissingAsync(CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand($"""
+            select case when not has_schema_privilege('{IdentitySchema.Name}', 'USAGE') then 'USAGE on schema {IdentitySchema.Name}' else
+              (select string_agg(format('%s on %s', p, t), ', ' order by t, p)
+               from unnest($1::text[], $2::text[]) g(t, p)
+               where to_regclass(format('{IdentitySchema.Name}.%I', t)) is null or not has_table_privilege(format('{IdentitySchema.Name}.%I', t), p)) end
+            """);
+        command.Parameters.Add(new() { Value = Ending.SelectMany(n => n.Privileges.Select(_ => n.Table)).ToArray() });
+        command.Parameters.Add(new() { Value = Ending.SelectMany(n => n.Privileges).ToArray() });
+        return await command.ExecuteScalarAsync(ct) as string;
+    }
+
     public async Task FinishAsync(string subject, CancellationToken ct)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
