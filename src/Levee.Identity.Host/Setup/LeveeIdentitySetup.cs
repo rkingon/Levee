@@ -256,6 +256,18 @@ public static class LeveeIdentitySetup
             var claim = await AddressClaim.TakeAsync(connection, transaction, users.KeyNormalizer, channel, held, ct);
             if (await claim.HolderAsync(except: null, ct) is { } holder)
             {
+                // An account ended that still holds it (or gone as it's read, its finisher run meanwhile) is finished first, then
+                // the address claimed again, for a new one.
+                if (await claim.EndedAsync(holder, ct) || await users.FindByIdAsync(holder) is null)
+                {
+                    if (attempt > 1)
+                    {
+                        throw new InvalidOperationException(IdentitySetupChecks.AddressEnding.Format(holder));
+                    }
+                    await transaction.RollbackAsync(ct);
+                    await AccountFinisher.FinishAsync(connection, holder, ct);
+                    continue;
+                }
                 if (await users.FindByIdAsync(holder) is not { } found || !Accounts.HeldAs(found, channel, held))
                 {
                     throw new InvalidOperationException(IdentitySetupChecks.AddressHeldAs.Format());
@@ -401,6 +413,10 @@ internal static class IdentitySetupChecks
     public static readonly RunTimeCheck AddressHeldByGuest = new("Security",
         "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the guest {0} holds confirmed, its promotion in place left unfinished by 0.14, so no one signs into it. "
         + "Fix: settle that guest's promotion (its row in identity.levee_guests, an operator's), or seed the persona as another address, \"<your-persona>@example.test\".");
+
+    public static readonly RunTimeCheck AddressEnding = new("Security",
+        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the account {0} still holds as it ends, its finisher not done after it was run. "
+        + "Fix: run the Tool again once sign-in's sweep has finished that account's ending (select finished_at from identity.levee_account_endings where subject = '{0}' isn't null).");
 
     public static readonly RunTimeCheck ClientLed = new("Security",
         "The Tool registered the client {0}, whose id leads '{1}', which is Levee's own (an adopted client's subject), so a token "

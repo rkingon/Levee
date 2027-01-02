@@ -2123,7 +2123,9 @@ Every ten minutes, on one replica at a time, as the identity role: codes past th
 whose code never came within the hour (`identity.levee_registrations`: an account with no confirmed address by design has
 none, and is kept), guests unused past their lifetime, guests' moves left under way (sent again) and those never finished (cancelled), provisionings whose write didn't commit, tokens
 still held by guests that are gone, webs' sessions a day past their end (`identity.levee_web_sessions`) and their
-refreshes' answers once their refresh token can't be presented (`identity.levee_web_refreshes`), and OpenIddict's own
+refreshes' answers once their refresh token can't be presented (`identity.levee_web_refreshes`), accounts ended whose
+finisher didn't run within five minutes, and what an ended account still holds behind one that did
+(`identity.levee_account_endings`, [Revoking](#revoking-and-whats-immediate)), and OpenIddict's own
 expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
 (EF's `Microsoft.EntityFrameworkCore.Database.Command`), so the sweep stays out of a Host's Information log; a command that
 fails logs as any does.
@@ -3445,6 +3447,20 @@ used (below):
 - **A sign-in ended** (its web revoked it, or its person signed out) is read as each token carrying its `sid` is used, so
   every client it reached stops at once ([Signing out](#signing-out)); so is **a staff grant revoked**, for the staff
   tokens it issued ([Staff granted by the platform](#staff-granted-by-the-platform)).
+- **An account ended** (its person's own write, in the app's transaction) is read as every token of the account is used,
+  from that commit: an access token at the Host's next request and at introspection, a stream at its next recheck, a
+  code, a refresh token or a web's recorded refresh at the token endpoint; its provider cookie signs no one in and opens
+  none of its pages. A client's own token isn't an account's and goes on. The write is refused, nothing changed, unless
+  the provider proves it reaches the store the app's transaction does (a fresh nonce it writes on its own login, which
+  the transaction must find), so a provider pointed at another copy of the store can't miss an ending. An address staff
+  grant bound to the person is revoked with it, never unbound, so the next account at that address claims nothing; a
+  domain grant loses only their link. A finisher then erases the rest (the account, its authorizations and tokens, its
+  consent requests, the codes and first-party verifications sent to its addresses); the provider's sweep runs it again
+  until nothing is left, and a sign-up at the address runs it first and is a new account, its own subject. A web's own
+  session ticket asks the provider at its `Recheck`, as after a sign-out elsewhere.
+- **A token bound to a partition** (a scope's client, a member's delegate, a guest) is read against the partition as it's
+  used: once the partition has ended, it's refused at the Host, at introspection and at its stream's recheck, and its
+  refresh is refused without ending the consent it came from, which stays the member's record.
 
 ## Signing out
 

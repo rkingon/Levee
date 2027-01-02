@@ -20,7 +20,7 @@ namespace Levee.Identity;
 internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher, IOpenIddictApplicationManager applications,
     IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, UserManager<IdentityUser> users, IAntiforgery antiforgery,
     Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time, StaffConnectionEnds ends,
-    ConsentChoices choices)
+    ConsentChoices choices, IEndedPartitions ended)
 {
     /// <summary>
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
@@ -408,6 +408,11 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         }
         if (held is null)
         {
+            // A partition that ended keeps its members' consents as records: refused, never revoked.
+            if (target.Partition is { } partition && await ended.EndedAsync(new WorkScope(partition, ReadOnly: true).Partition!, ct))
+            {
+                return IdentityEndpoints.Refused(Errors.InvalidGrant, "The partition this token is bound to has ended.");
+            }
             // No longer a member there: the consent goes, and every token issued under it.
             await RevokeAsync(consented, ct);
             return IdentityEndpoints.Refused(Errors.InvalidGrant, "The member who consented is no longer a member there.");

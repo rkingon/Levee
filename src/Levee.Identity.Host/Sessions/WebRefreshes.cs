@@ -31,6 +31,9 @@ internal static class WebRefreshes
 
     private const string Recorded = "levee.web_refresh_recorded";
 
+    // Whose refresh it answered, sealed with the answer and never answered again: a replay is refused once that account ends.
+    private const string SubjectKept = "levee_subject";
+
     private static readonly string[] Kept = [Parameters.AccessToken, Parameters.RefreshToken, Parameters.IdToken, Parameters.TokenType, Parameters.Scope];
 
     private sealed record Session(IDbContextTransaction Transaction, string Client, string Key, byte[] Presented);
@@ -96,12 +99,27 @@ internal static class WebRefreshes
                         return;
                     }
                     var answer = Open(services, recorded.Answered);
+                    var identity = answer.TryGetValue("id_token", out var id) && new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CanReadToken(id)
+                        ? new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(id)
+                        : null;
                     // Never answered again past its sign-in's end (a web's sign-out), which every token it holds is refused for.
-                    if (answer.TryGetValue("id_token", out var id) && new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CanReadToken(id)
-                        && new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(id).Claims.FirstOrDefault(c => c.Type == LeveeClaims.SessionId)?.Value is { Length: > 0 } sid
+                    if (identity?.Claims.FirstOrDefault(c => c.Type == LeveeClaims.SessionId)?.Value is { Length: > 0 } sid
                         && await services.GetRequiredService<SessionEnds>().EndedAsync(sid, ct))
                     {
                         context.Reject(Errors.InvalidGrant, "The sign-in this token carries has ended.");
+                        return;
+                    }
+                    // Nor once its account has ended; one recorded without whose it is (an earlier release's, with no identity token) is
+                    // never answered again blind: the web reads its session again.
+                    var subject = answer.Remove(SubjectKept, out var kept) ? kept : identity?.Subject;
+                    if (subject is not { Length: > 0 })
+                    {
+                        context.Reject(Moved, "The session has refreshed past this refresh token; read it again.");
+                        return;
+                    }
+                    if (await services.GetRequiredService<AccountEndings>().EndedAsync(subject, ct))
+                    {
+                        context.Reject(Errors.InvalidGrant, "The account this token was issued to has ended.");
                         return;
                     }
                     context.Transaction.SetProperty(Recorded, new RecordedAnswer(answer, recorded.Issued, recorded.Expires));
@@ -188,6 +206,10 @@ internal static class WebRefreshes
             {
                 var parameters = Kept.Where(p => response.GetParameter(p)?.ToString() is { Length: > 0 })
                     .ToDictionary(p => p, p => response.GetParameter(p)!.ToString()!, StringComparer.Ordinal);
+                if (IssuedGrant.Of(context.Transaction.GetHttpRequest()!.HttpContext)?.GetClaim(Claims.Subject) is { Length: > 0 } subject)
+                {
+                    parameters[SubjectKept] = subject;
+                }
                 var connection = (NpgsqlConnection)services.GetRequiredService<LeveeIdentityServerDb>().Database.GetDbConnection();
                 var transaction = (NpgsqlTransaction)session.Transaction.GetDbTransaction();
                 // The two refreshes before this one stay answerable; anything older is only known, so a late one is moved, never a replay.
