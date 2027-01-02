@@ -187,7 +187,9 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   and scope (`HoldChildToRoot`), so a root that loads loads every child it has; a root whose scope is its own key holds
   its children by their key to it, isolated on that column, with no copy of the scope. [Aggregates](aggregates.md) has the
   mapping and what a save does.
-- **Append-only.** `MakeAppendOnly(table)` refuses every update and delete on a table of the app's own, whoever asks.
+- **Append-only.** `MakeAppendOnly(table)` refuses every update and delete on a table of the app's own, whoever asks, but
+  Levee's removal of a row past the period a table's kept for after its partition ends
+  ([Rows when a partition ends](#rows-when-a-partition-ends)).
 - **Made again.** `LeveeSchema.Create` (`AddLeveeSchema`, `db schema`) and `LeveeJobsSchema.Create` (`db schema --jobs`)
   are safe to run where their objects are already there: what's there is kept, never dropped or rewritten, and what's
   missing is made, so run twice they leave what running once did. Oxbow's migrations run only past the version Oxbow
@@ -511,9 +513,31 @@ Each refuses, as the migration runs, a table no scope holds a partition's row in
 no reason. Declared again, a table's rows become what it now says. A table renamed, or dropped and made again, loses its
 declaration, so an ending refuses its rows until it's declared again.
 
+A table kept for `KeptFor.Days(n)` loses an ended partition's rows once n days have passed since the ending (days of UTC, from
+the tombstone's `ended_at`): Levee's periodic job removes them (`levee_process_keys`, wherever a process works a queue), and
+`LeveeSchema.SweepExpiredKeys()` does, run by the owner on a schedule of its own, where none does. Only an ended partition's
+rows go, only from a table whose declaration still holds, and only where no row of another table references them; a table
+kept `KeptFor.Ever` keeps them for good. A table the sweep can't clear (a row another table references, a trigger that refuses
+or passes over the delete) is a warning in the log, with why and the fix, and the other tables are cleared; every sweep tries
+it again. A row written into an ended partition after its rows were swept is the app's own to remove.
+
+Levee removes past a period only from an ordinary table held to a scope by one column: a kept table with a period that's
+partitioned, a partition, inherits from another or is inherited from, is isolated by more than one column, or carries a
+policy of the app's own (which could hide a row from the sweep) is refused as it's declared (`KeptFor.Ever` is allowed),
+and one that becomes so later is passed over, with a warning.
+
+A table both append-only and kept for a period (`MakeAppendOnly` and `KeepAfterEnding` with a period, in either order) still
+refuses every update and delete, the runtime role's and any function of the owner's alike, but the delete of a row past its
+period by a role of the installation's own, `levee_expiry_` and 16 hex digits of its database and schema, which logs in to
+nothing and which only Levee's sweep acts as. The owner's migration makes that role as it declares the table, so only then
+does the owner need the right to make roles; one without it is refused that declaration alone, its hint naming what a role
+that makes roles runs (`create role … nologin; grant … to <owner> with inherit true, set true;`). An aggregate's child table,
+whose removal writes its root, can't be both. The audit's own tables stay append-only with no exception.
+
 **Held:** Levee deletes only from a table its owner declared, and every table held to a scope holds none of an ended
-partition's rows but those declared kept, or the ending's write doesn't commit. **You decide:** which tables keep their rows,
-why and for how long, and which are removed.
+partition's rows but those declared kept, or the ending's write doesn't commit; a kept table's row goes only once its period
+has passed since the ending, and an append-only one's only by Levee's expiry role, refused to anyone else by its trigger.
+**You decide:** which tables keep their rows, why and for how long, and which are removed.
 
 ### The Tool, whole
 
@@ -1171,7 +1195,8 @@ The grants are an allow-list:
   `levee_idempotency_complete` and `levee_idempotency_sweep_processes`, which read the transaction's own scope; the subject
   is the dispatcher's. A key is claimed, and its result replayed, only where and for whom it was sent.
   Levee's periodic job (`levee_process_keys`, every ten minutes, wherever a process works a queue) removes the expired
-  ones, every scope's, once the owner has upgraded the schema; an app whose processes work no queue runs
+  ones, every scope's, once the owner has upgraded the schema, and a kept table's rows past their period
+  ([Rows when a partition ends](#rows-when-a-partition-ends)); an app whose processes work no queue runs
   `LeveeSchema.SweepExpiredKeys()` as the owner, on a schedule of its own. A kept answer holds what was answered,
   `[Personal]` values included, until then ([held](decisions/a-keyed-answer-kept-as-answered.md)). A process's step's key
   has no lifetime: the same job removes it once its job's row is gone, reading the job table as the owner of Levee's

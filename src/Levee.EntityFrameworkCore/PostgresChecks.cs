@@ -210,6 +210,12 @@ internal static class PostgresChecks
         + "migrationBuilder.RemoveAtEnding(\"<your_table>\") where Levee removes them, or migrationBuilder.KeepAfterEnding(\"<your_table>\", \"<why they're kept>\", KeptFor.Days(<days>)) "
         + "where they're kept (KeptFor.Ever for no end). A table declared removed whose rows another still references keeps them: declare or remove that one too.");
 
+    public static readonly RunTimeCheck PartitionKeptUncleared = new(Area,
+        "The rows of ended partitions kept in {0} past the period it's kept for weren't removed: {1}. Fix: where rows of another table "
+        + "reference them, that table's rows of the partition go first (declare it RemoveAtEnding, or KeepAfterEnding for no longer); where "
+        + "a table can't be swept (partitioned, inheriting, isolated by more than one column, under a policy of the app's own), declare it KeptFor.Ever and remove its rows "
+        + "yourself; otherwise what the database answered. Every sweep tries it again.");
+
     public static readonly RunTimeCheck ParentEndNotInstalled = new(Area,
         "{0} asked IMemberships to end the parent {1}, and {2}'s Levee schema can't end one (an installation from before 0.20.0), or the runtime role "
         + "isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade "

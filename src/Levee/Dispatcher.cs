@@ -578,15 +578,25 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// where a platform process's writes may be. Oxbow's table is read by the owner of Levee's functions, only one the owner
     /// named (<c>LeveeSchema.ProcessJobTable</c>), and the sweep is refused, deleting nothing, where row-level security
     /// would hide a job from it: the runtime role reads none of the table. Every key past its lifetime goes with them, once
-    /// the owner has upgraded Levee's schema.
+    /// the owner has upgraded Levee's schema. Then, in a unit of its own, each kept table's rows of an ended partition past
+    /// the period it's kept for.
     /// </summary>
     internal async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
     {
-        await using var services = OwnedScope.Of(scopes, log, "processes' keys");
-        await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
-            .BeginAsync(new WorkScope(null, ReadOnly: false), Sweeper, Unwitnessed.Instance, ct);
-        await unit.SweepProcessKeysAsync(jobs, ct);
-        await unit.CommitAsync(ct);
+        await using (var services = OwnedScope.Of(scopes, log, "processes' keys"))
+        {
+            await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(null, ReadOnly: false), Sweeper, Unwitnessed.Instance, ct);
+            await unit.SweepProcessKeysAsync(jobs, ct);
+            await unit.CommitAsync(ct);
+        }
+        await using (var services = OwnedScope.Of(scopes, log, "kept rows past their period"))
+        {
+            await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(null, ReadOnly: false), Sweeper, Unwitnessed.Instance, ct);
+            await unit.ExpireKeptAsync(ct);
+            await unit.CommitAsync(ct);
+        }
     }
 
     /// <summary>
