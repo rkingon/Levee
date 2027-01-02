@@ -29,7 +29,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WallClock, Descriptors.WebWallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
             Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller, Descriptors.HostPartCaller,
-            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.SettingsByHand, Descriptors.StandInByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel, Descriptors.CancelByHand);
+            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.SettingsByHand, Descriptors.StandInByHand, Descriptors.StandInInputByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel, Descriptors.CancelByHand);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -215,6 +215,11 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
         if (IsLevee(method.ContainingType, "SettingsBinding"))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.SettingsByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
+            return;
+        }
+        if (method.ContainingType.ToDisplayString() == "Levee.Http.StandInRegistry" && method.Name == "WatchInput")
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.StandInInputByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;
         }
         if (method.ContainingType.ToDisplayString() == "Levee.Http.StandInRegistry" || GeneratedStandInRegistration(method))

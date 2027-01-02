@@ -674,6 +674,9 @@ by hand they're refused with a fix of their own, a `[Settings]` record
 ([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)). So are stand-ins: `StandInRegistry.Add` is the
 generated registration's, which adds only a `[StandIn]` class implementing the interface generated from its provider's
 actions; by hand it's refused, its fix that declaration ([LEVEE205](#levee205-a-provider-declares-what-it-uses-in-dev)).
+`StandInRegistry.WatchInput` is the generated dispatch's too, reading what a connected platform's subscription was asked
+with from its query; by hand it's refused, its fix the member's own `input` parameter, which the dispatch hands it
+([Another Levee platform](providers.md#another-levee-platform)).
 
 A module of Levee's own is composed the same way: by the one reference to its package, the root's generated
 `LeveeComposition.Modules` listing it and `AddLeveeOperations` registering it once
@@ -4582,6 +4585,53 @@ services.AddLeveeOperations(configuration, o => o.Invitations(i => i
     .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires,
         invite.InvitedBy))));
 ```
+
+## LEVEE213: A stand-in answers as its interface asks
+
+A stand-in of [another Levee platform](providers.md#another-levee-platform) implements the interface Levee generates from
+the client `connect` wrote, a member per operation, each typed by what the operation is asked and answers:
+`StandInAnswer<InvoicesView>? InvoicesFind(InvoicesFind input, StandInRequest request)`. Each member answers nothing unless
+the stand-in writes it, since most of a platform's operations are never called in Development. So an answer written in
+another shape, against an earlier Levee's untyped member or before a rerun of `connect` changed the operation's types,
+would compile as a method of the class's own, the interface's member would still answer nothing, and Development would
+refuse the call it was written for. The rule refuses a public method named as one of the interface's members, answering a
+stand-in's answer and taking its request, that doesn't implement it. An operation the stand-in leaves out stays out.
+
+Wrong: an answer in the untyped shape an earlier interface had.
+
+<!-- snippet: levee213-wrong -->
+```csharp
+// Written against an earlier interface: nothing calls it, so invoices.find answers nothing and Development refuses it.
+public StandInAnswer InvoicesFind(StandInRequest request) =>
+    StandInAnswer.Json(HttpStatusCode.OK, new InvoicesView(request.Body<InvoicesFind>().Id, "ada"));
+```
+<!-- end-snippet -->
+
+Right: the member as the interface asks it, its input read for it from where it travels.
+
+<!-- snippet: platform-standin -->
+```csharp
+// Billing answered in Development as its contract has it, chosen for a run with no code changed:
+// dotnet levee dev --scenario billing=demo. An operation not written here answers nothing, and a call to it is refused.
+[StandIn(typeof(BillingApi), Scenario = "demo")]
+internal sealed class BillingDemo : IBillingApiStandIn
+{
+    public StandInAnswer<InvoicesInvoiceView>? InvoicesRaise(InvoicesRaise input, StandInRequest request) => input.Customer switch
+    {
+        "nobody" => Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer.")),
+        _ => new InvoicesInvoiceView(input.Id, input.Customer, input.Amount, input.Currency, InvoicesState.Paid, new InvoicesCard("4242")),
+    };
+
+    // A list is answered as its contract's interface, which no conversion takes.
+    public StandInAnswer<IReadOnlyList<InvoicesInvoiceView>>? InvoicesList(InvoicesList input, StandInRequest request) =>
+        StandInAnswer<IReadOnlyList<InvoicesInvoiceView>>.Success([]);
+
+    // A subscription's items, then its end; or .ThenFails(error) to end as the platform would with a failure.
+    public StandInItems<SupportMessageView>? SupportWatch(SupportWatch input, StandInRequest request) =>
+        StandInItems<SupportMessageView>.Of(new SupportMessageView(Guid.NewGuid(), "support", $"Hello, {input.Customer}.", DateTimeOffset.UnixEpoch));
+}
+```
+<!-- end-snippet -->
 
 ## LEVEE215: A holder named by the input is the platform's own operation's
 

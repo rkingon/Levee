@@ -47,13 +47,17 @@ internal sealed class Generated : IDisposable
     }
 
     /// <summary>A project of <paramref name="role"/>, compiled with the generator and emitted beside the others; its path.</summary>
-    public string Compile(string role, string assembly, IEnumerable<MetadataReference> references, params string[] sources)
+    public string Compile(string role, string assembly, IEnumerable<MetadataReference> references, params string[] sources) =>
+        Built(role, assembly, references, sources).Path;
+
+    /// <summary>As <see cref="Compile"/>, with the compilation as the generator left it, for Levee's rules to run over what its build sees.</summary>
+    public (string Path, Compilation Compilation) Built(string role, string assembly, IEnumerable<MetadataReference> references, params string[] sources)
     {
         var (generated, failures) = Drive(role, assembly, references, sources);
         var path = Path.Combine(Directory, assembly + ".dll");
         var emitted = generated.Emit(path);
         Assert.True(emitted.Success && failures.IsEmpty, string.Join(Environment.NewLine, failures.Concat(emitted.Diagnostics).Where(d => d.Severity == DiagnosticSeverity.Error)));
-        return path;
+        return (path, generated);
     }
 
     /// <summary>A project the generator refuses, emitted anyway: an assembly an earlier Levee, or none, built.</summary>

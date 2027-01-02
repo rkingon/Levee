@@ -193,6 +193,8 @@ internal sealed class ProviderKeys(IServiceProvider services) : IProviderKeys
         .Where(p => p.Owner is null && !Reaches(p) && !_registrations.Value.Any(r => r.Provider == p))
         .Select(p => p.Name)];
 
+    public IReadOnlyList<string> WaysRefused() => ProviderDevAtStart.Ways(services);
+
     /// <summary>Whether <paramref name="provider"/>'s sends may reach its vendor here: anywhere but where Development answers each itself.</summary>
     public bool Reaches(ProviderRegistration provider) => _dev.Value?.InProcess(provider) != true;
 

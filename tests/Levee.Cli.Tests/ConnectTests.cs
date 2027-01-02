@@ -8,6 +8,9 @@ using System.Text.Json.Schema;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Levee.Cli.Tests;
 
@@ -101,13 +104,10 @@ public sealed class ConnectTests : IDisposable
     private async Task<string> CompiledAsync(Generated build, params string[] more)
     {
         var sources = Directory.GetFiles(Path.Combine(_dir, "src", "App.Adapters"), "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText).ToArray();
-        var references = References(build);
-        var path = build.Compile("Adapter", "App.Adapters", references, [Generated.Usings, .. sources, .. more]);
-        var parse = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Latest);
-        var found = await CSharpCompilation.Create("App.Adapters", [.. new[] { Generated.Usings }.Concat(sources).Concat(more).Select((s, i) => CSharpSyntaxTree.ParseText(s, parse, $"{i}.cs"))],
-                [.. references], new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable))
-            .WithAnalyzers([.. Rules], new AnalyzerOptions([], new Adapter())).GetAllDiagnosticsAsync(TestContext.Current.CancellationToken);
-        Assert.Empty(found.Where(d => d.Severity >= DiagnosticSeverity.Warning && !d.Id.StartsWith("CS8795", StringComparison.Ordinal)).Select(d => d.ToString()));
+        var (path, compiled) = build.Built("Adapter", "App.Adapters", References(build), [Generated.Usings, .. sources, .. more]);
+        // Over what the generator added, as the build runs them: a stand-in implements an interface only it declares.
+        var found = await compiled.WithAnalyzers([.. Rules], new AnalyzerOptions([], new Adapter())).GetAllDiagnosticsAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(found.Where(d => d.Severity >= DiagnosticSeverity.Warning).Select(d => d.ToString()));
         return path;
     }
 
@@ -244,6 +244,176 @@ public sealed class ConnectTests : IDisposable
             var expected = Again(published.GetType("Acme.Billing.Contracts.Invoices.Everything", throwOnError: true)!);
             Assert.Contains("\"most\":18446744073709551615", expected, StringComparison.Ordinal);
             Assert.Equal(expected, Again(connected.GetType("App.Adapters.Billing.InvoicesEverything", throwOnError: true)!));
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    private const string Payments = """
+        using System.Text.Json.Serialization;
+        using Levee;
+
+        namespace Acme.Billing.Contracts.Payments
+        {
+            [JsonDerivedType(typeof(Card), "card")]
+            [JsonDerivedType(typeof(Transfer), "transfer")]
+            public abstract record Payment;
+            public sealed record Card(string Last4) : Payment;
+            public sealed record Transfer(string Bank) : Payment;
+
+            [Operation("payments.find", "member", Platform = true)]
+            public sealed record FindPayment(string Id) : IOperation<Payment>;
+
+            [Operation("payments.maybe", "member", Platform = true)]
+            public sealed record MaybePayment(string Id) : IOperation<Payment?>;
+
+            [Operation("payments.take", "member", Platform = true, Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+            public sealed record TakePayment(string Id, Payment By) : IOperation<Unit>;
+
+            [Operation("payments.watch", "member", Platform = true)]
+            public sealed record WatchPayments(string Customer) : ISubscription<Payment>;
+        }
+        """;
+
+    /// <summary>The app's stand-in of the connected platform, each member typed as the client <c>connect</c> wrote, each answer depending on what it was asked.</summary>
+    private const string PaymentsStandIn = """
+        using System.Net;
+        using Levee;
+        using Levee.Http;
+
+        namespace App.Adapters.Billing;
+
+        [StandIn(typeof(BillingApi))]
+        internal sealed class BillingStandIn : IBillingApiStandIn
+        {
+            public StandInAnswer<PaymentsPayment>? PaymentsFind(PaymentsFindPayment input, StandInRequest request) =>
+                input.Id == "c 1" ? new PaymentsCard("4242") : Vendor.Refuses(Error.NotFound("payments.unknown", "No such payment."));
+
+            public StandInAnswer<PaymentsPayment?>? PaymentsMaybe(PaymentsMaybePayment input, StandInRequest request) =>
+                input.Id == "none" ? StandInAnswer<PaymentsPayment?>.Success(null) : new PaymentsTransfer(input.Id);
+
+            public StandInAnswer<Unit>? PaymentsTake(PaymentsTakePayment input, StandInRequest request) =>
+                input.By is PaymentsCard { Last4: "4242" } ? Unit.Value : Vendor.Refuses(Error.Validation("payments.declined", "Declined."));
+
+            public StandInItems<PaymentsPayment>? PaymentsWatch(PaymentsWatchPayments input, StandInRequest request) => input.Customer switch
+            {
+                "ada & bob?" => StandInItems<PaymentsPayment>.Of(new PaymentsCard("1"), new PaymentsTransfer("b")),
+                "ends" => StandInItems<PaymentsPayment>.Of(new PaymentsCard("2")).ThenFails(Error.Forbidden("payments.closed", "Closed.")),
+                _ => Vendor.Refuses(Error.Forbidden("access.denied", "Not yours.")),
+            };
+        }
+        """;
+
+    /// <summary>What the app's own code would see calling the client: each answer, said as text the test reads across the load context.</summary>
+    private const string PaymentsCalls = """
+        using Levee;
+        using Microsoft.Extensions.DependencyInjection;
+
+        namespace App.Adapters.Billing;
+
+        public static class Calls
+        {
+            public static async Task<IReadOnlyList<string>> RunAsync(IServiceProvider services, CancellationToken ct)
+            {
+                var billing = services.GetRequiredService<BillingApi>();
+                var said = new List<string>
+                {
+                    Said(await billing.PaymentsFindAsync(new PaymentsFindPayment("c 1"), ct)),
+                    Said(await billing.PaymentsFindAsync(new PaymentsFindPayment("c 2"), ct)),
+                    Said(await billing.PaymentsMaybeAsync(new PaymentsMaybePayment("none"), ct)),
+                    Said(await billing.PaymentsMaybeAsync(new PaymentsMaybePayment("t 1"), ct)),
+                    Said(await billing.PaymentsTakeAsync(new PaymentsTakePayment("p 1", new PaymentsCard("4242")), "send-1", ct)),
+                    Said(await billing.PaymentsTakeAsync(new PaymentsTakePayment("p 2", new PaymentsTransfer("b")), "send-2", ct)),
+                };
+                foreach (var customer in new[] { "ada & bob?", "ends", "eve" })
+                {
+                    var watched = await billing.PaymentsWatchAsync(new PaymentsWatchPayments(customer), ct);
+                    if (!watched.IsSuccess)
+                    {
+                        said.Add($"refused {watched.Error.Code}");
+                        continue;
+                    }
+                    await using var stream = watched.Value;
+                    var items = new List<string>();
+                    try
+                    {
+                        await foreach (var item in stream.WithCancellation(ct))
+                        {
+                            items.Add($"{item}");
+                        }
+                        items.Add("done");
+                    }
+                    catch (OperationFailedException failed)
+                    {
+                        items.Add($"failed {failed.Error.Code}");
+                    }
+                    said.Add(string.Join(", ", items));
+                }
+                return said;
+            }
+
+            private static string Said<T>(Result<T> result) => result.IsSuccess ? $"{result.Value?.ToString() ?? "null"}" : $"failed {result.Error.Code}";
+        }
+        """;
+
+    /// <summary>
+    /// A connected platform's stand-in, typed as its contract, through what the app composes in Development: its generated
+    /// registration, the generated dispatch reading each input from where it travels, and the client's own reader.
+    /// </summary>
+    [Fact]
+    public async Task A_connected_platforms_stand_in_is_answered_typed_through_the_clients_own_read()
+    {
+        Publish(Payments);
+        Assert.Equal(0, (await FromFile()).Code);
+        Write(Folder + "Billing.cs", Read(Folder + "Billing.cs").Replace(", Dev = DevUses.Off", "", StringComparison.Ordinal)
+            .Replace("(settings => settings.Url)", "(settings => settings.Url, o => o.UnscopedKeys = true)", StringComparison.Ordinal));
+        using (var analysed = new Generated())
+        {
+            await CompiledAsync(analysed, PaymentsStandIn);
+        }
+
+        using var build = new Generated();
+        var sources = Directory.GetFiles(Path.Combine(_dir, "src", "App.Adapters"), "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText);
+        var path = build.Compile("Adapter", "App.Adapters", References(build), [Generated.Usings, .. sources, PaymentsStandIn, PaymentsCalls]);
+        var context = new AssemblyLoadContext(nameof(A_connected_platforms_stand_in_is_answered_typed_through_the_clients_own_read), isCollectible: true);
+        try
+        {
+            var adapters = context.LoadFromAssemblyPath(path);
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Billing:Url"] = "https://billing.example.com/ops/",
+                ["Billing:TokenUrl"] = "https://billing.example.com/connect/token",
+            }).Build();
+            var services = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(configuration)
+                .AddSingleton<IHostEnvironment>(new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = Environments.Development, ApplicationName = "App.Host", ContentRootPath = _dir });
+            adapters.GetType("Levee.Generated.LeveeRegistration_App_Adapters", throwOnError: true)!.GetMethod("Register")!.Invoke(null, [services, configuration]);
+            await using var built = services.BuildServiceProvider();
+            var run = adapters.GetType("App.Adapters.Billing.Calls", throwOnError: true)!.GetMethod("RunAsync")!
+                .CreateDelegate<Func<IServiceProvider, CancellationToken, Task<IReadOnlyList<string>>>>();
+
+            IReadOnlyList<string> said;
+            using (Levee.Testing.AdapterOperation.Enter())
+            {
+                said = await run(built, TestContext.Current.CancellationToken);
+            }
+
+            Assert.Equal(
+            [
+                // A choice's case at the root, read back as the case it was.
+                "PaymentsCard { Last4 = 4242 }",
+                "failed payments.unknown",
+                "null",
+                "PaymentsTransfer { Bank = t 1 }",
+                // A keyed write, answered Unit as the platform's JSON.
+                "Unit { }",
+                "failed payments.declined",
+                // Asked with what its query had to escape.
+                "PaymentsCard { Last4 = 1 }, PaymentsTransfer { Bank = b }, done",
+                "PaymentsCard { Last4 = 2 }, failed payments.closed",
+                "refused access.denied",
+            ], said);
         }
         finally
         {

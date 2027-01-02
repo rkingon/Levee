@@ -1342,6 +1342,52 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public async Task A_platforms_answer_in_an_earlier_shape_is_rewritten_as_the_member_its_fix_shows()
+    {
+        const string Provider = """
+            using System.Net;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using Levee.Http;
+
+            namespace App.Adapters;
+
+            [Provider("billing", Platform = true)]
+            internal sealed class BillingApi(ProviderClient<BillingApi> platform)
+            {
+                [ProviderAction("invoices.find", Acts.Reads)]
+                public Task<Result<Invoice?>> FindAsync(Find input, CancellationToken ct) => platform.SendAsync(ProviderRequest.Post("invoices.find", input), static reply => reply.Answer<Invoice?>("?"), ct);
+            }
+
+            internal sealed record Find(string Id);
+            internal sealed record Invoice(string Id);
+
+            [StandIn(typeof(BillingApi))]
+            internal sealed class BillingStandIn : IBillingApiStandIn
+            {
+
+            """;
+        MetadataReference[] references = [MetadataReference.CreateFromFile(typeof(IOperation).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location)];
+        var refused = await Probe.CompileAsync("Adapter", Provider + "    public StandInAnswer Find(StandInRequest request) => StandInAnswer.Json(HttpStatusCode.OK, new Invoice(\"1\"));\n}\n",
+            "App.Adapters", references);
+
+        var line = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE213")), @"answer it as IBillingApiStandIn asks, (?<code>public .+ => <YourAnswer>;)", ("<YourAnswer>", "new Invoice(input.Id)"));
+        var output = await Probe.CompileAsync("Adapter", Provider + "    " + line + "\n}\n", "App.Adapters", references);
+
+        Assert.Equal("public StandInAnswer<Invoice?>? Find(Find input, StandInRequest request) => new Invoice(input.Id);", line);
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public void A_subscriptions_input_read_by_hand_is_told_the_member_that_has_it()
+    {
+        Assert.Contains("take it as the member's input parameter, as its generated interface declares it: <YourInput> input, StandInRequest request",
+            Fix("LEVEE020", "reads what a platform's subscription was asked with"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_stand_in_by_hands_fix_names_its_declaration()
     {
         Assert.Contains("[StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, a member per action", Fix("LEVEE020", "registers a stand-in by hand"), StringComparison.Ordinal);

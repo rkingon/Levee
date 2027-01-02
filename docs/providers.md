@@ -1714,8 +1714,10 @@ An action that sends a typed request and reads its 2xx as a record by Levee's re
 an `Acts.Once` send's with its landed read) is answered a value of that record, sent back as a 200 on the provider's
 wire, or a vendor's failure: `Vendor.NotFound()`, `Vendor.RateLimited(wait)`, `Vendor.Timeout()` (no answer: the
 attempt's timeout ends it), `Vendor.Down()`, `Vendor.BadAnswer()` (a 200 the read can't read), `Vendor.Refuses(status,
-record)`, or `Vendor.Recorded()` (below). Any other action (one with its own read, an SDK's call, a stream) is answered as
-the wire carries it, a status and a body, and its own read takes it:
+record)`, or `Vendor.Recorded()` (below). [Another Levee platform's](#another-levee-platform) operation is typed by
+what it's asked too, `StandInAnswer<InvoicesInvoiceView>? InvoicesRaise(InvoicesRaise input, StandInRequest request)`, and
+its subscription answers its items, `StandInItems<T>`. Any other action (one with its own read, an SDK's call, a stream) is
+answered as the wire carries it, a status and a body, and its own read takes it:
 
 <!-- snippet: provider-standin-wire -->
 ```csharp
@@ -1788,8 +1790,9 @@ the development credential the provider's settings give and keeps the answer in 
 
 Where it holds: a Host whose environment is Development, and a pipeline test's Host run as Development
 (`WebApplicationFactory`'s default), which therefore uses the stand-ins; a test that fakes a provider's wire
-(`AddLeveeVendorWire`) has its fake alone, nothing of Development's meeting its sends. Anywhere else every provider reaches
-its vendor, and a Host handed a run's choices refuses to start.
+(`AddLeveeVendorWire`) has its fake alone, nothing of Development's meeting its sends. Outside Development a provider is
+answered as [its configuration](#outside-development-by-configuration) says, its vendor where it says nothing, and a Host
+handed a run's choices refuses to start.
 
 A provider whose sends are authorized by a user's OAuth grant isn't stood in: the grant's refresh would spend a real
 token for a send that never leaves, so `Sandbox`, `Local` or `Real` is its choice, and a stand-in, `Off` or `Drop` is refused
@@ -1800,10 +1803,71 @@ a vendor is usually `Local`.
 ([LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev)), nor one dropped whose action reads an answer
 ([LEVEE206](rules.md#levee206-drop-is-for-a-provider-that-answers-nothing)), nor `Real` without its `Because`
 ([LEVEE207](rules.md#levee207-development-reaching-the-real-vendor-says-why)); a stand-in missing an action doesn't
-implement its generated interface, and one registered by hand is refused
+implement its generated interface, a platform's answer in another shape than its member is refused
+([LEVEE213](rules.md#levee213-a-stand-in-answers-as-its-interface-asks)), and one registered by hand is refused
 ([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); outside Development a Host handed a run's choices
-doesn't start. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
+doesn't start, nor one whose configured way it can't answer by, and Production refuses any but `Real`. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
 Sandbox, Local or Real provider's Development settings.
+
+### Outside Development, by configuration
+
+A staging deployment, or a sandbox for a partner's QA, can stand in some providers and reach the real staging API of
+others. Each provider chooses on its own, in configuration: `Levee:Providers:<name>:Uses`, one of `StandIn`, `Real`, `Off`
+or `Drop`, plus `Scenario`, a stand-in scenario it declares. The setting is honored in any environment that's neither
+Development nor Production, whatever the app names it, and unset is `Real`, so an app that configures nothing changes
+nothing:
+
+```json
+{
+  "Levee": {
+    "Providers": {
+      "acme": { "Uses": "StandIn", "Scenario": "rate_limited" },
+      "acme_mail": { "Uses": "StandIn" },
+      "zip_lookup": { "Uses": "Real" }
+    }
+  }
+}
+```
+
+A provider Levee answers itself there (`StandIn`, `Off` or `Drop`) behaves as in Development, but for what its log shows:
+
+- its key is never read, and no token is fetched for it;
+- under `StandIn` or `Drop`, a delivery it declares is captured and never sent, and under `Drop` any other send is
+  answered as sent. Each is logged by its provider and action alone, `acme_mail messages.send captured, never sent`: no
+  body, no recipient, no path. No collector keeps it, and the vendor's record marks nothing secret or personal for a log
+  to leave out, so a sign-in code or an address never reaches a shared log;
+- each attempt's line says what answered it, `acme rates.find attempt 1 answered 200 (33 bytes) by its stand-in's
+  scenario 'rate_limited'`, where a vendor's answer reads `answered 200 (33 bytes)` alone.
+
+A person signing in there reads their code from a stand-in that answers a fixed one, never from the log: the stand-in of
+the vendor for a code [it makes and checks](sign-in.md#a-code-its-vendor-makes-and-checks) (`SmsCodes` or `EmailCodes`
+declared with a send and a check), its check accepting a code the testers know; or that vendor left `Real`, in its test
+mode. A code Levee makes, carried by a captured delivery, can't be read there.
+
+As its start checks run (every app Host's do), a Host outside Development logs one line naming each provider Levee
+answers itself and how, `acme (StandIn, scenario 'rate_limited'), acme_mail (StandIn)`, or that it answers none, as in
+Production. A provider left `Real` reaches its vendor with its credentials, its deliveries included.
+
+The start is refused, with a `Fix:`, when:
+
+- a configured name is no provider the Host registers;
+- `Uses` isn't one of the four, is `StandIn` for a provider that has no stand-in, or is `Drop` for one with an action
+  that answers something. A delivery-only provider, every action a delivery, has no stand-in to declare: its captures
+  answer it, so it takes `StandIn` with no `Scenario`;
+- two providers' names differ only by case, so one section names both;
+- a `Scenario` isn't one the provider declares, or is set without `StandIn`;
+- a credential value is configured for a provider Levee answers itself, in a source Levee registered (its key record, a
+  keyed client's id or secret, the members a projected client reads). The registration stays as it is, so the
+  [mail adapter's](#a-port-and-its-adapters) `AddLeveeKey` starts unchanged with nothing set.
+
+In Production, any `Uses` but `Real`, or any `Scenario`, refuses the start. A Production Host never reads the setting:
+one built and never started still reaches every vendor. These refusals come before the settings' own check: a `Uses`
+mistyped, or a staging's settings copied into Production, is named as itself, never as a key left unset.
+
+The setting is never read in Development, where each provider's declaration and the run's choices decide. Neither are the
+run's choices (`LEVEE_DEV_PROVIDERS`, `--record`'s recordings) read outside Development, and dev sign-in and the dev
+provider page stay Development's alone. Setting one up, and what a staging Host needs besides, is in
+[deploying](deploying.md#stand-ins-in-staging).
 
 ## Testing an adapter
 
@@ -2066,9 +2130,43 @@ internal sealed class BillingInvoicing(BillingApi billing) : IInvoicing
   behind, in a request or in an answer.
 - **A type's name** is its own published name less the platform's namespace (`Invoices.State` is `InvoicesState`), so what
   the platform adds later renames nothing the app calls.
-- **In Development** it sends nothing unless `Billing.cs` says otherwise. A stand-in of it answers the operations it
-  writes, `StandInAnswer.Json(HttpStatusCode.OK, <its record>)` or the platform's refusal,
-  `Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer."))`; a call to any other is refused, naming it.
+
+**In Development** it sends nothing unless `Billing.cs` says otherwise. A stand-in of it, declared beside it once
+`Dev = DevUses.Off` is gone or as a scenario a run chooses, answers the operations it writes, each member typed by the
+operation's contract and handed its input, read from where it travels; a call to any other is refused, naming it:
+
+<!-- snippet: platform-standin -->
+```csharp
+// Billing answered in Development as its contract has it, chosen for a run with no code changed:
+// dotnet levee dev --scenario billing=demo. An operation not written here answers nothing, and a call to it is refused.
+[StandIn(typeof(BillingApi), Scenario = "demo")]
+internal sealed class BillingDemo : IBillingApiStandIn
+{
+    public StandInAnswer<InvoicesInvoiceView>? InvoicesRaise(InvoicesRaise input, StandInRequest request) => input.Customer switch
+    {
+        "nobody" => Vendor.Refuses(Error.NotFound(BillingErrors.CustomerUnknown, "No such customer.")),
+        _ => new InvoicesInvoiceView(input.Id, input.Customer, input.Amount, input.Currency, InvoicesState.Paid, new InvoicesCard("4242")),
+    };
+
+    // A list is answered as its contract's interface, which no conversion takes.
+    public StandInAnswer<IReadOnlyList<InvoicesInvoiceView>>? InvoicesList(InvoicesList input, StandInRequest request) =>
+        StandInAnswer<IReadOnlyList<InvoicesInvoiceView>>.Success([]);
+
+    // A subscription's items, then its end; or .ThenFails(error) to end as the platform would with a failure.
+    public StandInItems<SupportMessageView>? SupportWatch(SupportWatch input, StandInRequest request) =>
+        StandInItems<SupportMessageView>.Of(new SupportMessageView(Guid.NewGuid(), "support", $"Hello, {input.Customer}.", DateTimeOffset.UnixEpoch));
+}
+```
+<!-- end-snippet -->
+
+A member answers a value of its result, the platform's refusal as it would say it (`Vendor.Refuses(error)`), or `null`,
+nothing. A null the contract takes is `StandInAnswer<InvoicesInvoiceView?>.Success(null)`, a list or a map is `Success` of
+its interface, and `Unit.Value` is written as the platform writes it. A choice's case is written as the choice, so it's
+read back as the case it was. A subscription answers its items, `StandInItems<T>.Of(...)`, then its end, or
+`.ThenFails(error)` for the failure it would end with, or `Vendor.Refuses(error)`, refused before it opens. An action of
+the app's own on the client is answered as any vendor's is, typed by Levee's read where it has one, else in the wire's form. An answer in another shape than its member, written
+against an earlier Levee or before a rerun of `connect` changed a type, fails the build
+([LEVEE213](rules.md#levee213-a-stand-in-answers-as-its-interface-asks)).
 
 A platform whose Levee doesn't serve `/ops/catalog` yet is connected from its committed file, which says nothing of what the
 client was granted, so say it: `--catalog <its catalog.json> --access invoices --access support`. Giving `--url` again

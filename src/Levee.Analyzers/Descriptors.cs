@@ -225,6 +225,10 @@ internal static class Descriptors
         "LEVEE020", "The catalog is the generator's",
         "{0} registers a stand-in by hand, where nothing holds it to answering every action of its provider's, or to the provider it names. Fix: declare it beside the provider, [StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, a member per action, and let its project's generated registration add it");
 
+    public static readonly DiagnosticDescriptor StandInInputByHand = Rule(
+        "LEVEE020", "The catalog is the generator's",
+        "{0} reads what a platform's subscription was asked with by hand, which the generated dispatch reads for its stand-in's member. Fix: take it as the member's input parameter, as its generated interface declares it: <YourInput> input, StandInRequest request");
+
     public static readonly DiagnosticDescriptor ByName = Rule(
         "LEVEE020", "The catalog is the generator's",
         "{0}: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher");
@@ -1143,6 +1147,11 @@ internal static class Descriptors
         "{0} reaches the real vendor in Development (Dev = DevUses.Real) without saying why: a stand-in, the vendor's sandbox or an emulator is what Development uses, and the exception is seen by a reader, the model and a PR's diff only where it's explained. "
         + "Fix: [Provider(\"{1}\", Dev = DevUses.Real, Because = \"<what no stand-in, sandbox or emulator gives>\")]");
 
+    public static readonly DiagnosticDescriptor StandInUnasked = Rule(
+        "LEVEE213", "A stand-in answers as its interface asks",
+        "{0} answers nothing: {1} asks {2}, which it doesn't implement, so that member answers no one and Development refuses the call. "
+        + "Fix: answer it as {1} asks, public {2} => <YourAnswer>;");
+
     public static readonly DiagnosticDescriptor DeliveryUndeclared = Rule(
         "LEVEE208", "A delivery's capture names a delivery",
         "AddLeveeDelivery<{0}, ...> names {1}, which isn't one of {0}'s actions marked [Delivers]: nothing is captured for it under dotnet levee dev, and the Host refuses it as it registers. "
@@ -1391,7 +1400,7 @@ internal static class Descriptors
         "LEVEE193", "LEVEE194",
         "LEVEE196", "LEVEE197", "LEVEE198",
         "LEVEE205", "LEVEE206", "LEVEE207",
-        "LEVEE208", "LEVEE209", "LEVEE210", "LEVEE211", "LEVEE212",
+        "LEVEE208", "LEVEE209", "LEVEE210", "LEVEE211", "LEVEE212", "LEVEE213",
         "LEVEE215", "LEVEE216",
         "LEVEE235",
         "LEVEE240",

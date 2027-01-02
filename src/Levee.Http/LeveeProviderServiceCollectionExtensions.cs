@@ -184,6 +184,7 @@ public static class LeveeProviderServiceCollectionExtensions
         }
         var (endpoint, options) = ClientCredentialsEndpointOf(builder, provider, configure);
         ClientCredentials Client(IServiceProvider services) => client(services.GetRequiredService<TSettings>());
+        builder.Services.AddSingleton(new ClientProjection(provider.Name, typeof(TSettings), settings => client((TSettings)settings)));
         builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderClientCredentials(provider, options, endpoint, Client(s), s));
         builder.Services.AddHttpClient(endpoint.ClientName)
             .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Client(services).TokenEndpoint))
