@@ -62,5 +62,13 @@ internal sealed class AddressClaim
         return await command.ExecuteScalarAsync(ct) as string;
     }
 
+    /// <summary>Whether <paramref name="holder"/>'s account has ended, read in the claim's transaction: its finisher comes before the address is anyone else's.</summary>
+    public async Task<bool> EndedAsync(string holder, CancellationToken ct)
+    {
+        await using var command = Command("select exists (select from identity.levee_account_endings where subject = $1)");
+        command.Parameters.Add(new() { Value = holder });
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
     private NpgsqlCommand Command(string sql) => new(sql, _connection, _transaction);
 }

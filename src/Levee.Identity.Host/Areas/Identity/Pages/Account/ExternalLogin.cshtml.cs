@@ -81,7 +81,9 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Error = Withdrawn;
             return Page();
         }
-        var holder = await schemes.HolderAsync(scheme, info.ProviderKey, ct) is { } held ? await users.FindByIdAsync(held) : null;
+        var holder = await schemes.HolderAsync(scheme, info.ProviderKey, ct) is { } held && await accounts.UnlessEndedAsync(held, ct) is { } standing
+            ? await users.FindByIdAsync(standing)
+            : null;
         // What the provider said: kept with the sign-in it proves for the app's decision at every issuance, and with a login
         // the app provisions until its provisioning is recorded. Taken only where one of them needs it.
         var provisioning = provisionings.Provisioned(scheme) && (holder is null || !await provisionings.RecordedAsync(holder.Id, scheme.Name, info.ProviderKey, ct));
@@ -242,7 +244,8 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             // Another account took the login first: the account made for it would have no way in.
             await users.DeleteAsync(made);
-            if (direct && await schemes.HolderAsync(scheme, login.ProviderKey, ct) is { } held && await users.FindByIdAsync(held) is { } holder)
+            if (direct && await schemes.HolderAsync(scheme, login.ProviderKey, ct) is { } held && await accounts.UnlessEndedAsync(held, ct) is { } standing
+                && await users.FindByIdAsync(standing) is { } holder)
             {
                 return await HeldAsync(holder, scheme, login, evidence, address, ct);
             }
