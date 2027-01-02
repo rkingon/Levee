@@ -1300,7 +1300,7 @@ Work in … can't be held to its partition: …'s Levee schema ends partitions, 
 ### Partition kept uncleared
 
 ```text wrap
-The rows of ended partitions kept in … past the period it's kept for weren't removed: …. Fix: where rows of another table reference them, that table's rows of the partition go first (declare it RemoveAtEnding, or KeepAfterEnding for no longer); where a table can't be swept (partitioned, inheriting, isolated by more than one column), declare it KeptFor.Ever and remove its rows yourself; otherwise what the database answered. Every sweep tries it again.
+The rows of ended partitions kept in … past the period it's kept for weren't removed: …. Fix: where rows of another table reference them, that table's rows of the partition go first (declare it RemoveAtEnding, or KeepAfterEnding for no longer); where a table can't be swept (partitioned, inheriting, isolated by more than one column, under a policy of the app's own), declare it KeptFor.Ever and remove its rows yourself; otherwise what the database answered. Every sweep tries it again.
 ```
 
 ### Partition left behind
