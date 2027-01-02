@@ -277,10 +277,10 @@ public sealed partial class IdentityHostTests
         (who, answer.IsSuccess ? HttpStatusCode.OK : answer.Error.Kind == ErrorKind.Forbidden ? HttpStatusCode.Forbidden : HttpStatusCode.InternalServerError,
             answer.Error?.Code, answer.Error?.Message);
 
-    /// <summary>The account's ending sent over the ops route with the person's own token by an assistant, as its wire marks what it sends.</summary>
-    private static async Task<(HttpStatusCode, JsonElement)> AssistedAsync(HttpClient http, string token)
+    /// <summary>A write sent over the ops route with the person's own token by an assistant, as its wire marks what it sends.</summary>
+    private static async Task<(HttpStatusCode, JsonElement)> AssistedAsync(HttpClient http, string token, string operation = "accounts.end_mine", object? input = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "ops/accounts.end_mine") { Content = JsonContent.Create(new { }) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"ops/{operation}") { Content = JsonContent.Create(input ?? new { }) };
         request.Headers.Authorization = new("Bearer", token);
         request.Headers.Add(ReportedOrigin.Header, ReportedOrigin.Assistant);
         using var response = await http.SendAsync(request, Ct);

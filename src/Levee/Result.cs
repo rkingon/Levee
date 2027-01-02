@@ -260,9 +260,10 @@ public static class LeveeErrors
     public const string PartitionEnded = "scope.ended";
 
     /// <summary>
-    /// An account's ending (<c>ICallerAccount.EndAsync</c>) asked for by a caller that isn't a person ending their own, signed in
-    /// with their own token and sending the write themselves: a third-party client acting for them, staff, a guest, a key or a
-    /// server's client, a job or a process run for them, or a write sent from inside another. Nothing was changed.
+    /// An account's ending (<c>ICallerAccount.EndAsync</c>, or <c>JudgeAsync</c> before it) asked for by a caller that isn't a
+    /// person ending their own, signed in with their own token and sending the write themselves: a third-party client acting for
+    /// them, staff, a guest, a key or a server's client, a job or a process run for them, a write sent from inside another, an
+    /// assistant's or an MCP call. Nothing was changed.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string AccountPersonOnly = "account.person_only";

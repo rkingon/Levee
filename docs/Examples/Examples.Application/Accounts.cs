@@ -44,7 +44,9 @@ internal sealed class DeleteAccountHandler(ISavedCards cards, ICallerAddresses a
 {
     public async Task<Result<Unit>> HandleAsync(DeleteAccount operation, OperationContext context, CancellationToken ct)
     {
-        // The vendor first: a rollback can't undo it, so it's one that's safe to repeat when the write is sent again.
+        // Judged before the vendor: a call the ending would refuse (an assistant's, an MCP call, a Host from before) reaches nothing.
+        await account.JudgeAsync(ct);
+        // The vendor next: a rollback can't undo it, so it's one that's safe to repeat when the write is sent again.
         if (await cards.ForgetAsync(operation.Account, ct) is { IsSuccess: false } failed)
         {
             return failed.Error;
