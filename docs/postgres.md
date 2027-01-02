@@ -524,9 +524,17 @@ declaration, so an ending refuses its rows until it's declared again.
 
 A table's own declaration decides its rows, whatever its parent's says. An ordinary table's removal reaches none of the
 tables inheriting from it: each held to a scope goes as it's declared, and one held to none (no policy of its own, so no
-declaration can speak for it) fails the ending while it holds a row of the partition. A partitioned table is removed
+declaration can speak for it) fails the ending while it holds a row of the partition, whatever its parent is declared:
+isolate it (`EnableScopeIsolation`), then declare it. A partitioned table is removed
 through its root, its partitions with it, unless one of them is held to a scope of its own: then the root's rows of the
 partition, whichever partitions hold them, fail the ending, and none goes through it.
+
+A policy of the app's own on such a table has to admit the ending's reads. The ending removes a table's rows, looks for any
+left, and looks for rows referencing them, as the platform (`levee_platform()` true) under each table's own row security,
+which Levee's isolation forces. A restrictive policy of the app's that hides a row from the platform hides it from all
+three: the row isn't removed, isn't found left, and the ending commits with it still there. A foreign key pointing into a
+table whose own forced policy hides the rows it points at goes unseen the same way. So such a policy passes the platform:
+`create policy <your_policy> on <your_table> as restrictive using ((select levee_platform()) or <your_condition>)`.
 
 A table kept for `KeptFor.Days(n)` loses an ended partition's rows once n days have passed since the ending (days of UTC, from
 the tombstone's `ended_at`): Levee's periodic job removes them (`levee_process_keys`, wherever a process works a queue), and
