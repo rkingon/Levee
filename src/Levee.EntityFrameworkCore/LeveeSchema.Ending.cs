@@ -188,38 +188,46 @@ public static partial class LeveeSchema
                 end if;
                 return format('(%1$I = %2$L::%3$s and %1$I::text = %2$L collate "C")', p_name, p_partition, p_type);
               end $$;
-            -- Each table the discovery names, not declared kept, that holds a row of p_partition, any holder's: read as the platform,
-            -- by the caller, who sets it.
+            -- Each table the discovery names, not declared kept, holding a row of p_partition, any holder's, by its own column (an
+            -- ordinary table's own rows alone); and each inheriting from one it names that it doesn't, holding one by that one's,
+            -- whose rows no declaration decides. Read as the platform, by the caller, who sets it.
             create or replace function {{schema}}.levee_partition_left(p_partition text) returns table (relation regclass)
               language plpgsql volatile
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_table record;
               declare v_rows text;
-              declare v_left boolean;
+              declare v_left regclass[] := '{}';
+              declare v_found regclass[];
               begin
                 for v_table in
-                  select t.* from {{schema}}.levee_partition_tables() t
-                  where not exists (select 1 from {{schema}}.{{PartitionDispositionTable}} d
-                                    where d.relation = t.relation and d.disposition = 'kept' and to_regclass(d.name) = d.relation)
-                  order by t.relation::text
+                  select t.*, c.relkind = 'r' as ordinary,
+                    not exists (select 1 from {{schema}}.{{PartitionDispositionTable}} d
+                                where d.relation = t.relation and d.disposition = 'kept' and to_regclass(d.name) = d.relation) as unkept
+                  from {{schema}}.levee_partition_tables() t join pg_catalog.pg_class c on c.oid = t.relation
                 loop
                   v_rows := {{schema}}.levee_partition_rows(v_table.name, v_table.type, v_table.partition_level, v_table.spelled, p_partition);
                   continue when v_rows is null;
-                  execute format('select exists (select 1 from %s where %s)', v_table.relation, v_rows) into v_left;
-                  if v_left then
-                    relation := v_table.relation;
-                    return next;
+                  if v_table.unkept then
+                    execute format('select array[%L::regclass] from %s %s where %s limit 1', v_table.relation,
+                      case when v_table.ordinary then 'only' else '' end, v_table.relation, v_rows) into v_found;
+                    v_left := v_left || v_found;
+                  end if;
+                  if v_table.ordinary and exists (select 1 from pg_catalog.pg_inherits i where i.inhparent = v_table.relation) then
+                    execute format('select array_agg(distinct tableoid::regclass) from %s where %s '
+                      || 'and tableoid <> all (array(select t.relation::oid from {{schema}}.levee_partition_tables() t))', v_table.relation, v_rows) into v_found;
+                    v_left := v_left || v_found;
                   end if;
                 end loop;
+                return query select l.relation from (select distinct unnest(v_left) as relation) l order by l.relation::text;
               end $$;
             -- Whether a row the predicate p_rows names in p_relation is referenced by a foreign key of any table, any action, into
-            -- the rows a delete from it reaches: its own, and each table inheriting from it, or one of its partitions. A row that
-            -- is itself among them doesn't hold them. What Levee removes goes only where this is false, so no cascade or
-            -- refusal of another's fires. A key whose action reaches the referencing rows (cascade, set null, set default) goes
-            -- past row-level security, and this read doesn't: its table counts as referencing unless the caller is shown all of
-            -- it, row security not active, or a permissive policy of Levee's that calls levee_platform() and none but Levee's.
-            -- So does a deferrable one, whose refusal would come at COMMIT; any other that only refuses fails the delete instead.
+            -- the rows a delete from it reaches: an ordinary table's own, a partitioned table's partitions'. A row that is itself
+            -- among them doesn't hold them. What Levee removes goes only where this is false, so no cascade or refusal of another's
+            -- fires. A key whose action reaches the referencing rows (cascade, set null, set default) goes past row-level security,
+            -- and this read doesn't: its table counts as referencing unless the caller is shown all of it, row security not active,
+            -- or a permissive policy of Levee's that calls levee_platform() and none but Levee's. So does a deferrable one, whose
+            -- refusal would come at COMMIT; any other that only refuses fails the delete instead.
             create or replace function {{schema}}.levee_partition_referenced(p_relation regclass, p_rows text) returns boolean
               language plpgsql volatile
               set search_path = {{schema}}, pg_temp
@@ -230,8 +238,12 @@ public static partial class LeveeSchema
                 for v_fk in
                   with recursive tree(relation) as (
                     select p_relation::oid
-                    union select i.inhrelid from pg_catalog.pg_inherits i join tree t on i.inhparent = t.relation)
+                    union select i.inhrelid from pg_catalog.pg_inherits i join tree t on i.inhparent = t.relation
+                      join pg_catalog.pg_class c on c.oid = t.relation and c.relkind = 'p')
                   select k.conrelid::regclass as child, k.confrelid::regclass as parent, k.conrelid in (select t.relation from tree t) as inside,
+                    -- An ordinary table's key holds its own rows alone, on either side; a partitioned table's, its partitions'.
+                    (select case when c.relkind = 'r' then 'only' else '' end from pg_catalog.pg_class c where c.oid = k.conrelid) as child_only,
+                    (select case when c.relkind = 'r' then 'only' else '' end from pg_catalog.pg_class c where c.oid = k.confrelid) as parent_only,
                     k.confdeltype in ('c', 'n', 'd') or k.condeferrable as reaching,
                     (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.conkey) with ordinality u(attnum, n)
                       join pg_catalog.pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.attnum) as child_columns,
@@ -251,8 +263,8 @@ public static partial class LeveeSchema
                           and (0 = any (p.polroles) or exists (select 1 from unnest(p.polroles) r(oid) where pg_catalog.pg_has_role(current_user, r.oid, 'USAGE'))))) then
                     return true;
                   end if;
-                  execute format('select exists (select 1 from %s where (%s) in (select %s from %s where %s)%s)',
-                    v_fk.child, v_fk.child_columns, v_fk.parent_columns, v_fk.parent, p_rows,
+                  execute format('select exists (select 1 from %s %s where (%s) in (select %s from %s %s where %s)%s)',
+                    v_fk.child_only, v_fk.child, v_fk.child_columns, v_fk.parent_columns, v_fk.parent_only, v_fk.parent, p_rows,
                     case when v_fk.inside then format(' and (%s) is not true', p_rows) else '' end) into v_referenced;
                   if v_referenced then
                     return true;
@@ -369,6 +381,8 @@ public static partial class LeveeSchema
               declare v_rows text;
               declare v_done regclass[] := '{}';
               declare v_moved boolean;
+              declare v_partitions bigint;
+              declare v_held boolean;
               declare v_problems text[] := '{}';
               declare v_tables text[] := '{}';
               begin
@@ -382,8 +396,9 @@ public static partial class LeveeSchema
                 loop
                   v_moved := false;
                   for v_table in
-                    select t.* from {{schema}}.levee_partition_tables() t
+                    select t.*, c.relkind = 'r' as ordinary from {{schema}}.levee_partition_tables() t
                     join {{schema}}.{{PartitionDispositionTable}} d on d.relation = t.relation and d.disposition = 'removed' and to_regclass(d.name) = d.relation
+                    join pg_catalog.pg_class c on c.oid = t.relation
                     where not (t.relation = any (v_done))
                     order by t.relation::text
                   loop
@@ -393,21 +408,38 @@ public static partial class LeveeSchema
                       v_moved := true;
                       continue;
                     end if;
-                    execute format('select 1 from %s where %s for update', v_table.relation, v_rows);
+                    if not v_table.ordinary then
+                      -- What conflicts with a partition attached below it, so the look at its partitions holds through its delete; again
+                      -- until no partition was attached below one while it waited, whose own partitions that lock didn't reach.
+                      loop
+                        v_partitions := (select count(*) from pg_catalog.pg_partition_tree(v_table.relation));
+                        execute format('lock table %s in share update exclusive mode', v_table.relation);
+                        exit when v_partitions = (select count(*) from pg_catalog.pg_partition_tree(v_table.relation));
+                      end loop;
+                      if {{PartitionOfItsOwn(schema, "v_table.relation")}} then
+                        execute format('select exists (select 1 from %s where %s)', v_table.relation, v_rows) into v_held;
+                        continue when v_held;
+                        v_done := v_done || v_table.relation;
+                        v_moved := true;
+                        continue;
+                      end if;
+                    end if;
+                    execute format('select 1 from %s %s where %s for update', case when v_table.ordinary then 'only' else '' end, v_table.relation, v_rows);
                     continue when {{schema}}.levee_partition_referenced(v_table.relation, v_rows);
-                    execute format('delete from %s where %s', v_table.relation, v_rows);
+                    execute format('delete from %s %s where %s', case when v_table.ordinary then 'only' else '' end, v_table.relation, v_rows);
                     v_done := v_done || v_table.relation;
                     v_moved := true;
                   end loop;
                   exit when not v_moved;
                 end loop;
                 for v_table in
-                  select t.relation from {{schema}}.levee_partition_tables() t
+                  select t.relation, {{PartitionOfItsOwn(schema, "t.relation")}} as split from {{schema}}.levee_partition_tables() t
                   join {{schema}}.{{PartitionDispositionTable}} d on d.relation = t.relation and d.disposition = 'removed' and to_regclass(d.name) = d.relation
                   where not (t.relation = any (v_done))
                 loop
                   v_tables := v_tables || v_table.relation::text;
-                  v_problems := v_problems || 'declared removed, and rows of another table, or of another partition, still reference its rows'::text;
+                  v_problems := v_problems || case when v_table.split then 'declared removed, and a partition of it is held to a scope of its own'
+                    else 'declared removed, and rows of another table, or of another partition, still reference its rows' end;
                 end loop;
                 for v_table in select l.relation from {{schema}}.levee_partition_left(v_partition) l loop
                   if not (v_table.relation::text = any (v_tables)) then
@@ -503,6 +535,18 @@ public static partial class LeveeSchema
               end if;
             end $levee$;
             """;
+
+    /// <summary>
+    /// Whether a partition below <paramref name="relation"/> is one the discovery names: its own declaration, by its own column,
+    /// decides its rows, so none go through its partitioned table's delete.
+    /// </summary>
+    private static string PartitionOfItsOwn(string schema, string relation) => $"""
+        exists (with recursive tree(relation) as (
+            select i.inhrelid from pg_catalog.pg_inherits i where i.inhparent = {relation}
+            union select i.inhrelid from pg_catalog.pg_inherits i join tree b on i.inhparent = b.relation)
+          select 1 from tree b join {schema}.levee_partition_tables() p on p.relation = b.relation
+          where (select c.relkind from pg_catalog.pg_class c where c.oid = {relation}) = 'p')
+        """;
 
     /// <summary>A ledger writer's statement that its home's partition isn't ended, nor ending beside it (<c>levee_partition_unended</c>).</summary>
     private static string Unended(string schema, string home) => $"perform {schema}.levee_partition_unended({home});";
