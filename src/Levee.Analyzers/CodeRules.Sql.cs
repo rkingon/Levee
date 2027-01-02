@@ -229,7 +229,8 @@ public sealed partial class CodeRules
     // A kept answer's forget is Levee.Http's alone: SQL of the app's could otherwise forget answers no credential its operation loaded names.
     // A partition's fence and ending are the unit of work's and IMemberships' alone: SQL of the app's could otherwise end a partition
     // no write declared, or hold one from its ending.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|tenant_role_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|usage_record[a-z_]*|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+|credential_(?:receipt|named)[a-z_]*|staff_approval_[a-z_]+|kept_(?:forget|refresh)|partition_(?:fence|end|unended|ended|disposition)[a-z_]*)\(",
+    // An account's ending is ICallerAccount's alone: SQL of the app's could otherwise end an account its person never asked to end.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|tenant_role_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|usage_record[a-z_]*|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+|credential_(?:receipt|named)[a-z_]*|staff_approval_[a-z_]+|kept_(?:forget|refresh)|partition_(?:fence|end|unended|ended|disposition)[a-z_]*|subject_end|identity_account_end)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, a write whose values or condition call it, or a DO block (whose body PERFORMs it).

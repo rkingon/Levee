@@ -148,7 +148,7 @@ public sealed partial class MembershipTests(PostgresFixture postgres) : IClassFi
         var nobody = await dispatcher.SendAsync(new RevokeMember(Acme, "zed"), new Person("bo"), Ct);
 
         Assert.Equal([LeveeErrors.LastOwner, LeveeErrors.LastOwner], new[] { leaving.Error, demoted.Error }.Select(e => e?.Code));
-        Assert.StartsWith("It would leave no one here holding the top role", leaving.Error?.Message, StringComparison.Ordinal);
+        Assert.StartsWith("It would leave no one holding the top role in a partition or an organization", leaving.Error?.Message, StringComparison.Ordinal);
         Assert.True(second.IsSuccess, second.Error?.Message);
         Assert.True(leavesNow.Value);
         Assert.False(nobody.Value);

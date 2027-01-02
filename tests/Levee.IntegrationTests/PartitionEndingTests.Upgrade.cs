@@ -10,13 +10,15 @@ namespace Levee.IntegrationTests;
 /// <summary>
 /// An installation of the release before: a Host of this one whose catalog ends partitions doesn't start on it, one whose catalog
 /// doesn't does; one already running writes in it unfenced (no partition there can be ended) and is refused an ending, with its
-/// fix; upgraded, a partition is ended; with the runtime role's grant of the fence taken back (an earlier release's grants rerun),
+/// fix; upgraded, a partition is ended; with the runtime role's grant of either fence function taken back (an earlier release's grants rerun),
 /// every scoped unit of work is refused rather than run unheld, a cold Host's and a warm one's.
 /// </summary>
 public sealed partial class PartitionEndingTests
 {
-    [Fact]
-    public async Task An_upgraded_installation_ends_a_partition_and_one_not_upgraded_or_granted_refuses()
+    [Theory]
+    [InlineData("levee_partition_fence")]
+    [InlineData("levee_partition_fenced")]
+    public async Task An_upgraded_installation_ends_a_partition_and_one_not_upgraded_or_granted_refuses(string ungrantedFence)
     {
         var name = $"ending_upgrade_{Guid.CreateVersion7():N}";
         await postgres.ExecuteAsync($"create database {name}");
@@ -39,7 +41,7 @@ public sealed partial class PartitionEndingTests
         var writtenBefore = await dispatcher.SendAsync(new AddEndingNote(Acme, "two"), new Person("ada"), Ct);
         var closedBefore = await dispatcher.SendAsync(new CloseAccount(Acme), new Person("ada"), Ct);
         await OwnerAsync(owner, PostgresFixture.SchemaUpgrade + "\n" + OtherTables + "\n" + LeveeSchema.Grants("app")
-            + "\nrevoke execute on function levee_partition_fence(text, text) from app;");
+            + $"\nrevoke execute on function {ungrantedFence}(text, text) from app;");
         var ungranted = await dispatcher.SendAsync(new EndingNotes(Acme), new Person("ada"), Ct);
         var startedUngranted = await StartProblemsAsync(db, LeveeComposition.Catalog);
         await OwnerAsync(owner, LeveeSchema.Grants("app"));
@@ -64,45 +66,6 @@ public sealed partial class PartitionEndingTests
         Assert.Equal(LeveeErrors.Internal, regranted.Error?.Code);
         Assert.True(closed.IsSuccess, closed.Error?.Message);
         Assert.Equal("members=0 ended=1 notes=0 kept=0 removed=0 held=0 plan=0 profiles=0 addresses=0", await LeftAsync(db, Acme));
-    }
-
-    /// <summary>
-    /// A schema with the raising fence alone, as a prerelease of this one upgraded it, a partition of it ended: its grants run and
-    /// keep what's there, a Host whose catalog ends partitions doesn't start on it (one whose catalog doesn't does), and the ended
-    /// partition is refused all the same, by the fence's raise; upgraded and granted, the same Host's refusal is answered, no
-    /// query of EF's logged as failing.
-    /// </summary>
-    [Fact]
-    public async Task A_schema_with_the_raising_fence_alone_still_refuses_an_ended_partition_and_is_answered_once_upgraded()
-    {
-        var db = await DatabaseAsync();
-        await OwnerAsync(db.Owner, $"""
-            insert into levee_partition_ended (partition, ended_by, finished) values ('initech', 'ada', true);
-            drop function levee_partition_fenced(text, text);
-            {LeveeSchema.Grants("app")}
-            """);
-        using var logs = new LevelledLogs();
-        using var host = Build(db, logs);
-        var dispatcher = DispatcherOf(host);
-        var client = new Integration("tool-client", "initech", new HashSet<string> { "ending.read" });
-
-        var granted = await ScalarAsync(db, "select string_agg(p.proname, ',' order by p.proname) from pg_proc p where p.proname in ('levee_partition_fence', 'levee_partition_fenced', 'levee_partition_end', 'levee_partition_end_finish') and has_function_privilege('app', p.oid, 'execute')");
-        var startedTrial = await StartProblemsAsync(db, LeveeComposition.Catalog);
-        var startedTrialWithoutEnding = await StartProblemsAsync(db, Unending);
-        var raised = await dispatcher.SendAsync(new EndingNotes("initech"), client, Ct);
-        await OwnerAsync(db.Owner, PostgresFixture.SchemaUpgrade + "\n" + LeveeSchema.Grants("app"));
-        var started = await StartProblemsAsync(db, LeveeComposition.Catalog);
-        var loud = logs.Entries.Count(EfError);
-        var answered = await dispatcher.SendAsync(new EndingNotes("initech"), client, Ct);
-
-        Assert.Equal("levee_partition_end,levee_partition_end_finish,levee_partition_fence", granted);
-        Assert.Contains(EndingUninstalled, startedTrial);
-        Assert.DoesNotContain(startedTrialWithoutEnding, p => p.Contains("EndsPartition", StringComparison.Ordinal));
-        Assert.Equal(LeveeErrors.PartitionEnded, raised.Error?.Code);
-        Assert.True(loud > 0);
-        Assert.DoesNotContain(EndingUninstalled, started);
-        Assert.Equal(LeveeErrors.PartitionEnded, answered.Error?.Code);
-        Assert.Equal(loud, logs.Entries.Count(EfError));
     }
 
     private static string EndingUninstalled

@@ -167,6 +167,9 @@ Only `IApiKeys` and `IRegisteredClients` issue, list and revoke a key or a clien
 `levee_registered_client_*`): the app's SQL could otherwise issue one beyond the words its caller holds.
 Only Levee.Identity asks for, approves and spends a staff member's approval of a destructive call (`levee_staff_approval_*`):
 the app's SQL could otherwise spend one on a write whose handler never ran.
+Only the unit of work and `IMemberships` fence and end a partition (`levee_partition_fence`, `levee_partition_end*`), and only
+`ICallerAccount` ends an account (`levee_subject_end`, `levee_identity_account_end`): the app's SQL could otherwise end a
+partition no write declared, hold one from its ending, or end an account its person never asked to end.
 Only Levee's admin operations reach staff's administration of what runs (`levee.admin`, and the functions that read it,
 `levee_*admin_*`, at any table prefix): a platform operation's SQL could otherwise retry or cancel any tenant's job, or
 replay any tenant's delivery, and the database refuses it too.

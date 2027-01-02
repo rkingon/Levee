@@ -59,6 +59,8 @@ internal sealed class PlansSchema : ModuleSchema
           declare v_platform text := coalesce(current_setting('levee.platform', true), '');
           declare v_holders text := coalesce(current_setting('levee.holders', true), '');
           declare v_aggregate text := coalesce(current_setting('levee.aggregate', true), '');
+          declare v_tree oid[];
+          declare v_relation oid;
           declare v_fk record;
           declare v_referenced boolean;
           begin
@@ -67,20 +69,26 @@ internal sealed class PlansSchema : ModuleSchema
             perform set_config('levee.platform', 'on', true);
             perform set_config('levee.holders', 'any', true);
             perform set_config('levee.aggregate', '', true);
-            -- Held first, so a reference made after waits and then fails; a row of another table referencing one of them holds the
-            -- ending, rather than be cascaded into or refuse it: each table's own, and each inheriting from it, whose rows go too.
-            {{string.Join("\n            ", Tables.Select(t => $"perform 1 from {schema}.{t} t where t.partition = p_partition for update;"))}}
-            for v_fk in
+            -- Each of its tables and each inheriting from one, whose rows go too, and only those: held first, so a foreign key added
+            -- to one waits (row exclusive, which another partition's ending doesn't), and its rows, so a reference made after waits
+            -- and then fails. A row of another table referencing one of them holds the ending, rather than be cascaded into or refuse it.
+            v_tree := array(
               with recursive tree(relation) as (
                 select unnest(array[{{string.Join(", ", Tables.Select(t => $"'{schema}.{t}'::regclass::oid"))}}])
                 union select i.inhrelid from pg_catalog.pg_inherits i join tree t on i.inhparent = t.relation)
+              select t.relation from tree t);
+            foreach v_relation in array v_tree loop
+              execute format('lock table only %s in row exclusive mode', v_relation::regclass);
+              execute format('select 1 from only %s t where t.partition = $1 for update', v_relation::regclass) using p_partition;
+            end loop;
+            for v_fk in
               select k.conrelid::regclass as child, k.confrelid::regclass as parent,
                 (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.conkey) with ordinality u(attnum, n)
                   join pg_catalog.pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.attnum) as child_columns,
                 (select string_agg(format('%I', a.attname), ', ' order by u.n) from unnest(k.confkey) with ordinality u(attnum, n)
                   join pg_catalog.pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.attnum) as parent_columns
               from pg_catalog.pg_constraint k
-              where k.contype = 'f' and k.confrelid in (select t.relation from tree t)
+              where k.contype = 'f' and k.confrelid = any (v_tree)
             loop
               execute format('select exists (select 1 from %s where (%s) in (select %s from %s where partition = $1))',
                 v_fk.child, v_fk.child_columns, v_fk.parent_columns, v_fk.parent) into v_referenced using p_partition;
@@ -89,7 +97,9 @@ internal sealed class PlansSchema : ModuleSchema
                   hint = 'Fix: remove them in the same write before EndAsync, or drop that foreign key: Levee''s plans tables are its own.';
               end if;
             end loop;
-            {{string.Join("\n            ", Tables.Select(t => $"delete from {schema}.{t} t where t.partition = p_partition;"))}}
+            foreach v_relation in array v_tree loop
+              execute format('delete from only %s t where t.partition = $1', v_relation::regclass) using p_partition;
+            end loop;
             perform set_config('levee.aggregate', v_aggregate, true);
             perform set_config('levee.holders', v_holders, true);
             perform set_config('levee.platform', v_platform, true);

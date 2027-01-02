@@ -1024,7 +1024,7 @@ The table that names each partition's parent isn't held as Levee holds it, so a 
 ### Partition end not installed at start
 
 ```text wrap
-… … (EndsPartition = true), and …'s Levee schema can't end one (an installation from before 0.37.0 or one a prerelease of it upgraded, a migration recorded without UpgradeLeveeSchema()), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeEnding) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool as every deploy does (the migrations, LeveeSchema.Modules(LeveeComposition.Modules), the grants). A migration already applied isn't run again, so the call goes in a new one.
+… … (EndsPartition = true), and …'s Levee schema can't end one (an installation from before 0.37.0, or a migration recorded without UpgradeLeveeSchema()), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeEnding) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool as every deploy does (the migrations, LeveeSchema.Modules(LeveeComposition.Modules), the grants). A migration already applied isn't run again, so the call goes in a new one.
 ```
 
 ### Quota across not installed
