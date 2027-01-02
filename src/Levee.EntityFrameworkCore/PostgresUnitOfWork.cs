@@ -455,7 +455,14 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
                 }
                 catch (Exception e)
                 {
-                    LogAfterCommitFailed(logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, e);
+                    try
+                    {
+                        LogAfterCommitFailed(logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, e);
+                    }
+                    catch (Exception)
+                    {
+                        // The commit stands: nothing after it may replace its answer.
+                    }
                 }
             }
         }

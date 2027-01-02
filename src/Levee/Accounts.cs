@@ -24,8 +24,12 @@ public interface ICallerAccount
 /// <summary>An account's ending where the process signs no one in: every call refused with where it's answered.</summary>
 internal sealed class UnservedCallerAccount(CurrentOperation current) : ICallerAccount
 {
-    public Task EndAsync(CancellationToken ct) =>
+    public Task EndAsync(CancellationToken ct)
+    {
+        // Held for the write, so a handler that catches this commits nothing it did before (a tenant's ending) without the account.
+        current.Context?.Refuse(Error.Internal(System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString()));
         throw new InvalidOperationException(AccountChecks.Unserved.Format(current.Context?.Descriptor.Name ?? "An operation"));
+    }
 }
 
 internal static class AccountChecks

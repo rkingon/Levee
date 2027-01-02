@@ -40,6 +40,8 @@ internal interface IProviderEndings
 internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation current, LeveeOptions options, PostgresAccountEndings endings,
     IUnitOfWorkFactory factory, IServiceProvider services) : ICallerAccount
 {
+    private static readonly TimeSpan FinishWait = TimeSpan.FromSeconds(30);
+
     private string Schema => db.LeveeSchemaName();
 
     public async Task EndAsync(CancellationToken ct)
@@ -80,7 +82,12 @@ internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation curre
             await SubjectEndings.EndAsync(db, options.Roles.Top, ct);
             await endings.EndAsync(subject, ct);
             context.EndsAccount = true;
-            SubjectEndings.AfterCommit(db, () => provider.FinishAsync(subject, CancellationToken.None));
+            SubjectEndings.AfterCommit(db, async () =>
+            {
+                // On the response's path, bounded: past it the sweep finishes what's left.
+                using var bounded = new CancellationTokenSource(FinishWait);
+                await provider.FinishAsync(subject, bounded.Token);
+            });
         }
         catch (Exception e)
         {

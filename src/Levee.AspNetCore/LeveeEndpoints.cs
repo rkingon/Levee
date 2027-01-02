@@ -429,11 +429,6 @@ public static class LeveeEndpointRouteBuilderExtensions
     }
 
     /// <summary>
-    /// The route the request matched, as its template (never the path, which carries what the caller sent), and its method;
-    /// and the page and element a web says it came from, and what it says sent it, kept only when well-formed and never trusted:
-    /// the client asserts them.
-    /// </summary>
-    /// <summary>
     /// The subject of the person's own token Levee validated, where <paramref name="caller"/> was mapped from exactly that and the
     /// request says nothing sent it for them (an assistant's <see cref="ReportedOrigin.Header"/>, whatever its value): the evidence
     /// an account's ending asks of the send it's handed to, never kept past it.
@@ -442,6 +437,11 @@ public static class LeveeEndpointRouteBuilderExtensions
         selection is { Outcome: SelectionOutcome.Proven, Capture.Credential: { Kind: Caller.Person, Subject: var person } } && person == caller.Subject
             && !http.Request.Headers.ContainsKey(ReportedOrigin.Header) ? person : null;
 
+    /// <summary>
+    /// The route the request matched, as its template (never the path, which carries what the caller sent), and its method;
+    /// and the page and element a web says it came from, and what it says sent it, kept only when well-formed and never trusted:
+    /// the client asserts them.
+    /// </summary>
     internal static HttpArrival Arrival(HttpContext http) =>
         new((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "", http.Request.Method)
         {
