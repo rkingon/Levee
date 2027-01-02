@@ -510,6 +510,65 @@ public sealed class PlansTests
     }
 
     /// <summary>
+    /// Under a schema owner row-level security binds (neither superuser nor BYPASSRLS), as a production owner is: another
+    /// partition's row, held by a holder, referencing the tenant's plan by a cascading key holds the tenant's ending, and is
+    /// never deleted by it.
+    /// </summary>
+    [Fact]
+    public async Task Under_an_owner_row_security_binds_a_held_row_of_another_partition_referencing_the_plan_holds_the_ending()
+    {
+        await using var postgres = await StartAsync();
+        var id = Guid.NewGuid().ToString("N");
+        var (schema, role, tenant, other) = ($"bound_{id}", $"bound_owner_{id}", Tenant(), Tenant());
+        await postgres.ExecuteAsync($"create role {role} login password 'bound' nosuperuser nobypassrls; create schema {schema} authorization {role};", Ct);
+        await using var owner = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = role, Password = "bound" }.ConnectionString);
+        await owner.OpenAsync(Ct);
+        async Task<object?> RunAsync(string sql, NpgsqlTransaction? transaction = null)
+        {
+            await using var command = new NpgsqlCommand(sql, owner, transaction);
+            return await command.ExecuteScalarAsync(Ct);
+        }
+        await RunAsync($"""
+            {LeveeSchema.Create(schema)}
+            {LeveeSchema.Modules(LeveeComposition.Modules, schema)}
+            create table {schema}.plan_refs (id uuid primary key, account text not null, holder text,
+              plan_of text not null references {schema}.levee_tenant_plan (partition) on delete cascade);
+            {LeveeSchema.Isolation($"{schema}.plan_refs", "account", schema: schema)}
+            {LeveeSchema.HolderIsolation($"{schema}.plan_refs", "holder", schema: schema)}
+            """);
+        await using (var seed = await owner.BeginTransactionAsync(Ct))
+        {
+            await RunAsync($"""
+                select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true);
+                insert into {schema}.levee_tenant_plan values ('{tenant}', 'team');
+                insert into {schema}.plan_refs values (gen_random_uuid(), '{other}', 'agent-1', '{tenant}');
+                """, seed);
+            await seed.CommitAsync(Ct);
+        }
+
+        string? refused;
+        await using (var ending = await owner.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct))
+        {
+            await RunAsync($"""
+                select set_config('levee.scope', '{tenant}', true), set_config('levee.subject', 'ada', true), set_config('levee.ends', 'on', true),
+                  {schema}.levee_partition_fence('{tenant}', 'exclusive')
+                """, ending);
+            refused = await RunAsync($"select o_refused from {schema}.levee_partition_end()", ending) as string;
+            if (refused is null)
+            {
+                await RunAsync($"select count(*) from {schema}.levee_partition_end_finish()", ending);
+            }
+            await ending.CommitAsync(Ct);
+        }
+        await using var count = await owner.BeginTransactionAsync(Ct);
+        await RunAsync("select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true)", count);
+        var left = await RunAsync($"select count(*) from {schema}.plan_refs", count);
+
+        Assert.Equal("has rows in plan_refs that reference its rows in Levee's levee_tenant_plan", refused);
+        Assert.Equal(1L, left);
+    }
+
+    /// <summary>
     /// The module installed from before its part of an ending (its function gone, its version set back): the tenant's ending is
     /// refused, its rows kept; installed again with the runtime role's grants, it's ended with them.
     /// </summary>

@@ -55,6 +55,8 @@ The shapes later work builds on:
   write. A delivery's job that loads it, hands it to an ended partition, or writes for it after the ending finds it settled:
   its write is refused `scope.ended` and its settle answered quietly, so nothing follows one already on the wire, and a
   replay is refused.
+  A known cost, accepted: where the app declares its connections' table kept, an ended partition's root is still listed,
+  so a poll or a socket hold of it is scheduled each cycle, and each stops before the vendor is called or anything is kept.
 - **The registry.** `levee_partition_disposition (relation regclass, name, disposition 'kept' | 'removed', reason, kept_for
   interval, declared_at)`, a declaration holding only while `to_regclass(name) = relation`; `kept_for` null is declared
   none. With the tombstone's `ended_at`, it's what expiring a kept table's rows reads.
