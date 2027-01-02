@@ -22,7 +22,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     /// <summary>How often a pending end no run will deliver is looked for.</summary>
     internal static readonly TimeSpan Settling = TimeSpan.FromMinutes(1);
 
-    /// <summary>How long a delivery the store or a restorer couldn't make waits: a snooze, never an attempt.</summary>
+    /// <summary>How long what the store or a restorer couldn't answer waits (a delivery, a process's partition read): a snooze, never an attempt.</summary>
     internal static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     // Its own purpose, apart from the kind's args and a process's results, so none is read as another.
