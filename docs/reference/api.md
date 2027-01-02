@@ -414,6 +414,10 @@ there to write it with.
 
 - `ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!`: The billed sends recorded from `from` up to `to`, oldest first.
 
+**`Levee.ICallerAccount`**: The calling person's own account, ended in their own write: Levee.Identity's, answered where the Host activates its Host side, refused at its call in a process that doesn't.
+
+- `EndAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Ends the account of the person sending the operation, in its own transaction, from its handler: their memberships of every partition and parent removed, their sign-in ended from the commit on, and the rest of the account erased after it. Only the person themselves, their own token validated by Levee and sending the write themselves; anyone else is refused with `LeveeErrors.AccountPersonOnly`. Leaving a partition or an organization with no holder of the top role (a partition this write ends aside) fails the operation with `LeveeErrors.LastOwner`, everything rolled back. A write it sends after is refused.
+
 **`Levee.ICallerAddresses`**: The calling person's verified addresses, typed, from what the Host signs people in with (Levee.Identity's accounts, another provider's token, a test's book): asked from a handler, for the person sending it, never anyone named.
 
 - `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!`: The verified addresses of the person sending the operation, each once (confirmed over vouched): from its handler, sent by a person (`IMemberPrincipal`), never in a `[Cached]` read or one sent from inside one, since what verifies an address commits in no partition a kept answer is dropped by.
@@ -1036,6 +1040,8 @@ there to write it with.
 - `const AccessReserved = "access.reserved" -> string!`: A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued.
 - `const AccessUnassignable = "access.unassignable" -> string!`: A role a tenant defines would grant an access word the app doesn't let a tenant hand out (`Assignable`), or none: nothing was written.
 - `const AccessUnknown = "access.unknown" -> string!`: A key would get an access word no operation declares, or none: nothing was issued.
+- `const AccountEnded = "account.ended" -> string!`: A membership asked for a subject whose account was ended (`ICallerAccount.EndAsync`): a grant, an acceptance, a founding or the Tool's, whichever waited on the ending. Nothing was changed; the subject never comes back.
+- `const AccountPersonOnly = "account.person_only" -> string!`: An account's ending (`ICallerAccount.EndAsync`) asked for by a caller that isn't a person ending their own, signed in with their own token and sending the write themselves: a third-party client acting for them, staff, a guest, a key or a server's client, a job or a process run for them, or a write sent from inside another. Nothing was changed.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `const AnswersOnce = "operation.answers_once" -> string!`: An operation that answers once, subscribed to: send it.
 - `const AntiforgeryInvalid = "antiforgery.invalid" -> string!`: A request other than a GET without its page's antiforgery token, or with a stale one (a sign-in since): reload the page.

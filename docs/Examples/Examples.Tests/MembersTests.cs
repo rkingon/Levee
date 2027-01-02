@@ -158,6 +158,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var bos = await accounts.SendAsync(Note(), bo, Ct);
         var bosByKind = await Dispatcher.SendAsync(Note(), bo, Ct);
         var closedByBo = await accounts.SendAsync(new CloseAccount(ada.Subject), bo, Ct);
+        var deletedByBo = await accounts.SendAsync(new DeleteAccount(ada.Subject), bo, Ct);
 
         Outcomes.Failed(byBo, ErrorKind.Forbidden, "access.denied");
         Assert.True(opened.IsSuccess, opened.Error?.Message);
@@ -168,6 +169,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
         Assert.True(bosByKind.IsSuccess, bosByKind.Error?.Message);
         // Only its person closes an account: the policy's comparison again, before anything is held.
         Outcomes.Failed(closedByBo, ErrorKind.Forbidden, "access.denied");
+        Outcomes.Failed(deletedByBo, ErrorKind.Forbidden, "access.denied");
     }
 
     [Fact]

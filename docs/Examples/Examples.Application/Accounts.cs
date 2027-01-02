@@ -18,3 +18,20 @@ internal sealed class CloseAccountHandler(IMemberships memberships) : IOperation
     public Task<Result<Unit>> HandleAsync(CloseAccount operation, OperationContext context, CancellationToken ct) => memberships.EndAsync(ct);
 }
 // end-snippet
+
+// begin-snippet: own-account-delete-handler
+internal sealed class DeleteAccountHandler(IMemberships memberships, ICallerAccount account) : IOperationHandler<DeleteAccount, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(DeleteAccount operation, OperationContext context, CancellationToken ct)
+    {
+        // What the app keeps of them (ICallerAddresses.MineAsync onto a kept row) is read before this, while the account is theirs.
+        if (await memberships.EndAsync(ct) is { IsSuccess: false } refused)
+        {
+            return refused.Error;
+        }
+        // Either order: their other memberships go too, and the last owner of another partition or organization rolls it all back.
+        await account.EndAsync(ct);
+        return Unit.Value;
+    }
+}
+// end-snippet

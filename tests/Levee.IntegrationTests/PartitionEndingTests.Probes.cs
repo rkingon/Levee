@@ -276,3 +276,31 @@ internal sealed class WatchEndingHandler : ISubscriptionHandler<WatchEnding, int
         await Task.Delay(Timeout.Infinite, ct);
     }
 }
+
+/// <summary>An account closed with the account's ending where no sign-in serves it, its refusal caught: the tenant's ending is refused with it.</summary>
+[Operation("ending.close_with_account", "ending.close", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record CloseWithAccount(string Account) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+
+internal sealed class CloseWithAccountHandler(IEndingRows rows, IMemberships memberships, ICallerAccount account) : IOperationHandler<CloseWithAccount, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(CloseWithAccount operation, OperationContext context, CancellationToken ct)
+    {
+        await rows.DeleteNotesAsync(ct);
+        if (await memberships.EndAsync(ct) is { IsSuccess: false } refused)
+        {
+            return refused.Error;
+        }
+        try
+        {
+            await account.EndAsync(ct);
+        }
+        catch (InvalidOperationException)
+        {
+            // Swallowed, as a handler shouldn't: the write commits nothing all the same.
+        }
+        return Unit.Value;
+    }
+}

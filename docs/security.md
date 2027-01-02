@@ -1251,6 +1251,74 @@ every unit of work in it from the commit (`scope.ended`); a row of it left in a 
 write. **You decide:** when a partition is ended and who may send the write, what of the app's each table keeps and for how
 long, and what the handler removes itself.
 
+### An account ended by its person
+
+A person deletes their own account in a write of their own, and the tenant of one that's theirs with it: the handler ends the
+partition (`IMemberships.EndAsync`) and the account (`ICallerAccount.EndAsync`, Levee.Identity's), in either order:
+
+<!-- snippet: own-account-delete-contract -->
+```csharp
+// A person deleting their account, and the tenant of one that's theirs with it, in one write: it holds the tenant as it opens.
+[Operation("accounts.delete", "account", Summary = "Deletes the caller's account and the tenant that's theirs.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record DeleteAccount(string Account) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: own-account-delete-handler -->
+```csharp
+internal sealed class DeleteAccountHandler(IMemberships memberships, ICallerAccount account) : IOperationHandler<DeleteAccount, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(DeleteAccount operation, OperationContext context, CancellationToken ct)
+    {
+        // What the app keeps of them (ICallerAddresses.MineAsync onto a kept row) is read before this, while the account is theirs.
+        if (await memberships.EndAsync(ct) is { IsSuccess: false } refused)
+        {
+            return refused.Error;
+        }
+        // Either order: their other memberships go too, and the last owner of another partition or organization rolls it all back.
+        await account.EndAsync(ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+- **The person's own, and no one else's.** The account is the caller's, never a subject the input names, and only the person
+  themselves ends it: their own token, validated by Levee's sign-in for that very request, mapped to them, and sent by their own
+  client over Levee's routes (the ops route, or the app's own API route). A third-party client acting for them, staff, a guest,
+  an API key, a server's client, a job or a process run for them, a write sent from inside another, an assistant's call (its
+  `Levee-Origin`) and an MCP call are all refused `account.person_only`, nothing changed. A write with no tenant of the
+  person's (an `Unscoped` one) ends the account alone.
+- **Every membership of theirs goes with it.** Their memberships of other partitions and of organizations are removed in the same
+  transaction, and every partition's kept reads move on. The top role is judged once the write is done, with what each
+  organization gives its partitions counted and the partition this write ends left out: leaving another partition or
+  organization with no holder fails the write `scope.last_owner`, and everything rolls back, the tenant's ending included.
+- **From the commit, no membership of theirs is made again.** A grant, an acceptance, a founding or the Tool's
+  `LeveeOwner.GrantMembershipAsync` that waited on the ending is refused `account.ended` (the Tool's as SQLSTATE `LVU01`); one
+  that committed first is ended with the rest. Each of them, and the ending, runs at read committed.
+- **Taken in one order, never waited on for ever.** The ending holds each partition it leaves from an ending of its own (its
+  fence, shared) and from a move (its mapping), then the organizations' turns, then the partitions', each in key order (a write
+  at an organization's level holds that one's from the start), then the person's subject; each is polled for up to ten
+  seconds and then it's `store.contention`, to send again, and a row a write of theirs still holds is waited for as long.
+- **Ask first what the account answers.** `ICallerAddresses.MineAsync` answers in the same handler before the account is
+  ended: what the app keeps of them (the phone on a kept agreement) is copied then. The handler sends no write after
+  `ICallerAccount.EndAsync`.
+- **The rest after the commit.** Sign-in refuses the account from the commit
+  ([its decision](decisions/an-account-ended-is-refused-everywhere-from-its-commit.md)); the rest of the account is erased once
+  the write has committed, or by sign-in's sweep where that fails.
+- **Refused, nothing changed,** where Levee's schema or the runtime role's grants are from before (`UpgradeLeveeSchema`, then
+  `LeveeSchema.Grants`), where sign-in's store, its module or the identity login's grants are, or in a process that doesn't
+  activate Levee.Identity's Host side. Every validating Host, writer and queue worker runs this release before the app offers it.
+
+**Held:** only the person's own call, with their own token, ends their account; every membership of theirs ends in the same
+transaction, no later one is made, and the last owner of another partition or organization can't leave it. **You decide:** when
+a person may delete their account and who may send the write (grant it to the person alone), what of them the app keeps and
+reads first, and whether their tenant ends in the same write.
+
 ### An invitation by address
 
 An owner invites someone by their email address or phone number, never by a subject they can't know, and the person who

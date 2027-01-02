@@ -55,6 +55,7 @@ what's still missing as Levee's gap.
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes](#a-part-of-a-page-showing-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`; `[Fragment("/{tenant}/notes/list")]` on a component, `<HxRegion Get="@NoteList.For(tenant)">`
 - [A part of the app built apart (a module), or one other code uses one way](#a-part-of-the-app-built-apart-a-module-or-one-other-code-uses-one-way) → a module's projects by one reference, its `HostPart` mapped; `[Brief(...)]` on its types
+- [A person deleting their own account, and the tenant of one with it](#a-person-deleting-their-own-account-and-the-tenant-of-one-with-it) → `ICallerAccount.EndAsync` in the person's own write
 - [A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)](#a-persons-own-verified-email-or-phone-a-profiles-row-a-vendors-check-of-a-number-they-proved) → `ICallerAddresses.MineAsync` in the handler
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → `MapLeveeApi` in a Projection, each route returning its operation; `AddLeveeOpenApi`
 - [A quota's limit per plan (100 lookups an hour on free, 10,000 on pro)](#a-quotas-limit-per-plan-100-lookups-an-hour-on-free-10000-on-pro) → `[PlanLimit(quota, limit)]` on a plan
@@ -292,6 +293,10 @@ what's still missing as Levee's gap.
 ### A part of the app built apart (a module), or one other code uses one way
 
 - `[Brief]`: A module: Contracts, Domain, Application and Adapters projects, composed by one reference to its Adapters (from the context's project if it has tables, else the root); its pages a HostPart project the Host maps, app.Map&lt;YourPart>(&lt;YourCaller>). [Brief("&lt;YourNeed>", Shape = "&lt;YourShape>", Doc = "&lt;your/page.md#Your heading>")] on a type others use; dotnet levee brief in the app lists it. ([A module: You write](../modules.md#you-write))
+
+### A person deleting their own account, and the tenant of one with it
+
+- `ICallerAccount`: ICallerAccount in the handler of the person's own write (Effects = Effects.Write, its access granted to the person alone): what the app keeps of them first (ICallerAddresses.MineAsync onto a kept row), then if (await memberships.EndAsync(ct) is { IsSuccess: false } refused) return refused.Error (EndsPartition = true, where they close a tenant of their own), then await account.EndAsync(ct): either order, scope.last_owner where they're another partition's or organization's last owner, account.person_only for a delegate, staff, a guest, a key, a client, a job or a process. ([Security: An account ended by its person](../security.md#an-account-ended-by-its-person))
 
 ### A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)
 
