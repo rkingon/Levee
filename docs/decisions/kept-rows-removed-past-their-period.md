@@ -17,7 +17,8 @@ force (`levee_partition_expired`), so a sweep reads only what's newly past its p
 partition after that is its own to remove.
 
 Two limits hold the scope to what retention needs. **An ordinary table alone:** a period is refused where it's declared for a
-table that's partitioned, a partition, inherits or is inherited from, or is isolated by more than one column, and one that
+table that's partitioned, a partition, inherits or is inherited from, is isolated by more than one column, or carries a
+policy of the app's own that could hide a row from the sweep, and one that
 becomes so later is passed over and logged: no declaration is guessed for a row, and keeping a row too long, said so, is the
 safe side. **A role only where it's needed:** a table both append-only and kept for a period keeps refusing every update
 and delete, the runtime role's and any function of the owner's, but a delete of a row past its period by the installation's

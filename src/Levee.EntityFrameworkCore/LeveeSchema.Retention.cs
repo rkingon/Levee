@@ -72,7 +72,12 @@ public static partial class LeveeSchema
                   return 'it inherits from another table, or another inherits from it, so no one declaration holds its rows';
                 end if;
                 if (select count(*) from {{schema}}.levee_partition_tables() t where t.relation = p_relation) <> 1 then
-                  return 'it''s held to a scope by more than one column, so which partition a row is of is in doubt';
+                  return 'it''s held to a scope by no one column, so which partition a row is of is in doubt';
+                end if;
+                -- The sweep sees every row through Levee's policies alone: one of the app's could hide a row it then takes for gone.
+                if exists (select 1 from pg_catalog.pg_policy p where p.polrelid = p_relation
+                    and p.polname not in ({{LeveePolicyList}}, '{{HolderPolicy}}', '{{HolderReadsPolicy}}')) then
+                  return 'a policy of the app''s own may hide its rows from Levee''s sweep';
                 end if;
                 return null;
               end $$;
@@ -111,6 +116,7 @@ public static partial class LeveeSchema
                   return null;
                 end if;
                 {{KeptSettingsPlatform}}
+                execute format('lock table only %s in share update exclusive mode', p_relation);
                 execute format('select 1 from only %s where %s for update', p_relation, v_rows);
                 if {{schema}}.levee_partition_referenced(p_relation, v_rows) then
                   v_rows := null;
@@ -185,7 +191,8 @@ public static partial class LeveeSchema
               declare v_problems text[];
               begin
                 if not {{schema}}.levee_platform() then
-                  raise exception 'Kept rows past their period are removed by the platform''s sweep alone' using errcode = '42501';
+                  raise exception 'Kept rows past their period are removed by the platform''s sweep alone' using errcode = '42501',
+                    hint = 'Fix: leave it to Levee''s jobs, or run LeveeSchema.SweepExpiredKeys() as the owner.';
                 end if;
                 {{KeptSettingsPlatform}}
                 delete from {{schema}}.{{PartitionExpiredTable}} m where not exists (select 1 from {{schema}}.{{PartitionDispositionTable}} d
@@ -203,7 +210,9 @@ public static partial class LeveeSchema
                     v_held := false;
                     v_table_moved := false;
                     begin
-                      execute format('lock table only %s in row share mode', v_declared.relation);
+                      -- What conflicts with a foreign key added to it, whose cascade the probe below couldn't have seen, and with
+                      -- nothing the app's writes take.
+                      execute format('lock table only %s in share update exclusive mode', v_declared.relation);
                       select d.kept_for, d.declared_at into v_kept from {{schema}}.{{PartitionDispositionTable}} d
                         where d.relation = v_declared.relation and d.disposition = 'kept' and d.kept_for is not null and to_regclass(d.name) = d.relation
                         for share;
@@ -232,9 +241,9 @@ public static partial class LeveeSchema
                               execute format('delete from only %s where %s', v_declared.relation, v_rows);
                             end if;
                             execute format('select exists (select 1 from only %s where %s)', v_declared.relation, v_rows) into v_left;
+                            -- Raised, so the table's block takes back what it removed: a row left may be one a deferred key still needs.
                             if v_left then
-                              v_problem := 'a trigger passed over rows of an ended partition past its period, and they''re still there';
-                              continue;
+                              raise exception 'a trigger passed over rows of an ended partition past its period, and they''re still there';
                             end if;
                             v_table_moved := true;
                           end if;
@@ -324,6 +333,7 @@ public static partial class LeveeSchema
                   raise exception 'The role %, which removes kept rows past their period, can log in or holds more than it needs', v_role
                     using errcode = '42501', hint = format('Fix: as a role that makes roles: alter role %I nologin nosuperuser nobypassrls nocreaterole nocreatedb noreplication;', v_role);
                 end if;
+                -- ADMIN alone is a role-maker's, which could grant itself anything anyway: only acting as the role is refused.
                 select string_agg(m.member::regrole::text, ', ' order by m.member::regrole::text) into v_others from pg_catalog.pg_auth_members m
                   where m.roleid = v_found.oid and m.member <> v_owner::regrole and (m.set_option or m.inherit_option);
                 if v_others is not null then
@@ -348,7 +358,8 @@ public static partial class LeveeSchema
                   declare v_settings text[] := {{KeptSettingsSaved}};
                   begin
                     if v_rows is null then
-                      raise exception 'The rows of % in % aren''t past their period, or something references them', p_partition, p_relation using errcode = '42501';
+                      raise exception 'The rows of % in % aren''t past their period, or something references them', p_partition, p_relation using errcode = '42501',
+                        hint = 'Fix: leave them to Levee''s sweep, which removes only what''s past its period.';
                     end if;
                     {{KeptSettingsPlatform}}
                     execute format('delete from only %s where %s', p_relation, v_rows);

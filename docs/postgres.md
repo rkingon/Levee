@@ -522,8 +522,9 @@ or passes over the delete) is a warning in the log, with why and the fix, and th
 it again. A row written into an ended partition after its rows were swept is the app's own to remove.
 
 Levee removes past a period only from an ordinary table held to a scope by one column: a kept table with a period that's
-partitioned, a partition, inherits from another or is inherited from, or is isolated by more than one column is refused as
-it's declared (`KeptFor.Ever` is allowed), and one that becomes so later is passed over, with a warning.
+partitioned, a partition, inherits from another or is inherited from, is isolated by more than one column, or carries a
+policy of the app's own (which could hide a row from the sweep) is refused as it's declared (`KeptFor.Ever` is allowed),
+and one that becomes so later is passed over, with a warning.
 
 A table both append-only and kept for a period (`MakeAppendOnly` and `KeepAfterEnding` with a period, in either order) still
 refuses every update and delete, the runtime role's and any function of the owner's alike, but the delete of a row past its

@@ -182,7 +182,7 @@ public sealed partial class PartitionEndingTests
     public async Task A_kept_table_that_cant_be_cleared_is_logged_and_the_others_are_cleared()
     {
         var db = await RetentionDatabaseAsync(Kept("retention_parent", KeptFor.Days(30)) + Kept("retention_other", KeptFor.Days(30))
-            + Kept("retention_raising", KeptFor.Days(30)) + Kept("retention_passing", KeptFor.Days(30)) + $"""
+            + Kept("retention_raising", KeptFor.Days(30)) + Kept("retention_passing", KeptFor.Days(30)) + Kept("retention_policied", KeptFor.Days(30)) + $"""
             create table retention_child (id uuid primary key, account text not null,
               parent uuid not null references retention_parent (id) on delete cascade);
             {LeveeSchema.Isolation("retention_child", "account")}
@@ -192,7 +192,17 @@ public sealed partial class PartitionEndingTests
             create trigger retention_refuse before delete on retention_raising for each row execute function retention_refuse();
             create function retention_pass() returns trigger language plpgsql as $$ begin return null; end $$;
             create trigger retention_pass before delete on retention_passing for each row execute function retention_pass();
-            {Rows("retention_other", "retention_passing")}
+            create table retention_selfref (id uuid primary key, account text not null, text text not null,
+              other uuid references retention_selfref (id) deferrable initially deferred);
+            {LeveeSchema.Isolation("retention_selfref", "account")}
+            {LeveeSchema.KeepAfterEnding("retention_selfref", "Records the law keeps.", KeptFor.Days(30))}
+            create function retention_keep_first() returns trigger language plpgsql as $$
+              begin if old.text = 'first' then return null; end if; return old; end $$;
+            create trigger retention_keep_first before delete on retention_selfref for each row execute function retention_keep_first();
+            create policy retention_app on retention_policied using (true);
+            {Rows("retention_other", "retention_passing", "retention_policied")}
+            insert into retention_selfref values ('00000000-0000-0000-0000-0000000000e1', '{Acme}', 'first', '00000000-0000-0000-0000-0000000000e2'),
+              ('00000000-0000-0000-0000-0000000000e2', '{Acme}', 'second', null);
             insert into retention_parent (id, account) values ('00000000-0000-0000-0000-0000000000f1', '{Acme}');
             insert into retention_child values (gen_random_uuid(), '{Acme}', '00000000-0000-0000-0000-0000000000f1');
             insert into retention_raising (account, text) values ('{Acme}', 'fine'), ('{Acme}', 'boom');
@@ -207,9 +217,9 @@ public sealed partial class PartitionEndingTests
         var scoped = await Assert.ThrowsAsync<PostgresException>(() => RuntimeAsync(db, "select count(*) from levee_partition_expire()"));
         await using var owner = new NpgsqlConnection(db.Owner);
         await owner.OpenAsync(Ct);
-        await OnAsync(owner, "select set_config('levee.platform', 'on', false), set_config('levee.holders', 'agent-1', false), set_config('levee.aggregate', 'a', false)");
+        await OnAsync(owner, "select set_config('levee.platform', 'on', false), set_config('levee.holders', 'agent-1', false), set_config('levee.aggregate', 'a', false), set_config('levee.membered', 'off', false)");
         await OnAsync(owner, "select count(*) from levee_partition_expire()");
-        var settings = await OnAsync(owner, "select concat_ws(' ', current_setting('levee.platform'), current_setting('levee.holders'), current_setting('levee.aggregate'))");
+        var settings = await OnAsync(owner, "select concat_ws(' ', current_setting('levee.platform'), current_setting('levee.holders'), current_setting('levee.aggregate'), current_setting('levee.membered'))");
 
         Assert.True(closed.IsSuccess, closed.Error?.Message);
         Assert.Equal(1L, await RowsAsync(db, "retention_parent", Acme));
@@ -217,12 +227,16 @@ public sealed partial class PartitionEndingTests
         Assert.Equal(2L, await RowsAsync(db, "retention_raising", Acme));
         Assert.Equal(2L, await RowsAsync(db, "retention_passing", Acme));
         Assert.Equal(0L, await RowsAsync(db, "retention_other", Acme));
+        Assert.Equal(2L, await RowsAsync(db, "retention_selfref", Acme));
+        Assert.Equal(2L, await RowsAsync(db, "retention_policied", Acme));
+        Assert.Equal(2, Uncleared("retention_selfref"));
+        Assert.Equal(2, Uncleared("retention_policied"));
         Assert.Equal(2, Uncleared("retention_parent"));
         Assert.Equal(2, Uncleared("retention_raising"));
         Assert.Equal(2, Uncleared("retention_passing"));
         Assert.Contains(Logged.Entries, e => e.Message.Contains("kept in retention_raising past the period it's kept for weren't removed: refused by the app", StringComparison.Ordinal));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, scoped.SqlState);
-        Assert.Equal("on agent-1 a", settings);
+        Assert.Equal("on agent-1 a off", settings);
     }
 
     [Fact]

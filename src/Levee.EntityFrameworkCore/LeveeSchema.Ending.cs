@@ -239,6 +239,8 @@ public static partial class LeveeSchema
                       join pg_catalog.pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.attnum) as parent_columns
                   from pg_catalog.pg_constraint k where k.contype = 'f' and k.confrelid in (select t.relation from tree t)
                 loop
+                  -- Held first, so no policy changes between the look at it and the read.
+                  execute format('lock table %s in access share mode', v_fk.child);
                   if v_fk.reaching and pg_catalog.row_security_active(v_fk.child) and (
                       exists (select 1 from pg_catalog.pg_policy p
                         where p.polrelid = v_fk.child and p.polname not in ({{LeveePolicyList}}, '{{HolderPolicy}}', '{{HolderReadsPolicy}}'))
@@ -517,7 +519,7 @@ public static partial class LeveeSchema
     /// (the table must be one <c>levee_scope()</c> holds to a partition); declared again, it replaces what was. A table renamed
     /// or made again loses its declaration, and an ending refuses its rows until it's declared again. Past the period, Levee's
     /// sweep removes them (its jobs', or <see cref="SweepExpiredKeys"/>); a period is refused for a table that's partitioned,
-    /// inherits or is inherited from, or is held to a scope by more than one column. A table append-only too gives its rows
+    /// inherits or is inherited from, is held to a scope by more than one column, or carries a policy of the app's own. A table append-only too gives its rows
     /// up only to the installation's expiry role, which the owner makes here: one that can't make roles is refused, with the fix.
     /// </summary>
     public static string KeepAfterEnding(string table, string reason, KeptFor period, string schema = "public")

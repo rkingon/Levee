@@ -5,8 +5,8 @@ bump: minor
 ## Upgrading
 - **A table declared `KeepAfterEnding` with a period loses an ended partition's rows once it passes**, by Levee's periodic job
   or the owner's `LeveeSchema.SweepExpiredKeys()`, once the Tool has upgraded the schema and run the grants. A period on a
-  table that's partitioned, inherits or is inherited from, or is isolated by more than one column is refused where it's
-  declared: declare it `KeptFor.Ever` and remove its rows yourself.
+  table that's partitioned, inherits or is inherited from, is isolated by more than one column, or carries a policy of the
+  app's own is refused where it's declared: declare it `KeptFor.Ever` and remove its rows yourself.
 - **An owner declaring a table both append-only and kept for a period makes a role** (`levee_expiry_…`, non-login): one that
   can't make roles is refused that declaration, its hint naming what a role that makes roles runs. Nothing else needs it.
 
