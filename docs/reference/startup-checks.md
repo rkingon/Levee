@@ -2143,7 +2143,8 @@ Levee:Providers:…:Scenario is '…', and … isn't answered by its stand-in (U
 ### Stood in in production
 
 ```text wrap
-The Host runs in Production, and its configuration sets Levee:Providers:…:… to '…': in Production every provider reaches its vendor. Fix: remove it from Production's configuration; a provider is answered by Levee itself only in an environment that's neither Development nor Production (a staging).
+The Host runs in Production, and its configuration sets a provider's way:…
+In Production every provider reaches its vendor. Fix: remove each from Production's configuration; a provider is answered by Levee itself only in an environment that's neither Development nor Production (a staging).
 ```
 
 ### Token handled

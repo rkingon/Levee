@@ -308,7 +308,7 @@ internal sealed partial class ProviderDev
             {
                 call.DevDisposition = DevDisposition.Captured;
                 call.Replayed();
-                return replayed;
+                return call.StoodIn("what was recorded", replayed);
             }
             call.DevDisposition = DevDisposition.PassedThrough;
             if (attempt.File is null)
@@ -320,35 +320,32 @@ internal sealed partial class ProviderDev
         if (way == DevWay.Off)
         {
             call.DevDisposition = DevDisposition.Refused;
-            return Answered(HttpStatusCode.ServiceUnavailable, null, null, null, request);
+            return call.StoodIn("Off, as the vendor down", Answered(HttpStatusCode.ServiceUnavailable, null, null, null, request));
         }
         foreach (var answerer in _answerers.Value)
         {
             if (await answerer.AnswerAsync(new DevWireCall(call, request), ct) is { } delivered)
             {
                 call.DevDisposition = DevDisposition.Captured;
-                return delivered;
+                return call.StoodIn("its delivery's capture", delivered);
             }
         }
         if (way == DevWay.Drop)
         {
             call.DevDisposition = DevDisposition.Captured;
-
-            if (_log.IsEnabled(LogLevel.Information))
+            // Outside Development its line carries nothing of the send, as a captured delivery's doesn't.
+            if (Place == StandInPlace.Configured)
+            {
+                ProviderDevLog.DroppedByConfiguration(_log, call.Provider.Name, call.Action.Name);
+            }
+            else if (_log.IsEnabled(LogLevel.Information))
             {
                 var (path, sent) = (Shown(call), DroppedBody(call));
-                if (Place == StandInPlace.Configured)
-                {
-                    ProviderDevLog.DroppedByConfiguration(_log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
-                }
-                else
-                {
-                    ProviderDevLog.Dropped(_log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
-                }
+                ProviderDevLog.Dropped(_log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
             }
             var dropped = Answered(HttpStatusCode.OK, null, null, null, request);
             call.Dropped = dropped;
-            return dropped;
+            return call.StoodIn("Drop", dropped);
         }
         var scenario = Scenario(call.Provider);
         var standIn = _standIns.FirstOrDefault(s => s.Client == call.Provider.Client && s.Scenario == scenario);
@@ -364,7 +361,7 @@ internal sealed partial class ProviderDev
             {
                 call.DevDisposition = DevDisposition.Captured;
                 call.Replayed();
-                return recorded;
+                return call.StoodIn("what was recorded", recorded);
             }
             call.DevDisposition = DevDisposition.Refused;
             throw new InvalidOperationException(standIn is null
@@ -374,12 +371,14 @@ internal sealed partial class ProviderDev
                     : ProviderDevChecks.NothingRecorded.Format(call.Provider.Name, call.Action.Name));
         }
         call.DevDisposition = DevDisposition.Captured;
+        var by = scenario is null ? "its stand-in" : $"its stand-in's scenario '{scenario}'";
         if (answer.Failure is { Kind: VendorFailureKind.Timeout })
         {
             // Never answered: the attempt's own timeout ends it, as the vendor's silence would.
+            call.StoodIn(by, null);
             await Task.Delay(Timeout.Infinite, ct);
         }
-        return Materialized(call, answer, request);
+        return call.StoodIn(by, Materialized(call, answer, request));
     }
 
     /// <summary>
@@ -882,13 +881,12 @@ internal static partial class ProviderDevLog
     [LoggerMessage(EventId = 2602, Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer wasn't recorded: {Why}")]
     public static partial void Unrecorded(ILogger log, string provider, string action, string why);
 
-    [LoggerMessage(EventId = 2603, Level = LogLevel.Information,
-        Message = "{Provider} {Action} dropped (Levee:Providers:{Provider}:Uses = Drop): it would have sent {Method} {Path} with {Body}")]
-    public static partial void DroppedByConfiguration(ILogger log, string provider, string action, string method, string path, string body);
+    [LoggerMessage(EventId = 2603, Level = LogLevel.Information, Message = "{Provider} {Action} dropped, never sent (Levee:Providers:{Provider}:Uses = Drop)")]
+    public static partial void DroppedByConfiguration(ILogger log, string provider, string action);
 
     [LoggerMessage(EventId = 2604, Level = LogLevel.Information,
-        Message = "{Provider} {Action} captured, never sent, as Levee answers {Provider} itself here (Levee:Providers:{Provider}:Uses): it would have sent {Method} {Path} with {Body}")]
-    public static partial void CapturedByConfiguration(ILogger log, string provider, string action, string method, string path, string body);
+        Message = "{Provider} {Action} captured, never sent, as Levee answers {Provider} itself here (Levee:Providers:{Provider}:Uses)")]
+    public static partial void CapturedByConfiguration(ILogger log, string provider, string action);
 }
 
 internal static class ProviderDevChecks
@@ -947,8 +945,8 @@ internal static class ProviderDevChecks
         + "Fix: declare one beside it, [StandIn(typeof({1}))] internal sealed class {1}StandIn : I{1}StandIn, a member per action; or set Uses to Real, Off or Drop.");
 
     public static readonly StartupCheck StoodInInProduction = new("Vendor calls",
-        "The Host runs in Production, and its configuration sets Levee:Providers:{0}:{1} to '{2}': in Production every provider reaches its vendor. "
-        + "Fix: remove it from Production's configuration; a provider is answered by Levee itself only in an environment that's neither Development nor Production (a staging).");
+        "The Host runs in Production, and its configuration sets a provider's way:{0}\nIn Production every provider reaches its vendor. "
+        + "Fix: remove each from Production's configuration; a provider is answered by Levee itself only in an environment that's neither Development nor Production (a staging).");
 
     public static readonly StartupCheck CredentialStoodIn = new("Vendor calls",
         "{0} is answered by Levee itself here (Levee:Providers:{0}:Uses is {1}), and {2} configured for it ({3}): a credential has no place where nothing is sent to its vendor. "
@@ -975,11 +973,12 @@ internal static class ProviderDevChecks
 }
 
 /// <summary>
-/// The providers' ways checked as the Host starts: in Development, the run's choices readable and its own, a declared
-/// stand-in there; elsewhere no run's choices; outside Development and Production, each configured provider's way,
-/// scenario and stand-in, and no credential of one Levee answers itself; in Production, none answered by Levee.
+/// The providers' ways checked as the Host starts: in Production, none answered by Levee; in Development, the run's choices
+/// readable and its own, a declared stand-in there; elsewhere no run's choices; outside Development and Production, each
+/// configured provider's way, scenario and stand-in, and no credential of one Levee answers itself, then one line naming
+/// what Levee answers.
 /// </summary>
-internal sealed class ProviderDevAtStart : ILeveeStartCheck
+internal sealed partial class ProviderDevAtStart : ILeveeStartCheck
 {
     public static readonly ProviderDevAtStart Instance = new();
 
@@ -987,6 +986,11 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
 
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
+        // Alone, as the settings' check names them: what's checked after rests on the ways.
+        if (Ways(services) is { Count: > 0 } refused)
+        {
+            return Task.FromResult(refused);
+        }
         var dev = services.GetRequiredService<ProviderDev>();
         var problems = new List<string>();
         var variables = services.GetService<DevProviderVariables>()?.Read ?? Environment.GetEnvironmentVariable;
@@ -996,22 +1000,13 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
             problems.Add(ProviderDevChecks.OutsideDevelopment.Format(string.Join(" and ", handed),
                 services.GetService<IHostEnvironment>()?.EnvironmentName ?? "a process with no host environment"));
         }
-        if (services.GetService<IHostEnvironment>()?.EnvironmentName is { } name && string.Equals(name, Environments.Production, StringComparison.OrdinalIgnoreCase))
-        {
-            foreach (var configured in ConfiguredProviders.Read(services.GetService<IConfiguration>()).All.Values.OrderBy(c => c.Name, StringComparer.Ordinal))
-            {
-                if (configured.Way != DevWay.Vendor)
-                {
-                    problems.Add(ProviderDevChecks.StoodInInProduction.Format(configured.Name, "Uses", configured.Uses));
-                }
-                if (configured.Scenario is { } scenario)
-                {
-                    problems.Add(ProviderDevChecks.StoodInInProduction.Format(configured.Name, "Scenario", scenario));
-                }
-            }
-        }
         if (!dev.Active)
         {
+            if (problems.Count == 0 && IsProduction(services))
+            {
+                var log = Log(services);
+                LogAnsweringNone(log);
+            }
             return Task.FromResult<IReadOnlyList<string>>(problems);
         }
         if (dev.Problem is { } unreadable)
@@ -1020,10 +1015,6 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
             return Task.FromResult<IReadOnlyList<string>>(problems);
         }
         var providers = services.GetServices<ProviderRegistration>().Where(p => p.Owner is null).ToList();
-        if (dev.Place == StandInPlace.Configured)
-        {
-            problems.AddRange(Configured(dev, providers, services));
-        }
         var standIns = services.GetServices<StandInRegistration>().ToList();
         foreach (var provider in providers)
         {
@@ -1039,13 +1030,61 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
                     problems.Add(ProviderDevChecks.StandInMissing.Format(provider.Name, provider.Client.Name));
                 }
             }
+            else if (dev.InProcess(provider) && dev.Configured.Of(provider.Name) is { Uses: { } uses })
+            {
+                problems.AddRange(StoodInCredentials.Problems(services, provider, uses));
+            }
             if (dev.InProcess(provider) && services.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(typeof(ProviderGrants), provider.ClientName) == true)
             {
                 problems.Add(ProviderDevChecks.GrantStoodIn.Format(provider.Name, "(every action)", $"DevUses.{dev.Way(provider)}"));
             }
         }
+        if (dev.Place == StandInPlace.Configured && problems.Count == 0)
+        {
+            var log = Log(services);
+            var answered = providers.Where(dev.InProcess).OrderBy(p => p.Name, StringComparer.Ordinal)
+                .Select(p => $"{p.Name} ({dev.Way(p)}{(dev.Scenario(p) is { } scenario ? $", scenario '{scenario}'" : "")})").ToList();
+            if (answered.Count > 0)
+            {
+                var named = string.Join(", ", answered);
+                LogAnswering(log, named);
+            }
+            else
+            {
+                LogAnsweringNone(log);
+            }
+        }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
+
+    /// <summary>
+    /// What refuses the providers' ways by configuration, before any setting is checked, since which keys are needed rests on
+    /// them: in Production, any way configured, alone; outside Development, each configured provider's name, way, scenario
+    /// and stand-in.
+    /// </summary>
+    public static IReadOnlyList<string> Ways(IServiceProvider services)
+    {
+        if (IsProduction(services))
+        {
+            var set = ConfiguredProviders.Read(services.GetService<IConfiguration>()).All.Values.OrderBy(c => c.Name, StringComparer.Ordinal)
+                .SelectMany(c => new[]
+                {
+                    c.Way == DevWay.Vendor ? null : $"Levee:Providers:{c.Name}:Uses = {c.Uses}",
+                    c.Scenario is { } scenario ? $"Levee:Providers:{c.Name}:Scenario = {scenario}" : null,
+                })
+                .OfType<string>().ToList();
+            return set.Count > 0 ? [ProviderDevChecks.StoodInInProduction.Format(string.Concat(set.Select(line => "\n  " + line)))] : [];
+        }
+        return services.GetService<ProviderDev>() is { Place: StandInPlace.Configured } dev
+            ? [.. Configured(dev, [.. services.GetServices<ProviderRegistration>().Where(p => p.Owner is null)], services.GetServices<StandInRegistration>().ToList())]
+            : [];
+    }
+
+    private static bool IsProduction(IServiceProvider services) =>
+        services.GetService<IHostEnvironment>()?.EnvironmentName is { } name && string.Equals(name, Environments.Production, StringComparison.OrdinalIgnoreCase);
+
+    private static ILogger Log(IServiceProvider services) =>
+        services.GetService<ILoggerFactory>()?.CreateLogger("Levee.Http") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
     /// <summary>An action of <paramref name="client"/>'s that answers something (a <c>Result&lt;T&gt;</c> of anything but <c>Unit</c>), as LEVEE206 reads a declared Drop.</summary>
     private static (string Action, string Answer)? Answering(Type client)
@@ -1067,10 +1106,9 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
     private static string Known(List<StandInRegistration> own) =>
         own.Where(s => s.Scenario is not null).Select(s => $"'{s.Scenario}'").ToList() is { Count: > 0 } known ? string.Join(", ", known) : "none";
 
-    /// <summary>Outside Development and Production: each configured provider registered, its way and scenario one it has, and no credential of one Levee answers itself.</summary>
-    private static IEnumerable<string> Configured(ProviderDev dev, List<ProviderRegistration> providers, IServiceProvider services)
+    /// <summary>Outside Development and Production: each configured provider registered, and its way and scenario one it has.</summary>
+    private static IEnumerable<string> Configured(ProviderDev dev, List<ProviderRegistration> providers, List<StandInRegistration> standIns)
     {
-        var standIns = services.GetServices<StandInRegistration>().ToList();
         foreach (var configured in dev.Configured.All.Values.OrderBy(c => c.Name, StringComparer.Ordinal))
         {
             var named = providers.Where(p => string.Equals(p.Name, configured.Name, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -1110,13 +1148,13 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
             {
                 yield return ProviderDevChecks.ConfiguredStandInMissing.Format(configured.Name, provider.Client.Name);
             }
-            if (dev.InProcess(provider))
-            {
-                foreach (var problem in StoodInCredentials.Problems(services, provider, configured.Uses!))
-                {
-                    yield return problem;
-                }
-            }
         }
     }
+
+    [LoggerMessage(EventId = 2605, Level = LogLevel.Information,
+        Message = "Levee answers these providers itself here (Levee:Providers): {Answered}; every other provider reaches its vendor")]
+    private static partial void LogAnswering(ILogger log, string answered);
+
+    [LoggerMessage(EventId = 2606, Level = LogLevel.Information, Message = "Levee answers no provider itself here (Levee:Providers): every provider reaches its vendor")]
+    private static partial void LogAnsweringNone(ILogger log);
 }

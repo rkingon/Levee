@@ -1,10 +1,12 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Levee.Generated;
 using Levee.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Levee.Tests;
 
@@ -27,6 +29,10 @@ internal sealed class StagedMail(ProviderClient<StagedMail> mail)
     [ProviderAction("messages.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
     public Task<Result<Unit>> SendAsync(StagedNote note, string key, CancellationToken ct) =>
         mail.SendAsync<Unit>(ProviderRequest.Post("messages", note).WithIdempotencyKey(key), ct);
+
+    [ProviderAction("messages.text", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> TextAsync(StagedMessage message, string key, CancellationToken ct) =>
+        mail.SendAsync<Unit>(ProviderRequest.Post("messages", message).WithIdempotencyKey(key), ct);
 }
 
 /// <summary>A vendor authenticated by client credentials, its client a key record of its own.</summary>
@@ -64,6 +70,9 @@ internal sealed class StagedUpper(ProviderClient<StagedUpper> vendor)
 internal sealed record StagedPart(string Number, decimal Price);
 
 internal sealed record StagedNote(string To, [property: Secret] string Code);
+
+/// <summary>A vendor's own message record, as an adapter writes it: nothing on it marked secret or personal.</summary>
+internal sealed record StagedMessage(string To, string Text);
 
 [Settings("StagedMail", KeyOf = typeof(StagedMail))]
 internal sealed partial record StagedMailKey([property: Secret] string Key);
@@ -131,7 +140,7 @@ public sealed class ConfiguredStandInTests : IDisposable
     }
 
     [Fact]
-    public async Task A_configured_scenario_is_the_stand_in_its_name_declares()
+    public async Task A_configured_scenario_is_the_stand_in_its_name_declares_and_its_attempt_says_so()
     {
         await using var host = await StartedAsync("Staging", Parts, Uses("staged_parts", "standin", "expensive"));
 
@@ -139,6 +148,44 @@ public sealed class ConfiguredStandInTests : IDisposable
 
         Assert.Equal(900m, part.Value.Price);
         Assert.Empty(_transport.Sent);
+        Assert.Single(_logs.Written, m => m.StartsWith("staged_parts parts.read attempt 1 answered 200 (", StringComparison.Ordinal)
+            && m.Contains(" bytes) by its stand-in's scenario 'expensive' in ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_answer_a_handler_of_the_apps_makes_in_place_of_Levees_is_never_told_as_Levees()
+    {
+        await using var host = await StartedAsync("Staging", s => s.AddLeveeProvider<StagedParts>(http => http.BaseAddress = new Uri("https://parts.test/v1/"))
+            .AddHttpMessageHandler(() => new Masks("""{"number":"p-1","price":2}""")).ConfigurePrimaryHttpMessageHandler(() => _transport), Uses("staged_parts", "Off"));
+
+        var part = await Charging(() => host.Services.GetRequiredService<StagedParts>().PartAsync("p-1", Ct));
+
+        Assert.Equal(2m, part.Value.Price);
+        var attempt = Assert.Single(_logs.Written, m => m.StartsWith("staged_parts parts.read attempt 1 answered 200 (", StringComparison.Ordinal));
+        Assert.DoesNotContain(" by ", attempt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_staging_Host_says_as_it_starts_which_providers_Levee_answers_and_how()
+    {
+        await using var host = await StartedAsync("Staging", s =>
+        {
+            Parts(s);
+            Mail(s);
+        }, new(Uses("staged_parts", "StandIn", "expensive")) { ["Levee:Providers:staged_mail:Uses"] = "Drop" });
+
+        Assert.Contains("Levee answers these providers itself here (Levee:Providers): staged_mail (Drop), staged_parts (StandIn, scenario 'expensive'); "
+            + "every other provider reaches its vendor", _logs.Written.Select(m => m.TrimEnd()));
+    }
+
+    [Theory]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    public async Task A_Host_whose_every_provider_reaches_its_vendor_says_so_as_it_starts(string environment)
+    {
+        await using var host = await StartedAsync(environment, Parts, []);
+
+        Assert.Contains("Levee answers no provider itself here (Levee:Providers): every provider reaches its vendor", _logs.Written.Select(m => m.TrimEnd()));
     }
 
     [Fact]
@@ -173,7 +220,7 @@ public sealed class ConfiguredStandInTests : IDisposable
     }
 
     [Fact]
-    public async Task A_delivery_of_a_provider_Levee_answers_is_captured_never_sent_and_logged_with_its_secrets_replaced()
+    public async Task A_delivery_of_a_provider_Levee_answers_is_captured_never_sent_and_logged_with_nothing_of_it()
     {
         await using var host = await StartedAsync("Staging", Parts, Uses("staged_parts", "StandIn"));
 
@@ -181,9 +228,36 @@ public sealed class ConfiguredStandInTests : IDisposable
 
         Assert.True(noted.IsSuccess);
         Assert.Empty(_transport.Sent);
-        var logged = Assert.Single(_logs.Written, m => m.StartsWith("staged_parts notes.send captured, never sent", StringComparison.Ordinal));
-        Assert.Contains("ada@example.com", logged, StringComparison.Ordinal);
-        Assert.DoesNotContain("123456", logged, StringComparison.Ordinal);
+        Assert.Contains("staged_parts notes.send captured, never sent, as Levee answers staged_parts itself here (Levee:Providers:staged_parts:Uses)",
+            _logs.Written.Select(m => m.TrimEnd()));
+        Assert.DoesNotContain(_logs.Written, m => m.Contains("ada@example.com", StringComparison.Ordinal) || m.Contains("123456", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_captured_delivery_whose_vendor_record_marks_nothing_logs_neither_its_recipient_nor_its_text()
+    {
+        await using var host = await StartedAsync("Staging", Mail, Uses("staged_mail", "StandIn"));
+
+        var sent = await Charging(() => host.Services.GetRequiredService<StagedMail>().TextAsync(new StagedMessage("ada@example.com", "Your code is 330160."), "text-1", Ct));
+
+        Assert.True(sent.IsSuccess);
+        var logged = Assert.Single(_logs.Written, m => m.Contains("captured, never sent", StringComparison.Ordinal));
+        Assert.Equal("staged_mail messages.text captured, never sent, as Levee answers staged_mail itself here (Levee:Providers:staged_mail:Uses)", logged.TrimEnd());
+        Assert.DoesNotContain(_logs.Written, m => m.Contains("ada@example.com", StringComparison.Ordinal) || m.Contains("330160", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_send_dropped_outside_Development_is_logged_with_nothing_of_it()
+    {
+        await using var host = await StartedAsync("Staging", s => s.AddLeveeProvider<StagedLower>(http => http.BaseAddress = new Uri("https://lower.test/"))
+            .ConfigurePrimaryHttpMessageHandler(() => _transport), new() { ["Levee:Providers:staged_case:Uses"] = "Drop" });
+
+        var pinged = await Charging(() => host.Services.GetRequiredService<StagedLower>().PingAsync(Ct));
+
+        Assert.True(pinged.IsSuccess);
+        Assert.Empty(_transport.Sent);
+        Assert.Contains("staged_case pings.send dropped, never sent (Levee:Providers:staged_case:Uses = Drop)", _logs.Written.Select(m => m.TrimEnd()));
+        Assert.DoesNotContain(_logs.Written, m => m.Contains("pings/1", StringComparison.Ordinal) || m.Contains("PUT", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -208,7 +282,7 @@ public sealed class ConfiguredStandInTests : IDisposable
     [InlineData("staged_parts", "Real", "expensive", "Levee:Providers:staged_parts:Scenario is 'expensive', and staged_parts isn't answered by its stand-in (Uses is Real)")]
     public async Task A_configured_way_the_Host_cant_answer_by_refuses_the_start(string provider, string uses, string? scenario, string message)
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging", Parts, Uses(provider, uses, scenario)));
+        var refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartedAsync("Staging", Parts, Uses(provider, uses, scenario)));
 
         Assert.Contains(message, refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
@@ -217,19 +291,61 @@ public sealed class ConfiguredStandInTests : IDisposable
     [Fact]
     public async Task A_provider_configured_StandIn_with_no_stand_in_refuses_the_start()
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging", s => Parts(s, standIn: false), Uses("staged_parts", "StandIn")));
+        var refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartedAsync("Staging", s => Parts(s, standIn: false), Uses("staged_parts", "StandIn")));
 
         Assert.Contains("Levee:Providers:staged_parts:Uses is StandIn, and StagedParts has no stand-in", refused.Message, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("StandIn", null, "Levee:Providers:staged_parts:Uses to 'StandIn'")]
-    [InlineData("Real", "expensive", "Levee:Providers:staged_parts:Scenario to 'expensive'")]
+    [InlineData("StandIn", null, "Levee:Providers:staged_parts:Uses = StandIn")]
+    [InlineData("Real", "expensive", "Levee:Providers:staged_parts:Scenario = expensive")]
     public async Task Production_refuses_any_provider_configured_other_than_Real_or_with_a_scenario(string uses, string? scenario, string named)
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Production", Parts, Uses("staged_parts", uses, scenario)));
+        var refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartedAsync("Production", Parts, Uses("staged_parts", uses, scenario)));
 
-        Assert.Contains($"The Host runs in Production, and its configuration sets {named}", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"The Host runs in Production, and its configuration sets a provider's way:\n  {named}\nIn Production", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Staging_settings_copied_into_Production_are_refused_as_themselves_before_a_key_they_leave_unset()
+    {
+        var refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartedAsync("Production", Mail,
+            new(Uses("staged_mail", "StandIn", "slow")) { ["Levee:Providers:zip_lookup:Uses"] = "Off" }, run: "staged_mail=off"));
+
+        Assert.Contains("The Host runs in Production, and its configuration sets a provider's way:\n  Levee:Providers:staged_mail:Uses = StandIn"
+            + "\n  Levee:Providers:staged_mail:Scenario = slow\n  Levee:Providers:zip_lookup:Uses = Off\nIn Production every provider reaches its vendor.",
+            refused.Message, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(refused.Message, "Fix:"));
+        Assert.DoesNotContain("StagedMail:Key", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Host_that_checks_no_settings_on_start_refuses_Production_by_its_configuration_alone()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Production", Parts, Uses("staged_parts", "StandIn"), run: "staged_parts=off",
+            validated: false));
+
+        Assert.StartsWith("The Host runs in Production, and its configuration sets a provider's way:\n  Levee:Providers:staged_parts:Uses = StandIn\n", refused.Message,
+            StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(refused.Message, "Fix:"));
+    }
+
+    [Fact]
+    public async Task A_mistyped_way_is_refused_as_itself_before_the_key_it_would_need()
+    {
+        var refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartedAsync("Staging", Mail, Uses("staged_mail", "Fake")));
+
+        Assert.Contains("Levee:Providers:staged_mail:Uses is 'Fake', which isn't a way a provider is answered", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("StagedMail:Key", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_provider_left_Real_without_its_key_is_refused_for_the_key()
+    {
+        var refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartedAsync("Staging", Mail, Uses("staged_mail", "Real")));
+
+        Assert.Contains("The app's settings aren't what their records declare", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("StagedMail:Key", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -354,7 +470,7 @@ public sealed class ConfiguredStandInTests : IDisposable
     [Fact]
     public async Task Drop_configured_for_a_provider_whose_action_answers_something_refuses_the_start()
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging", Parts, Uses("staged_parts", "Drop")));
+        var refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartedAsync("Staging", Parts, Uses("staged_parts", "Drop")));
 
         Assert.Contains("Levee:Providers:staged_parts:Uses is Drop, and StagedParts.PartAsync answers StagedPart", refused.Message, StringComparison.Ordinal);
     }
@@ -362,7 +478,7 @@ public sealed class ConfiguredStandInTests : IDisposable
     [Fact]
     public async Task A_section_naming_two_providers_apart_only_by_case_refuses_the_start()
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Staging", s =>
+        var refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartedAsync("Staging", s =>
         {
             s.AddLeveeProvider<StagedLower>(http => http.BaseAddress = new Uri("https://lower.test/"));
             s.AddLeveeProvider<StagedUpper>(http => http.BaseAddress = new Uri("https://upper.test/"));
@@ -420,6 +536,7 @@ public sealed class ConfiguredStandInTests : IDisposable
             .AddLeveeKey(ProviderKey.Bearer<StagedMailKey>(key => key.Key))
             .ConfigurePrimaryHttpMessageHandler(() => _transport);
         services.AddLeveeDelivery<StagedMail, StagedNote>(nameof(StagedMail.SendAsync), n => new DevDelivery([n.To]) { Text = n.Code });
+        services.AddLeveeDelivery<StagedMail, StagedMessage>(nameof(StagedMail.TextAsync), m => new DevDelivery([m.To]) { Text = m.Text });
     }
 
     private void Projected(IServiceCollection services, Func<StagedProjectedSettings, ClientCredentials> client)
@@ -432,7 +549,7 @@ public sealed class ConfiguredStandInTests : IDisposable
 
     private static readonly SettingsRecord[] Records = [MailKey, TokensSettings, TokensClient, ProjectedSettings];
 
-    private HostApplicationBuilder Builder(string environment, Action<IServiceCollection> register, Dictionary<string, string?> settings, string? run)
+    private HostApplicationBuilder Builder(string environment, Action<IServiceCollection> register, Dictionary<string, string?> settings, string? run, bool validated = true)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment, DisableDefaults = true });
         builder.Configuration.AddInMemoryCollection(settings);
@@ -440,25 +557,39 @@ public sealed class ConfiguredStandInTests : IDisposable
         SettingsBinding.Add(builder.Services, builder.Configuration, Records);
         builder.Services.AddSingleton(new DevProviderVariables(name => name == DevProviders.Variable ? run : null));
         builder.Services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
+        // As the unit of work's package composes a Host: every setting checked as its options are validated on start, then
+        // Levee's start checks as the Host starts.
+        if (validated)
+        {
+            builder.Services.AddSingleton<IValidateOptions<Validated>>(s => new SettingsValidation(s));
+            builder.Services.AddOptions<Validated>().ValidateOnStart();
+        }
+        builder.Services.AddHostedService<ProviderStartChecks>();
         register(builder.Services);
         return builder;
+    }
+
+    private sealed class Validated;
+
+    private sealed class SettingsValidation(IServiceProvider services) : IValidateOptions<Validated>
+    {
+        public ValidateOptionsResult Validate(string? name, Validated options) =>
+            global::Levee.Configured.Problems(services, System.Reflection.Assembly.GetEntryAssembly()) is { Count: > 0 } problems
+                ? ValidateOptionsResult.Fail(problems)
+                : ValidateOptionsResult.Success;
     }
 
     private ServiceProvider Built(string environment, Action<IServiceCollection> register, Dictionary<string, string?> settings) =>
         (ServiceProvider)Builder(environment, register, settings, run: null).Build().Services;
 
-    /// <summary>A Host started as an app's is: its start checks run, and every setting checked, as the unit of work's start checks them.</summary>
-    private async Task<Started> StartedAsync(string environment, Action<IServiceCollection> register, Dictionary<string, string?> settings, string? run = null)
+    /// <summary>A Host started as an app's is: its settings validated, then its start checks run.</summary>
+    private async Task<Started> StartedAsync(string environment, Action<IServiceCollection> register, Dictionary<string, string?> settings, string? run = null,
+        bool validated = true)
     {
-        var host = Builder(environment, register, settings, run).Build();
+        var host = Builder(environment, register, settings, run, validated).Build();
         try
         {
-            await StartChecks.RunAsync(host.Services, Ct);
             await host.StartAsync(Ct);
-            if (global::Levee.Configured.Problems(host.Services, System.Reflection.Assembly.GetEntryAssembly()) is { Count: > 0 } problems)
-            {
-                throw new InvalidOperationException(string.Join(" ", problems));
-            }
         }
         catch
         {
