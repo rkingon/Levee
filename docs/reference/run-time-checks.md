@@ -1473,6 +1473,12 @@ EnableDeclaredSearch was called in a migration with no Designer, so it has no ta
 
 ## Security
 
+### Address ending
+
+```text wrap
+The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the account … still holds as it ends, its finisher not done after it was run. Fix: run the Tool again once sign-in's sweep has finished that account's ending (select finished_at from identity.levee_account_endings where subject = '…' isn't null).
+```
+
 ### Address held as
 
 ```text wrap
@@ -1725,6 +1731,12 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 … is destructive, so a person approves each call of it, and no one approves a call of this caller's, so none can be: nothing was done. Fix: send … as a caller the app's approval serves: with Levee.Identity's, a staff member of the platform's staff the app keeps (services.AddLeveeOperations(configuration, o => o.Staff()), a live grant matching them), or a client one connected; opened beyond staff (o.BeyondStaff), it's still approved for staff alone.
 ```
 
+### No provider
+
+```text wrap
+… asked for an account's ending in a process without Levee.Identity's provider, which alone proves the app's transaction reaches its store. Fix: end the account from an operation of the Host that composes Levee.Identity's sign-in.
+```
+
 ### No verified addresses
 
 ```text wrap
@@ -1747,6 +1759,18 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 
 ```text wrap
 … asked IAddressHolders who holds an address …: who holds an address is the platform's own to ask, never a person's or a tenant's client's, whatever the access policy grants. Fix: ask it from an operation declared [Operation(..., Platform = true, Internal = true)] that the system, staff ([SignedIn(Caller.Staff)]) or the platform's client ([SignedIn(Caller.Platform)]) sends.
+```
+
+### Not write
+
+```text wrap
+… asked for an account's ending without declaring a write, and an ending commits with the write it's part of. Fix: end the account from the person's own write (Effects = Effects.Write).
+```
+
+### Older
+
+```text wrap
+An account's ending needs module …'s schema at version … in …, which hasn't been installed there. Fix: run the Tool's migrations as the owner (ModuleSchemas installs the module's schema), then LeveeSchema.Grants(<YourAppRole>).
 ```
 
 ### Outside handler
@@ -1777,6 +1801,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 
 ```text wrap
 IRegisteredClients was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: register, revoke and list clients in the handler of the scope's operation, awaited before it returns.
+```
+
+### Outside handler
+
+```text wrap
+An account's ending was asked for outside an operation's handler, where no unit of work holds it to a write. Fix: end the account in the handler of the person's own write, awaited before it returns.
 ```
 
 ### Outside handler
@@ -1851,6 +1881,12 @@ IStaff was asked to … outside an operation's handler (an access policy, an adm
 A password was set, and the Host's sign-in declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())), or sign people in the ways it declares (a passkey, a code).
 ```
 
+### Refused
+
+```text wrap
+The account … wasn't ended, and nothing changed: …. Where the store isn't the provider's, the app's data source (Postgres:Logins:app) and the identity login's (Postgres:Logins:identity) reach different databases or servers. Fix: point both logins at the one database that holds Levee's schema and the identity schema, and migrate the store there.
+```
+
 ### Scheme added as it runs
 
 ```text wrap
@@ -1879,6 +1915,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 
 ```text wrap
 … is destructive, so a person approves each call of it, and it was sent once by a claim, which a call a person approves keeps none of. Fix: send … as a call of its own once a person approves it, Idempotent or Conflicts so a retry does it once.
+```
+
+### Store older
+
+```text wrap
+An account's ending found the identity provider's store older than this release (…). Fix: run LeveeIdentitySetup.MigrateAsync(owner, ct) and LeveeIdentitySetup.Grants("identity") in the Tool, then end the account again.
 ```
 
 ### Tenant roles cached

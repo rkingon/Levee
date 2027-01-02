@@ -93,7 +93,7 @@ internal static class AccountEndingChecks
 
     public static readonly RunTimeCheck NoProvider = new(Area,
         "{0} asked for an account's ending in a process without Levee.Identity's provider, which alone proves the app's transaction reaches its store. "
-        + "Fix: end the account in the Host that composes sign-in, builder.AddLeveeHost(host => host.Identity(...)).");
+        + "Fix: end the account from an operation of the Host that composes Levee.Identity's sign-in.");
 
     public static readonly RunTimeCheck Older = new(Area,
         "An account's ending needs module {0}'s schema at version {2} in {1}, which hasn't been installed there. "
