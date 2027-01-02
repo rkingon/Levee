@@ -1018,6 +1018,12 @@ internal static partial class Run
     [LoggerMessage(Level = LogLevel.Information, Message = "Job {JobId} was cancelled by IJobs.CancelAsync as it ran, and isn't run again.")]
     private static partial void LogCancelled(ILogger log, long jobId);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Process job {JobId}'s partition was ended (" + LeveeErrors.PartitionEnded + "): nothing of it runs after, and it isn't run again.")]
+    private static partial void LogPartitionEnded(ILogger log, long jobId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Process job {JobId} couldn't read whether its partition was ended: it snoozes and tries again, spending no attempt.")]
+    private static partial void LogPartitionUnread(ILogger log, Exception exception, long jobId);
+
     /// <summary>
     /// A job's or a process's run, and what Oxbow is told of it: <paramref name="run"/> decides, in a DI scope of the run's own,
     /// disposed before what it decided is thrown, so no cleanup (the run's services, the job principals' lookup) can turn a
@@ -1161,8 +1167,29 @@ internal static partial class Run
                             throw new AttemptSuperseded(new JobAttemptSupersededException(current.Job));
                         }
                     }
-                    var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal, ends: end.Ending is not null, attempted: current.AttemptedAt);
+                    var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal, ends: end.Ending is not null, attempted: current.AttemptedAt)
+                    {
+                        Partition = held?.Partition,
+                    };
                     Dispatcher.HoldToAttempt(principal, run);
+                    // Before its body: a process queued before its partition ended runs none of it, what it does outside the store included.
+                    if (held?.Partition is not null)
+                    {
+                        try
+                        {
+                            await dispatcher.PartitionEndedAsync(principal, held, ct);
+                        }
+                        // Never taken for the ending, nor for an attempt: a read that fails waits, whatever failed it.
+                        catch (Exception e) when (e is not OperationCanceledException)
+                        {
+                            LogPartitionUnread(log, e, id);
+                            return new JobSnoozeException(JobEndings.Wait);
+                        }
+                        if (run.Ended is { } before)
+                        {
+                            return new PartitionEndedRun(before, ran: false);
+                        }
+                    }
                     var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run, current.Heartbeat,
                         new LongSteps(type.Name, services, held, current.HeartbeatInterval, log, ct));
                     var value = input.Deserialize(type, LeveeJson.Options)
@@ -1184,11 +1211,13 @@ internal static partial class Run
                         {
                             traced?.Step(DevStepName.Handler, running, returned ? type.Name : $"{type.Name} threw");
                         }
-                        return null;
+                        return run.Ended is { } ended ? new PartitionEndedRun(ended, ran: true) : null;
                     }
                     catch (Exception e)
                     {
-                        return Ending(e);
+                        // A superseded attempt's end is its rescuer's; otherwise its partition's ending stands, whatever the body made of it.
+                        var ending = Ending(e);
+                        return ending is not JobAttemptSupersededException && run.Ended is { } ended ? new PartitionEndedRun(ended, ran: true) : ending;
                     }
                 }
                 if (end.Ending is { } ending)
@@ -1205,7 +1234,14 @@ internal static partial class Run
                         return null;
                     }
                 }
-                return await RunAs(await RestoreAsync(services, subject, system, scope, "started", ct, member, access, guest, holder));
+                var ran = await RunAs(await RestoreAsync(services, subject, system, scope, "started", ct, member, access, guest, holder));
+                if (ran is PartitionEndedRun partition)
+                {
+                    LogPartitionEnded(log, id);
+                    dev?.Code = partition.Error.Code;
+                    return Ending(partition.Error);
+                }
+                return ran;
             }
             finally
             {
@@ -1336,3 +1372,11 @@ internal static partial class Run
 }
 
 internal sealed class OperationUnavailableException(string message) : Exception(message);
+
+/// <summary>A process's run its partition's ending stopped: before its body ran, or at a unit's open there since (<paramref name="ran"/>).</summary>
+internal sealed class PartitionEndedRun(Error error, bool ran) : Exception(error.Message)
+{
+    public Error Error { get; } = error;
+
+    public bool Ran { get; } = ran;
+}

@@ -23,7 +23,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     internal static readonly TimeSpan Settling = TimeSpan.FromMinutes(1);
 
     /// <summary>How long a delivery the store or a restorer couldn't make waits: a snooze, never an attempt.</summary>
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     // Its own purpose, apart from the kind's args and a process's results, so none is read as another.
     private const string Purpose = "levee_job_end.discard";
@@ -192,6 +192,14 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             else
             {
                 var failed = await process(principal);
+                // Its partition ended: refused for good under this attempt's lock, the discard not sent, since its scope opens to nothing now.
+                if (failed is PartitionEndedRun partition)
+                {
+                    await RefuseAsync(link, attempt.AttemptedAt, partition.Error.Code, new JobDiscarded(JobEnd.Refused, partition.Error.Code, partition.Error.Kind,
+                        partition.Ran ? attempt.Number : attempt.Number - 1, MayHaveReached: false), caller, target, ct);
+                    attempt.Outcome(JobEndRow.Refused);
+                    return null;
+                }
                 if (failed is null)
                 {
                     var recorded = await dispatcher.InUnitOrRefusedAsync(target, principal, "a process's end",

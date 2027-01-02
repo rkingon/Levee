@@ -236,12 +236,18 @@ public sealed class ProcessContext
         {
             throw new InvalidOperationException($"Step {name}'s result {typeof(T).Name} isn't one a step can record and read back: {unreadable}");
         }
+        // Its partition found ended at a unit's open: no step follows it, recorded or not.
+        if (_run?.Ended is { } ended)
+        {
+            return ended;
+        }
         try
         {
             var recorded = await _step(name, async token =>
             {
                 // Set in this lambda's own context: whatever it runs, and only that, sends as this step.
                 ProcessStep.Current = _run is null ? null : new ProcessStep(_run, name);
+                await UnendedAsync(name, token).ConfigureAwait(false);
                 var result = await run(token).ConfigureAwait(false);
                 if (!result.IsSuccess)
                 {
@@ -274,6 +280,36 @@ public sealed class ProcessContext
             return failed.Error;
         }
     }
+
+    /// <summary>
+    /// Before a step acts: where its partition has ended, it fails as the ending, so a callback that reaches outside the store
+    /// with no unit's fence to meet (a port's read, a long step's call) doesn't follow another across the ending. A read that
+    /// fails snoozes the run, spending no attempt: it's never taken for the ending, nor for an attempt of the process's.
+    /// </summary>
+    private async Task UnendedAsync(string name, CancellationToken ct)
+    {
+        if (_run is not { Partition: not null } run || _long?.Scope is not { } held)
+        {
+            return;
+        }
+        Error? ended;
+        try
+        {
+            ended = await _dispatcher.PartitionEndedAsync(Principal, held, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            ProcessLog.PartitionUnread(_long.Log, e, name, run.Partition);
+            throw new ProcessSnoozed(PartitionUnread, Principal.Subject);
+        }
+        if (ended is not null)
+        {
+            throw new StepFailed(ended);
+        }
+    }
+
+    /// <summary>How long a run whose partition couldn't be read waits before it's run again.</summary>
+    internal static readonly TimeSpan PartitionUnread = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// A step's result read back as a caller reads an answer (<see cref="LeveeJson.Answers"/>): one recorded before a deploy
@@ -576,6 +612,30 @@ internal sealed class ProcessRun
 
     /// <summary>What begins every key this process's writes are kept under, and nothing else's: what the sweep releases by.</summary>
     public string KeyPrefix { get; }
+
+    /// <summary>
+    /// The partition a job's process is held to, whose ending ends the run; null for a run held to none (the platform's, no
+    /// one's) and for a delivery's.
+    /// </summary>
+    public string? Partition { get; init; }
+
+    private Error? _ended;
+
+    /// <summary>Its partition's ending, once a unit's open there found it committed: every later send and step is answered it.</summary>
+    public Error? Ended => Volatile.Read(ref _ended);
+
+    /// <summary>
+    /// A unit's open at <paramref name="scope"/> refused: where it's this run's partition, ended, nothing of the run follows.
+    /// Only an open's refusal says so: its fence reads the tombstone only once the ending has committed, where a handler may
+    /// answer the same code, and the ending's own marker refuses a writer beside it before it commits.
+    /// </summary>
+    public void Opened(WorkScope scope, Error refused)
+    {
+        if (Partition is not null && scope.Partition == Partition && refused.Code == LeveeErrors.PartitionEnded)
+        {
+            Interlocked.CompareExchange(ref _ended, refused, null);
+        }
+    }
 }
 
 /// <summary>
@@ -645,6 +705,12 @@ internal sealed class ProcessStep(ProcessRun run, string name)
             _sent.Remove((key.Scope, key.Operation, key.Key));
         }
     }
+}
+
+internal static partial class ProcessLog
+{
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Process step {Step} couldn't read whether its partition {Partition} was ended: the run snoozes and tries again")]
+    public static partial void PartitionUnread(ILogger logger, Exception exception, string step, string partition);
 }
 
 /// <summary>A step that failed: through the job's step unrecorded, then answered as the failure it was.</summary>

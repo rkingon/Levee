@@ -611,6 +611,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         CancellationToken ct) =>
         InUnitOrRefusedAsync(scope, principal, what, (_, services, t) => run(services, t), ct);
 
+    /// <summary>
+    /// Whether the partition a process's run is held to (<paramref name="held"/>) has ended, read as the run's caller in a unit
+    /// of its own there: its fence's read, in the unit's snapshot, so an ending not yet committed isn't seen. Its refused open
+    /// marks the run ended (<see cref="ProcessRun.Opened"/>); any other refusal reads as not ended; a failure to read is thrown,
+    /// never answered as either.
+    /// </summary>
+    internal async Task<Error?> PartitionEndedAsync(Principal principal, WorkScope held, CancellationToken ct)
+    {
+        var read = await InUnitOrRefusedAsync(held with { ReadOnly = true }, principal, "a process's partition", (_, _) => Task.FromResult(true), ct);
+        return read.IsSuccess || read.Error.Code != LeveeErrors.PartitionEnded ? null : read.Error;
+    }
+
     /// <summary>As the other, handing <paramref name="run"/> the unit too: for a write of Levee's own beside it (a long step's billed send's record) that must commit in the transaction the run's hold is taken in.</summary>
     internal async Task<Result<T>> InUnitOrRefusedAsync<T>(WorkScope scope, Principal principal, string what, Func<IUnitOfWork, IServiceProvider, CancellationToken, Task<T>> run,
         CancellationToken ct)
@@ -624,6 +636,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         catch (Exception e) when (factory.Classify(e) is { Kind: ErrorKind.Forbidden } refused)
         {
+            // A long step's read as its process: a refused open there says its partition ended, as a send's does.
+            if (Runs.TryGetValue(principal, out var process))
+            {
+                process.Opened(scope, refused);
+            }
             return refused;
         }
         await using (unit)
@@ -772,6 +789,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 refused ??= away;
             }
+        }
+        // A process whose partition a unit's open found ended: nothing of its run follows, whoever sends as it.
+        if (run?.Ended is { } ended)
+        {
+            refused ??= ended;
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -995,7 +1017,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             // A write that ends its partition holds it from every other as it opens, never by taking more later.
             scope = descriptor.EndsPartition ? scope with { EndsPartition = true } : scope;
-            await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, operation, principal, services.ServiceProvider, ct));
+            var join = await JoinOfAsync(descriptor, operation, principal, services.ServiceProvider, ct);
+            IUnitOfWork opened;
+            try
+            {
+                opened = await factory.BeginAsync(scope, principal, observed, ct, join);
+            }
+            catch (Exception e) when (Runs.TryGetValue(principal, out var process) && factory.Classify(e) is { } unopened)
+            {
+                process.Opened(scope, unopened);
+                throw;
+            }
+            await using var unit = opened;
             var roles = Held(unit);
             if (RoleRefuses(descriptor, principal, scope, roles) is { } unentitled)
             {
