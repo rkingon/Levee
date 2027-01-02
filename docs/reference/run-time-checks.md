@@ -1476,7 +1476,7 @@ EnableDeclaredSearch was called in a migration with no Designer, so it has no ta
 ### Address ending
 
 ```text wrap
-The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the account … still holds as it ends, its finisher not done after it was run. Fix: run the Tool again once sign-in's sweep has finished that account's ending (select finished_at from identity.levee_account_endings where subject = '…' isn't null).
+The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the account … still holds as it ends, its finisher not done after it was run. Fix: run the Tool again once sign-in's sweep has finished that account's ending (select finished_at from identity.levee_account_endings where subject = '…' answers a time).
 ```
 
 ### Address held as
@@ -1719,6 +1719,12 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 … asked … to … the parent …, and …'s Levee schema doesn't hold Levee's invitations (the module isn't installed, or from before 0.12.0), or the runtime role isn't granted their functions (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### No account
+
+```text wrap
+… asked for the ending of …, which is no account of the identity provider's, so nothing was ended. Fix: end the account of the person whose own write it is, context.Principal.Subject.
+```
+
 ### No address
 
 ```text wrap
@@ -1881,12 +1887,6 @@ IStaff was asked to … outside an operation's handler (an access policy, an adm
 A password was set, and the Host's sign-in declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())), or sign people in the ways it declares (a passkey, a code).
 ```
 
-### Refused
-
-```text wrap
-The account … wasn't ended, and nothing changed: …. Where the store isn't the provider's, the app's data source (Postgres:Logins:app) and the identity login's (Postgres:Logins:identity) reach different databases or servers. Fix: point both logins at the one database that holds Levee's schema and the identity schema, and migrate the store there.
-```
-
 ### Scheme added as it runs
 
 ```text wrap
@@ -2005,6 +2005,12 @@ ITenantRoles was asked to … outside an operation's handler (an access policy, 
 
 ```text wrap
 … implements … without it: Levee's own is registered where the app composes its store (AddLeveePostgres). Fix: implement … in …, or take Levee's IMemberships in place of the app's own.
+```
+
+### Unproved
+
+```text wrap
+The account … wasn't ended, and nothing changed: the identity provider's proof wasn't in the store the app's transaction reaches. Either the app's login (Postgres:Logins:app) and the identity login (Postgres:Logins:identity) reach different databases or servers, or the write held the proof past its five minutes. Fix: point both logins at the one database that holds Levee's schema and the identity schema; where they already do, end the account in a write that doesn't wait that long before it.
 ```
 
 ### Unserved
