@@ -102,11 +102,37 @@ public sealed partial class ReleaseUpgradeTests
 
     private static readonly CredentialLeads RotatedLeads = new() { RegisteredClients = new("acme_"), ApiKeys = new("acmenk_", "acmek_") };
 
+    [DbContext(typeof(DispositionsDb))]
+    [Migration(AppInstalled)]
+    private sealed class DispositionsInstall : Install;
+
+    /// <summary>What an app's tables leave of an ended partition, the reason as a person might write it, quotes of every kind in it.</summary>
+    [DbContext(typeof(DispositionsDb))]
+    [Migration("20261220000000_Dispositions")]
+    private sealed class Dispositions : Migration
+    {
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.CreateTable("script_invoices", table => new
+            {
+                Id = table.Column<Guid>(type: "uuid"),
+                Tenant = table.Column<string>(type: "text"),
+            }, constraints: table => table.PrimaryKey("PK_script_invoices", x => x.Id));
+            migrationBuilder.EnableScopeIsolation("script_invoices", "Tenant");
+            migrationBuilder.RemoveAtEnding("script_connections");
+            migrationBuilder.KeepAfterEnding("script_invoices", KeptReason, KeptFor.Days(2555));
+        }
+    }
+
+    private const string KeptReason = "The tax authority's $levee$ ledger keeps $EF$ invoices at C:\\books\\new, $$ and $1 alike;\nend $levee$;\r\nfor seven years.";
+
     private sealed class KeptLeadsDb(DbContextOptions<KeptLeadsDb> options) : DbContext(options);
 
     private sealed class PendingRotationDb(DbContextOptions<PendingRotationDb> options) : DbContext(options);
 
     private sealed class DroppedLeadsDb(DbContextOptions<DroppedLeadsDb> options) : DbContext(options);
+
+    private sealed class DispositionsDb(DbContextOptions<DispositionsDb> options) : DbContext(options);
 
     [Fact]
     public async Task The_idempotent_script_of_every_policy_Levee_writes_makes_a_fresh_database_and_changes_nothing_run_again()
@@ -122,6 +148,25 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(2L, await OwnerScalarAsync(owner, "select count(*) from \"__EFMigrationsHistory\""));
         Assert.Equal(4L, await OwnerScalarAsync(owner, "select count(*) from pg_class where relname like 'script\\_%' and relkind = 'r' and relforcerowsecurity"));
         Assert.Equal("api_key:acmek_:true api_key:lvk_:false registered_client:acme_:true registered_client:lvs_:false", await OwnerScalarAsync(owner, Leads));
+    }
+
+    [Fact]
+    public async Task The_idempotent_script_declares_what_each_table_leaves_of_an_ended_partition_and_changes_nothing_run_again()
+    {
+        var name = $"disposition_script_{Guid.CreateVersion7():N}";
+        await postgres.ExecuteAsync($"create database {name}");
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        var script = Script<DispositionsDb>(o => new(o));
+        const string Declared = "select string_agg(declared_at::text, ' ' order by name) from levee_partition_disposition";
+
+        await OwnerAsync(owner, script);
+        var declared = await OwnerScalarAsync(owner, Declared);
+        await OwnerAsync(owner, script);
+
+        Assert.Equal(2L, await OwnerScalarAsync(owner, "select count(*) from \"__EFMigrationsHistory\""));
+        Assert.Equal(declared, await OwnerScalarAsync(owner, Declared));
+        Assert.Equal($"public.script_connections:removed:: | public.script_invoices:kept:2555 days:{KeptReason}", await OwnerScalarAsync(owner,
+            "select string_agg(name || ':' || disposition || ':' || coalesce(kept_for::text, '') || ':' || coalesce(reason, ''), ' | ' order by name) from levee_partition_disposition"));
     }
 
     /// <summary>
