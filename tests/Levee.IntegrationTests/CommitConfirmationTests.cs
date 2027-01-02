@@ -40,7 +40,7 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
             Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
             CancellationToken cancellationToken = default)
         {
-            SubjectEndings.AfterCommit(eventData.Context!, _ =>
+            SubjectEndings.AfterCommit(eventData.Context!, () =>
             {
                 Interlocked.Increment(ref Ran);
                 return Task.CompletedTask;

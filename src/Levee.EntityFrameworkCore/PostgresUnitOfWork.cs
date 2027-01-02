@@ -106,13 +106,13 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// <summary>The partition its write ended (<c>IMemberships.EndAsync</c>), finished last before it commits; null where it ended none.</summary>
     internal string? EndedPartition { get; set; }
 
-    private readonly List<Func<CancellationToken, Task>> _afterCommit = [];
+    private readonly List<Func<Task>> _afterCommit = [];
 
     /// <summary>
     /// <paramref name="step"/> run once the server confirms this unit's COMMIT, never where it rolled back or its answer was lost:
     /// work that may be left to a sweep (an account's finisher), so its failure is logged and changes nothing of the answer.
     /// </summary>
-    internal void AfterCommit(Func<CancellationToken, Task> step) => _afterCommit.Add(step);
+    internal void AfterCommit(Func<Task> step) => _afterCommit.Add(step);
 
     public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
 
@@ -433,7 +433,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
             {
                 try
                 {
-                    await step(CancellationToken.None);
+                    await step();
                 }
                 catch (Exception e)
                 {

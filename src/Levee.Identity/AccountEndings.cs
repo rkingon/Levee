@@ -40,6 +40,8 @@ internal interface IProviderEndings
 internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation current, LeveeOptions options, PostgresAccountEndings endings,
     IUnitOfWorkFactory factory, IServiceProvider services) : ICallerAccount
 {
+    private string Schema => db.LeveeSchemaName();
+
     public async Task EndAsync(CancellationToken ct)
     {
         var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
@@ -60,14 +62,13 @@ internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation curre
             {
                 throw new InvalidOperationException(AccountEndingChecks.NoProvider.Format(context.Descriptor.Name));
             }
-            if (!await SubjectEndings.InstalledAsync(db, ct))
+            if (!await SubjectEndings.ExecutableAsync(db, LeveeSchema.AccountEndingFunctions(Schema)[0], ct))
             {
-                throw new InvalidOperationException(PostgresChecks.AccountEndNotInstalled.Format(context.Descriptor.Name, db.LeveeSchemaName()));
+                throw new InvalidOperationException(PostgresChecks.AccountEndNotInstalled.Format(context.Descriptor.Name, Schema));
             }
-            if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-                    $"select coalesce(has_function_privilege(to_regprocedure('{IdentityModuleSchema.EndFunction(db.LeveeSchemaName())}'), 'execute'), false) as \"Value\"")).SingleAsync(ct))
+            if (!await SubjectEndings.ExecutableAsync(db, IdentityModuleSchema.EndFunction(Schema), ct))
             {
-                throw new InvalidOperationException(AccountEndingChecks.Older.Format(IdentityModuleSchema.Name, db.LeveeSchemaName(), IdentityModuleSchema.Version));
+                throw new InvalidOperationException(AccountEndingChecks.Older.Format(IdentityModuleSchema.Name, Schema, IdentityModuleSchema.Version));
             }
             if (await provider.MissingAsync(ct) is { } missing)
             {
@@ -79,7 +80,7 @@ internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation curre
             await SubjectEndings.EndAsync(db, options.Roles.Top, ct);
             await endings.EndAsync(subject, ct);
             context.EndsAccount = true;
-            SubjectEndings.AfterCommit(db, token => provider.FinishAsync(subject, token));
+            SubjectEndings.AfterCommit(db, () => provider.FinishAsync(subject, CancellationToken.None));
         }
         catch (Exception e)
         {
