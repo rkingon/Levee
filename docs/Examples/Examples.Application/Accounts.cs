@@ -1,13 +1,32 @@
 using Examples.Contracts;
+using Examples.Domain;
 using Levee;
 
 namespace Examples.Application;
 
-internal sealed class OpenAccountHandler : IOperationHandler<OpenAccount, Unit>
+public interface IAgreements : IRepository<Agreement>
 {
-    // Its caller is the account's owner already: what every new account starts with is written here, or nothing is.
-    public Task<Result<Unit>> HandleAsync(OpenAccount operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<Unit>>(Unit.Value);
+    void Add(Agreement agreement);
+
+    Task<Agreement?> FindAsync(string account, CancellationToken ct);
+}
+
+/// <summary>The cards a person saved at the payment vendor, kept there under their account's key.</summary>
+[Port(SelectedBy = "Providers:Payments")]
+public interface ISavedCards
+{
+    /// <summary>Every card saved for <paramref name="account"/> removed; none left, or none ever saved, is done.</summary>
+    Task<Result<Unit>> ForgetAsync(string account, CancellationToken ct);
+}
+
+internal sealed class OpenAccountHandler(IAgreements agreements) : IOperationHandler<OpenAccount, Unit>
+{
+    // Its caller is the account's owner already: what every new account starts with is written here.
+    public Task<Result<Unit>> HandleAsync(OpenAccount operation, OperationContext context, CancellationToken ct)
+    {
+        agreements.Add(Agreement.Accept(operation.Account, context.Now));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
 }
 
 // begin-snippet: own-account-close-handler
@@ -20,16 +39,24 @@ internal sealed class CloseAccountHandler(IMemberships memberships) : IOperation
 // end-snippet
 
 // begin-snippet: own-account-delete-handler
-internal sealed class DeleteAccountHandler(IMemberships memberships, ICallerAccount account) : IOperationHandler<DeleteAccount, Unit>
+internal sealed class DeleteAccountHandler(ISavedCards cards, ICallerAddresses addresses, IAgreements agreements,
+    IMemberships memberships, ICallerAccount account) : IOperationHandler<DeleteAccount, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(DeleteAccount operation, OperationContext context, CancellationToken ct)
     {
-        // What the app keeps of them (ICallerAddresses.MineAsync onto a kept row) is read before this, while the account is theirs.
+        // The vendor first: a rollback can't undo it, so it's one that's safe to repeat when the write is sent again.
+        if (await cards.ForgetAsync(operation.Account, ct) is { IsSuccess: false } failed)
+        {
+            return failed.Error;
+        }
+        // What's kept of them is copied while the account still answers: the agreement's table is kept after the ending.
+        var phone = (await addresses.MineAsync(ct)).FirstOrDefault(a => a.Kind == AddressKind.Phone)?.Address;
+        (await agreements.FindAsync(operation.Account, ct))?.Close(phone, context.Now);
         if (await memberships.EndAsync(ct) is { IsSuccess: false } refused)
         {
             return refused.Error;
         }
-        // Either order: their other memberships go too, and the last owner of another partition or organization rolls it all back.
+        // Either order: their other memberships go too, and the last owner of another tenant rolls it all back.
         await account.EndAsync(ct);
         return Unit.Value;
     }

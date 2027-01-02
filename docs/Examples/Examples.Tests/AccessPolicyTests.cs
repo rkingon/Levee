@@ -38,6 +38,7 @@ public sealed class AccessPolicyTests
     [Theory]
     [InlineData("account")]
     [InlineData("member")]
+    [InlineData("owner")]
     public async Task A_person_is_granted_their_own_account_and_no_one_elses(string access)
     {
         async Task<Error?> Asked(Principal principal, WorkScope scope) =>

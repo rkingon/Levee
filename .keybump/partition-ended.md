@@ -1,16 +1,23 @@
 ---
-bump: minor
+bump: major
 ---
 
 ## Upgrading
-- **Ending a partition is this release's:** run the Tool (Levee's schema by `UpgradeLeveeSchema`, the modules, the runtime
-  role's grants) before the Hosts, as on any release, and end no partition until every Host, worker and Tool runs this
-  release and every unit of work begun before the upgrade has ended: one of a release before holds no partition from its
-  ending. A schema not yet upgraded refuses an ending, with its fix; a module keeping partitions' rows installed from before
-  it ends them refuses every ending until the Tool installs it again.
-- **A platform's write mapping a partition under a parent, and `EnableScopeParents`' first mapping, run at read committed**
-  (the default), and the Tool's `LeveeOwner.GrantMembershipAsync` too: each refuses a transaction at another level.
-
+- **A 0.37 Host starts only once the Tool has run this release's whole deploy**, whether or not the app ends anything:
+  Levee's schema (`UpgradeLeveeSchema`, in a migration of the app's), every module again (Levee.ApiAccess 6, Levee.Identity
+  5, Levee.Inbound 5, Levee.Invitations 7, Levee.Plans 2, Levee.Webhooks 4), Levee's grants, then sign-in's store
+  (`LeveeIdentitySetup.MigrateAsync`, adding `20270101000000_AccountEndings`) and its grants (`LeveeIdentitySetup.Grants`),
+  which readiness asks for ([From 0.36 to 0.37](docs/deploying.md#from-036-to-037)).
+- **The Tool's membership and mapping writes run at read committed**, Postgres's default: `LeveeOwner.GrantMembershipAsync`,
+  `GrantParentMembershipAsync` and `AdoptClientAsync`, a platform write mapping a partition under a parent and
+  `EnableScopeParents`' first mapping refuse another isolation level (SQLSTATE 25001).
+- **Before the app ends a partition, each table held to a scope says what its rows become** (`KeepAfterEnding` or
+  `RemoveAtEnding`, in a migration): a row left in a table declared neither fails that ending, and nothing checks before one
+  meets it ([Rows when a partition ends](docs/postgres.md#rows-when-a-partition-ends)).
+- **Closing a tenant or deleting an account is offered once every Host, queue worker and Tool runs this release** and no
+  process of the one before is left: an older writer isn't held from an ending, and an older Host goes on honoring an ended
+  account's tokens. Each call refuses, changing nothing and naming its fix, where the schema, a module or the grants are
+  older.
 ## Levee
 - **`IMemberships.EndAsync()`** ends the operation's partition from its own write declaring it (`[Operation(..., EndsPartition
   = true)]`): every member, the last owner included, its tenant roles, route claims and connections' OAuth grants, in every

@@ -2,12 +2,6 @@
 bump: minor
 ---
 
-## Upgrading
-- **Each module keeping partitions' rows is installed again before any partition is ended:** the Tool's
-  `LeveeSchema.Modules(LeveeComposition.Modules)` brings Levee.ApiAccess to 6, Levee.Inbound to 5, Levee.Invitations to 7,
-  Levee.Plans to 2 and Levee.Webhooks to 4, then Levee's grants. Until then an ending refuses, changing nothing, naming the
-  module and the fix, and a Host of this release refuses to start on the module's older version.
-
 ## Levee.ApiAccess
 - **A partition ended revokes its API keys and registered clients, every scope's**, and is refused (`scope.partition_held`)
   while a credential receipt for one is open, which only the staff who asked may cancel
@@ -22,8 +16,8 @@ bump: minor
 
 ## Levee.Webhooks
 - **A partition ended retires its endpoints and ends each delivery still to send unsent**, its outcome `scope.ended`: a
-  claimed one opens nothing after, one on the wire finishes and records nothing after, and a replay, the tenant's or staff's,
-  is refused. A subscription after `EndAsync` in the same write is refused.
+  claimed one opens nothing after, one on the wire finishes and records nothing after, and a replay is refused
+  `scope.ended`. A subscription after `EndAsync` in the same write is refused.
 
 ## Levee.Inbound
 - **A partition ended settles each delivery still to process `refused`, code `scope.ended`**: a running job's writes are

@@ -59,147 +59,153 @@ flowchart LR
   p6{{"Examples.Application.IAgentDriveConnections"}}
   a1 -->|declares port| p6
   a0 -->|implements| p6
-  p7{{"Examples.Application.IAssistant"}}
+  p7{{"Examples.Application.IAgreements"}}
   a1 -->|declares port| p7
   a0 -->|implements| p7
-  p8{{"Examples.Application.IBills"}}
+  p8{{"Examples.Application.IAssistant"}}
   a1 -->|declares port| p8
   a0 -->|implements| p8
-  p9{{"Examples.Application.IBuilds"}}
+  p9{{"Examples.Application.IBills"}}
   a1 -->|declares port| p9
   a0 -->|implements| p9
-  p10{{"Examples.Application.ICampaigns"}}
+  p10{{"Examples.Application.IBuilds"}}
   a1 -->|declares port| p10
   a0 -->|implements| p10
-  p11{{"Examples.Application.ICodeVerifier"}}
+  p11{{"Examples.Application.ICampaigns"}}
   a1 -->|declares port| p11
   a0 -->|implements| p11
-  p12{{"Examples.Application.ICustomerSearch"}}
+  p12{{"Examples.Application.ICodeVerifier"}}
   a1 -->|declares port| p12
   a0 -->|implements| p12
-  p13{{"Examples.Application.IDevices"}}
+  p13{{"Examples.Application.ICustomerSearch"}}
   a1 -->|declares port| p13
   a0 -->|implements| p13
-  p14{{"Examples.Application.IDigests"}}
+  p14{{"Examples.Application.IDevices"}}
   a1 -->|declares port| p14
   a0 -->|implements| p14
-  p15{{"Examples.Application.IDomainProofs"}}
+  p15{{"Examples.Application.IDigests"}}
   a1 -->|declares port| p15
   a0 -->|implements| p15
-  p16{{"Examples.Application.IDrive"}}
+  p16{{"Examples.Application.IDomainProofs"}}
   a1 -->|declares port| p16
   a0 -->|implements| p16
-  p17{{"Examples.Application.IDriveConnections"}}
+  p17{{"Examples.Application.IDrive"}}
   a1 -->|declares port| p17
   a0 -->|implements| p17
-  p18{{"Examples.Application.IEstimates"}}
+  p18{{"Examples.Application.IDriveConnections"}}
   a1 -->|declares port| p18
   a0 -->|implements| p18
-  p19{{"Examples.Application.IInbox"}}
+  p19{{"Examples.Application.IEstimates"}}
   a1 -->|declares port| p19
   a0 -->|implements| p19
-  p20{{"Examples.Application.IInvoicing"}}
+  p20{{"Examples.Application.IInbox"}}
   a1 -->|declares port| p20
   a0 -->|implements| p20
-  p21{{"Examples.Application.IKeywordRoutes"}}
+  p21{{"Examples.Application.IInvoicing"}}
   a1 -->|declares port| p21
   a0 -->|implements| p21
-  p22{{"Examples.Application.ILedgers"}}
+  p22{{"Examples.Application.IKeywordRoutes"}}
   a1 -->|declares port| p22
   a0 -->|implements| p22
-  p23{{"Examples.Application.IMailer"}}
+  p23{{"Examples.Application.ILedgers"}}
   a1 -->|declares port| p23
-  a0 -->|implements as acme| p23
-  a0 -->|implements as outbox| p23
-  p24{{"Examples.Application.INoteCounts"}}
+  a0 -->|implements| p23
+  p24{{"Examples.Application.IMailer"}}
   a1 -->|declares port| p24
-  a0 -->|implements| p24
-  p25{{"Examples.Application.INoteFeed"}}
+  a0 -->|implements as acme| p24
+  a0 -->|implements as outbox| p24
+  p25{{"Examples.Application.INoteCounts"}}
   a1 -->|declares port| p25
   a0 -->|implements| p25
-  p26{{"Examples.Application.INoteViews"}}
+  p26{{"Examples.Application.INoteFeed"}}
   a1 -->|declares port| p26
   a0 -->|implements| p26
-  p27{{"Examples.Application.INotes"}}
+  p27{{"Examples.Application.INoteViews"}}
   a1 -->|declares port| p27
   a0 -->|implements| p27
-  p28{{"Examples.Application.INumbers"}}
+  p28{{"Examples.Application.INotes"}}
   a1 -->|declares port| p28
   a0 -->|implements| p28
-  p29{{"Examples.Application.IOperatorAccounts"}}
+  p29{{"Examples.Application.INumbers"}}
   a1 -->|declares port| p29
   a0 -->|implements| p29
-  p30{{"Examples.Application.IOrganizationDirectory"}}
+  p30{{"Examples.Application.IOperatorAccounts"}}
   a1 -->|declares port| p30
   a0 -->|implements| p30
-  p31{{"Examples.Application.IOrganizationProfiles"}}
+  p31{{"Examples.Application.IOrganizationDirectory"}}
   a1 -->|declares port| p31
   a0 -->|implements| p31
-  p32{{"Examples.Application.IPayments"}}
+  p32{{"Examples.Application.IOrganizationProfiles"}}
   a1 -->|declares port| p32
-  a0 -->|implements as acme| p32
-  p33{{"Examples.Application.IReceiptPrinter"}}
+  a0 -->|implements| p32
+  p33{{"Examples.Application.IPayments"}}
   a1 -->|declares port| p33
-  a0 -->|implements| p33
-  p34{{"Examples.Application.IReminderChannels"}}
+  a0 -->|implements as acme| p33
+  p34{{"Examples.Application.IReceiptPrinter"}}
   a1 -->|declares port| p34
-  a0 -->|implements as sandbox| p34
-  p35{{"Examples.Application.IReminders"}}
+  a0 -->|implements| p34
+  p35{{"Examples.Application.IReminderChannels"}}
   a1 -->|declares port| p35
-  a0 -->|implements| p35
-  p36{{"Examples.Application.IReplies"}}
+  a0 -->|implements as sandbox| p35
+  p36{{"Examples.Application.IReminders"}}
   a1 -->|declares port| p36
   a0 -->|implements| p36
-  p37{{"Examples.Application.IRestoreAttempts"}}
+  p37{{"Examples.Application.IReplies"}}
   a1 -->|declares port| p37
   a0 -->|implements| p37
-  p38{{"Examples.Application.ISentMessages"}}
+  p38{{"Examples.Application.IRestoreAttempts"}}
   a1 -->|declares port| p38
   a0 -->|implements| p38
-  p39{{"Examples.Application.IShippingRates"}}
+  p39{{"Examples.Application.ISavedCards"}}
   a1 -->|declares port| p39
   a0 -->|implements as acme| p39
-  a0 -->|implements as embedded| p39
-  a0 -->|implements as fixed| p39
-  p40{{"Examples.Application.ISignOnDomains"}}
+  p40{{"Examples.Application.ISentMessages"}}
   a1 -->|declares port| p40
   a0 -->|implements| p40
-  p41{{"Examples.Application.ISignOnProviders"}}
+  p41{{"Examples.Application.IShippingRates"}}
   a1 -->|declares port| p41
-  a0 -->|implements| p41
-  p42{{"Examples.Application.ISubscriptions"}}
+  a0 -->|implements as acme| p41
+  a0 -->|implements as embedded| p41
+  a0 -->|implements as fixed| p41
+  p42{{"Examples.Application.ISignOnDomains"}}
   a1 -->|declares port| p42
   a0 -->|implements| p42
-  p43{{"Examples.Application.ITeams"}}
+  p43{{"Examples.Application.ISignOnProviders"}}
   a1 -->|declares port| p43
   a0 -->|implements| p43
-  p44{{"Examples.Application.ITenantConnections"}}
+  p44{{"Examples.Application.ISubscriptions"}}
   a1 -->|declares port| p44
   a0 -->|implements| p44
-  p45{{"Examples.Application.ITenantNames"}}
+  p45{{"Examples.Application.ITeams"}}
   a1 -->|declares port| p45
   a0 -->|implements| p45
-  p46{{"Examples.Application.ITenantSignOns"}}
+  p46{{"Examples.Application.ITenantConnections"}}
   a1 -->|declares port| p46
   a0 -->|implements| p46
-  p47{{"Examples.Application.ITenantStanding"}}
+  p47{{"Examples.Application.ITenantNames"}}
   a1 -->|declares port| p47
   a0 -->|implements| p47
-  p48{{"Examples.Application.ITenantWebhooks"}}
+  p48{{"Examples.Application.ITenantSignOns"}}
   a1 -->|declares port| p48
   a0 -->|implements| p48
-  p49{{"Examples.Application.ITenants"}}
+  p49{{"Examples.Application.ITenantStanding"}}
   a1 -->|declares port| p49
   a0 -->|implements| p49
-  p50{{"Examples.Application.ITexter"}}
+  p50{{"Examples.Application.ITenantWebhooks"}}
   a1 -->|declares port| p50
   a0 -->|implements| p50
-  p51{{"Examples.Application.IWebhookDeliveries"}}
+  p51{{"Examples.Application.ITenants"}}
   a1 -->|declares port| p51
   a0 -->|implements| p51
-  p52{{"Examples.Onboarding.Application.IChecklists"}}
-  a9 -->|declares port| p52
-  a8 -->|implements| p52
+  p52{{"Examples.Application.ITexter"}}
+  a1 -->|declares port| p52
+  a0 -->|implements| p52
+  p53{{"Examples.Application.IWebhookDeliveries"}}
+  a1 -->|declares port| p53
+  a0 -->|implements| p53
+  p54{{"Examples.Onboarding.Application.IChecklists"}}
+  a9 -->|declares port| p54
+  a8 -->|implements| p54
   v0[/"acme"/]
   v1[/"acme_agent_drive"/]
   v2[/"acme_auth"/]
@@ -351,8 +357,8 @@ flowchart LR
   end
   subgraph a4["Examples.Contracts"]
     o0["access.mine<br/>member · read · input"]
-    o1["accounts.close<br/>account · write · input"]
-    o2["accounts.delete<br/>account · write · input"]
+    o1["accounts.close<br/>owner · write · input"]
+    o2["accounts.delete<br/>owner · write|external · input"]
     o3["accounts.open<br/>account · write · input"]
     o4["acme.check<br/>member · read · input"]
     o5["acme.connect<br/>member · write · input"]
@@ -549,30 +555,31 @@ title: "Data: each table its migrations make, the isolation they install, and th
 flowchart LR
   subgraph c0["Examples.Adapters.AppDbContext · Examples.Adapters"]
     t0[("agent_drive_connections<br/>isolation unknown")]
-    t1[("bills<br/>isolation unknown")]
-    t2[("campaign_estimates<br/>isolation unknown")]
-    t3[("campaigns<br/>isolation unknown")]
-    t4[("customers<br/>isolation unknown")]
-    t5[("digests<br/>isolation unknown")]
-    t6[("drive_connections<br/>isolation unknown")]
-    t7[("notes<br/>isolation unknown")]
-    t8[("onboarding_checklists<br/>isolation unknown")]
-    t9[("operators<br/>isolation unknown")]
-    t10[("platform_accounts<br/>isolation unknown")]
-    t11[("reminders<br/>isolation unknown")]
-    t12[("restore_attempts<br/>isolation unknown")]
-    t13[("sent_messages<br/>isolation unknown")]
-    t14[("sign_on_domains<br/>isolation unknown")]
-    t15[("sign_on_providers<br/>isolation unknown")]
-    t16[("subscriptions<br/>isolation unknown")]
-    t17[("team_members<br/>isolation unknown")]
-    t18[("teams<br/>isolation unknown")]
-    t19[("tenant_connections<br/>isolation unknown")]
-    t20[("tenant_webhooks<br/>isolation unknown")]
-    t21[("text_lines<br/>isolation unknown")]
+    t1[("agreements<br/>isolation unknown")]
+    t2[("bills<br/>isolation unknown")]
+    t3[("campaign_estimates<br/>isolation unknown")]
+    t4[("campaigns<br/>isolation unknown")]
+    t5[("customers<br/>isolation unknown")]
+    t6[("digests<br/>isolation unknown")]
+    t7[("drive_connections<br/>isolation unknown")]
+    t8[("notes<br/>isolation unknown")]
+    t9[("onboarding_checklists<br/>isolation unknown")]
+    t10[("operators<br/>isolation unknown")]
+    t11[("platform_accounts<br/>isolation unknown")]
+    t12[("reminders<br/>isolation unknown")]
+    t13[("restore_attempts<br/>isolation unknown")]
+    t14[("sent_messages<br/>isolation unknown")]
+    t15[("sign_on_domains<br/>isolation unknown")]
+    t16[("sign_on_providers<br/>isolation unknown")]
+    t17[("subscriptions<br/>isolation unknown")]
+    t18[("team_members<br/>isolation unknown")]
+    t19[("teams<br/>isolation unknown")]
+    t20[("tenant_connections<br/>isolation unknown")]
+    t21[("tenant_webhooks<br/>isolation unknown")]
+    t22[("text_lines<br/>isolation unknown")]
   end
   classDef unknown stroke-dasharray: 4 4
-  class t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18,t19,t20,t21 unknown
+  class t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18,t19,t20,t21,t22 unknown
 ```
 
 ## Containers
@@ -586,7 +593,7 @@ C4Container
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a17, "Levee.Benchmarks", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")
-  ContainerDb(db, "PostgreSQL", "", "22 tables its migrations make")
+  ContainerDb(db, "PostgreSQL", "", "23 tables its migrations make")
   System_Ext(v0, "acme", "a vendor")
   System_Ext(v1, "acme_agent_drive", "a vendor")
   System_Ext(v2, "acme_auth", "a vendor")

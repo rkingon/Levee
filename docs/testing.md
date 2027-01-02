@@ -80,6 +80,9 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public VendorWire BillingTokens { get; private set; } = null!;
 
+    /// <summary>Acme Pay's wire: a deleted account's customer removed there.</summary>
+    public VendorWire Payments { get; private set; } = null!;
+
     /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
     public VendorSocket Chat { get; private set; } = null!;
 
@@ -176,6 +179,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 AgentDrive = services.AddLeveeVendorWire("acme_agent_drive");
                 AgentDriveTokens = services.AddLeveeVendorWire("acme_agent_drive_authorization_code");
                 Billing = services.AddLeveeVendorWire("billing");
+                Payments = services.AddLeveeVendorWire("acme_pay");
                 BillingTokens = services.AddLeveeVendorWire("billing_client_credentials");
                 services.AddLeveeVendorSocket(Chat);
                 Endpoints = services.AddLeveeEndpointResolver();

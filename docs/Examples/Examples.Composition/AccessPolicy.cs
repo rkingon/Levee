@@ -29,6 +29,8 @@ internal sealed class AccessPolicy : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
+            ("owner", Person p) when request.Input is CloseAccount or DeleteAccount => request.Scope.Key == p.Subject ? null
+                : Error.Forbidden("access.denied", "An account is closed by its own person."), // owning another tenant isn't owning this account
             ("member" or "owner", Person) => null, // a person signed in: the database holds them to the tenants they belong to, by role
             ("person", Person) => null, // what any person may do before they belong: found a tenant, answer an invitation
             ("account", Person p) when request.Scope.Key == p.Subject => null, // their own account, never another's

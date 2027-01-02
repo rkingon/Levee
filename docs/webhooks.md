@@ -198,7 +198,7 @@ endpoint.
 
 A partition ended ([A partition ended](security.md#a-partition-ended)) retires its endpoints and ends each delivery still
 to send unsent, its outcome `scope.ended`: a claimed one opens nothing after, one on the wire finishes and records nothing
-after, and no replay is sent.
+after, and a replay is refused `scope.ended`.
 
 An app adopting the module upgrades every process that writes first: a writer from before this release says no event name,
 so its writes' own events record nothing for any subscription.

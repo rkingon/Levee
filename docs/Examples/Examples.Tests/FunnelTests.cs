@@ -195,6 +195,42 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         Assert.StartsWith("/", signedOut.Headers.Location!.OriginalString, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_person_deleting_their_account_from_the_web_is_signed_out_with_it()
+    {
+        using var browser = Web(pipeline.PortalSecret).CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://web.test/"), AllowAutoRedirect = false, HandleCookies = false,
+        });
+        var jar = new Dictionary<string, string>(StringComparer.Ordinal);
+        var phone = "+1555" + Random.Shared.Next(1_000_000, 9_999_999).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        pipeline.Texts.Answers(HttpStatusCode.Accepted);
+        using var start = await GetAsync(browser, jar, "/start");
+        using var sent = await PostAsync(browser, jar, "/start/phone", [new("phone", phone), new("__RequestVerificationToken", await TokenAsync(start))]);
+        var code = Code().Match(JsonDocument.Parse(pipeline.Texts.Sent.Last(s => s.Body.Contains(phone[1..], StringComparison.Ordinal)).Body)
+            .RootElement.GetProperty("body").GetString()!).Groups[1].Value;
+        using var codePage = await GetAsync(browser, jar, sent.Headers.Location!.OriginalString);
+        using var signedIn = await PostAsync(browser, jar, "/start/code",
+            [new("code", code), new("flow", await FieldAsync(codePage, "flow")), new("__RequestVerificationToken", await TokenAsync(codePage))]);
+        var person = await AccountAsync(phone);
+        // Their account, as accounts.open opens it after a first sign-in.
+        var opened = await pipeline.Host.Services.GetRequiredService<Levee.Dispatcher>().SendAsync(new Examples.Contracts.OpenAccount(person), new Examples.Composition.Person(person), Ct);
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        pipeline.Payments.Answers(HttpStatusCode.NoContent);
+
+        using var page = await GetAsync(browser, jar, "/sign-out");
+        using var deleted = await PostAsync(browser, jar, "/account/delete", [new("__RequestVerificationToken", await TokenAsync(page))]);
+        using var after = await GetAsync(browser, jar, "/start");
+
+        Assert.Equal($"Person:{person}", CallerOf(signedIn));
+        Assert.Equal((HttpStatusCode.Redirect, "/start"), (deleted.StatusCode, deleted.Headers.Location?.OriginalString));
+        Assert.Equal((HttpStatusCode.OK, ":"), (after.StatusCode, CallerOf(after)));
+        await using var owner = new NpgsqlConnection(pipeline.Owner);
+        await owner.OpenAsync(Ct);
+        await using var ended = new NpgsqlCommand("select count(*) from identity.levee_account_endings where subject = $1", owner) { Parameters = { new() { Value = person } } };
+        Assert.Equal(1L, await ended.ExecuteScalarAsync(Ct));
+    }
+
     private static Task<string> TokenAsync(HttpResponseMessage page) => FieldAsync(page, "__RequestVerificationToken");
 
     private static async Task<string> FieldAsync(HttpResponseMessage page, string name) =>

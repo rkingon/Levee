@@ -30,6 +30,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapTeams();
         modelBuilder.MapCampaigns();
         modelBuilder.MapCustomers();
+        modelBuilder.MapAgreements();
         modelBuilder.MapConnections();
         modelBuilder.MapSentMessages();
         modelBuilder.MapWebhookAccounts();
