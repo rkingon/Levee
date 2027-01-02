@@ -31,8 +31,11 @@ internal static class WebRefreshes
 
     private const string Recorded = "levee.web_refresh_recorded";
 
-    // Whose refresh it answered, sealed with the answer and never answered again: a replay is refused once that account ends.
+    // Whose refresh it answered and the partition it's bound to, sealed with the answer and never answered again: a replay is
+    // refused once either ends. One recorded before partitions could end names none.
     private const string SubjectKept = "levee_subject";
+
+    private const string PartitionKept = "levee_partition";
 
     private static readonly string[] Kept = [Parameters.AccessToken, Parameters.RefreshToken, Parameters.IdToken, Parameters.TokenType, Parameters.Scope];
 
@@ -122,6 +125,11 @@ internal static class WebRefreshes
                         context.Reject(Errors.InvalidGrant, "The account this token was issued to has ended.");
                         return;
                     }
+                    if (answer.Remove(PartitionKept, out var partition) && await services.GetRequiredService<IEndedPartitions>().EndedAsync(partition, ct))
+                    {
+                        context.Reject(Errors.InvalidGrant, "The partition this token is bound to has ended.");
+                        return;
+                    }
                     context.Transaction.SetProperty(Recorded, new RecordedAnswer(answer, recorded.Issued, recorded.Expires));
                     context.Reject(Errors.InvalidGrant, "Answered as before.");
                     return;
@@ -206,9 +214,14 @@ internal static class WebRefreshes
             {
                 var parameters = Kept.Where(p => response.GetParameter(p)?.ToString() is { Length: > 0 })
                     .ToDictionary(p => p, p => response.GetParameter(p)!.ToString()!, StringComparer.Ordinal);
-                if (IssuedGrant.Of(context.Transaction.GetHttpRequest()!.HttpContext)?.GetClaim(Claims.Subject) is { Length: > 0 } subject)
+                var issued = IssuedGrant.Of(context.Transaction.GetHttpRequest()!.HttpContext);
+                if (issued?.GetClaim(Claims.Subject) is { Length: > 0 } subject)
                 {
                     parameters[SubjectKept] = subject;
+                }
+                if (issued is not null && HeldToken.Of(issued).Partition is { } partition)
+                {
+                    parameters[PartitionKept] = partition;
                 }
                 var connection = (NpgsqlConnection)services.GetRequiredService<LeveeIdentityServerDb>().Database.GetDbConnection();
                 var transaction = (NpgsqlTransaction)session.Transaction.GetDbTransaction();

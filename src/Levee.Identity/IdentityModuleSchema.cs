@@ -47,6 +47,16 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     /// <summary>The SQLSTATE an ending refuses with, changing nothing: the store isn't the provider's, is older, or holds no such account.</summary>
     internal const string EndRefused = "55000";
 
+    /// <summary>Which refusal an ending's <see cref="EndRefused"/> is, as its HINT names it, so each is told its own fix.</summary>
+    internal static class EndHint
+    {
+        public const string StoreOlder = "store-older";
+
+        public const string Unproved = "unproved";
+
+        public const string NoAccount = "no-account";
+    }
+
     internal static string EndFunction(string schema) => $"{schema}.levee_identity_account_end(text, uuid)";
 
     public override string Install(string schema) => Staff(schema) + Approvals(schema) + Connections(schema) + Endings(schema);
@@ -81,23 +91,24 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 -- The subject's turn, which staff's match takes too: a match waiting on it finds the ending.
                 perform pg_advisory_xact_lock(hashtextextended('levee_account:' || p_subject, 0));
                 if to_regclass('{{ProofsTable}}') is null or to_regclass('{{EndingsTable}}') is null then
-                  raise exception 'The identity provider''s store is older than this release: it keeps no account''s ending' using errcode = '{{EndRefused}}';
+                  raise exception 'The identity provider''s store is older than this release: it keeps no account''s ending' using errcode = '{{EndRefused}}', hint = '{{EndHint.StoreOlder}}';
                 end if;
                 delete from {{ProofsTable}} p where p.nonce = p_proof and p.subject = p_subject
                   and p.made_at > clock_timestamp() - interval '{{(int)ProofLifetime.TotalMinutes}} minutes';
                 if not found then
-                  raise exception 'The identity provider''s proof isn''t in the store this transaction reaches' using errcode = '{{EndRefused}}';
+                  raise exception 'The identity provider''s proof isn''t in the store this transaction reaches' using errcode = '{{EndRefused}}', hint = '{{EndHint.Unproved}}';
                 end if;
                 if exists (select from {{EndingsTable}} e where e.subject = p_subject) then
                   return;
                 end if;
-                -- The addresses as codes are issued to them, and the account's own second-factor challenges.
+                -- Kept with the ending, in the forms codes and challenges are stored under, so its finisher erases them even once
+                -- the account's row is gone.
                 insert into {{EndingsTable}} (subject, ended_at, addresses)
                   select u."Id", clock_timestamp(), array_remove(array[case when u."EmailConfirmed" then lower(u."Email") end,
                     case when u."PhoneNumberConfirmed" then u."PhoneNumber" end, 'account:' || u."Id"], null)
                   from identity."AspNetUsers" u where u."Id" = p_subject;
                 if not found then
-                  raise exception 'No account is %', p_subject using errcode = '{{EndRefused}}';
+                  raise exception 'No account is %', p_subject using errcode = '{{EndRefused}}', hint = '{{EndHint.NoAccount}}';
                 end if;
                 -- Their connections ended first, as every revocation ends one before its authorization, and in the order a spend
                 -- takes its locks: the connection, then the grant.

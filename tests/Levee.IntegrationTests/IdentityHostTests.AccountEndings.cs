@@ -149,8 +149,14 @@ public sealed partial class IdentityHostTests
             insert into identity."OpenIddictAuthorizations" ("Id", "ConcurrencyToken", "CreationDate", "Status", "Subject", "Type")
               values ('late-{dee}', 'x', now(), 'valid', '{dee}', 'permanent');
             """);
+        // And a token issued with no authorization, as an access token alone is.
+        await OwnerAsync(db, $"""
+            insert into identity."OpenIddictTokens" ("Id", "ConcurrencyToken", "CreationDate", "Status", "Subject", "Type")
+              values ('late-{dee}', 'x', now(), 'valid', '{dee}', 'access_token');
+            """);
         Assert.True(await sweep.SweepAsync(Ct));
         Assert.Equal(0, await OwnerCountAsync(db, $"""select count(*) from identity."OpenIddictAuthorizations" where "Subject" = '{dee}'"""));
+        Assert.Equal(0, await OwnerCountAsync(db, $"""select count(*) from identity."OpenIddictTokens" where "Subject" = '{dee}'"""));
     }
 
     [Fact]

@@ -417,7 +417,7 @@ internal static class IdentitySetupChecks
 
     public static readonly RunTimeCheck AddressEnding = new("Security",
         "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the account {0} still holds as it ends, its finisher not done after it was run. "
-        + "Fix: run the Tool again once sign-in's sweep has finished that account's ending (select finished_at from identity.levee_account_endings where subject = '{0}' isn't null).");
+        + "Fix: run the Tool again once sign-in's sweep has finished that account's ending (select finished_at from identity.levee_account_endings where subject = '{0}' answers a time).");
 
     public static readonly RunTimeCheck ClientLed = new("Security",
         "The Tool registered the client {0}, whose id leads '{1}', which is Levee's own (an adopted client's subject), so a token "

@@ -37,7 +37,7 @@ internal sealed class AccountEndings([FromKeyedServices(IdentitySchema.Login)] N
     /// <summary>
     /// The sweep's, on <paramref name="connection"/>, its own: each ending not finished within <see cref="SignInCaller.Settle"/>
     /// (a stop after the commit, a finisher that failed) finished, and each finished that something of the account's was kept
-    /// behind (a consent or a sign-in already past its check as the finisher ran) erased again; and proofs no ending spent.
+    /// behind (a consent, a sign-in or a token already past its check as the finisher ran) erased again; and proofs no ending spent.
     /// </summary>
     public static async Task RetryAsync(NpgsqlConnection connection, DateTimeOffset now, CancellationToken ct, int page = 100)
     {
@@ -57,7 +57,10 @@ internal sealed class AccountEndings([FromKeyedServices(IdentitySchema.Login)] N
                       union select r.subject from identity.levee_consent_requests r join identity.levee_account_endings e on e.subject = r.subject
                         where e.finished_at is not null
                       union select u."Id" from identity."AspNetUsers" u join identity.levee_account_endings e on e.subject = u."Id"
-                        where e.finished_at is not null) due
+                        where e.finished_at is not null
+                      union select t."Subject" from identity."OpenIddictTokens" t join identity.levee_account_endings e on e.subject = t."Subject"
+                        where e.finished_at is not null and t."AuthorizationId" is null
+                          and not exists (select from identity."OpenIddictApplications" p where p."Id" = t."ApplicationId" and p."ClientId" = t."Subject")) due
                     where subject > $2 order by subject limit $3
                     """, connection);
                 read.Parameters.Add(new() { Value = now - SignInCaller.Settle });

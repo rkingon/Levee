@@ -74,7 +74,12 @@ internal sealed class PostgresAccountEndings(DbContext db, CurrentOperation curr
         }
         catch (PostgresException e) when (e.SqlState == IdentityModuleSchema.EndRefused)
         {
-            throw new InvalidOperationException(AccountEndingChecks.Refused.Format(subject, e.MessageText), e);
+            throw new InvalidOperationException(e.Hint switch
+            {
+                IdentityModuleSchema.EndHint.StoreOlder => AccountEndingChecks.StoreOlder.Format(e.MessageText),
+                IdentityModuleSchema.EndHint.NoAccount => AccountEndingChecks.NoAccount.Format(context.Descriptor.Name, subject),
+                _ => AccountEndingChecks.Unproved.Format(subject),
+            }, e);
         }
     }
 }
@@ -103,8 +108,12 @@ internal static class AccountEndingChecks
         "An account's ending found the identity provider's store older than this release ({0}). "
         + "Fix: run LeveeIdentitySetup.MigrateAsync(owner, ct) and LeveeIdentitySetup.Grants(\"identity\") in the Tool, then end the account again.");
 
-    public static readonly RunTimeCheck Refused = new(Area,
-        "The account {0} wasn't ended, and nothing changed: {1}. Where the store isn't the provider's, the app's data source (Postgres:Logins:app) "
-        + "and the identity login's (Postgres:Logins:identity) reach different databases or servers. "
-        + "Fix: point both logins at the one database that holds Levee's schema and the identity schema, and migrate the store there.");
+    public static readonly RunTimeCheck NoAccount = new(Area,
+        "{0} asked for the ending of {1}, which is no account of the identity provider's, so nothing was ended. "
+        + "Fix: end the account of the person whose own write it is, context.Principal.Subject.");
+
+    public static readonly RunTimeCheck Unproved = new(Area,
+        "The account {0} wasn't ended, and nothing changed: the identity provider's proof wasn't in the store the app's transaction reaches. Either the app's "
+        + "login (Postgres:Logins:app) and the identity login (Postgres:Logins:identity) reach different databases or servers, or the write held the proof past its five minutes. "
+        + "Fix: point both logins at the one database that holds Levee's schema and the identity schema; where they already do, end the account in a write that doesn't wait that long before it.");
 }
