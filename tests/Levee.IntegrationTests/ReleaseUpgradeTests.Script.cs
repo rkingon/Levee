@@ -151,7 +151,7 @@ public sealed partial class ReleaseUpgradeTests
     }
 
     [Fact]
-    public async Task The_idempotent_script_declares_what_each_table_leaves_of_an_ended_partition_and_again_run_twice()
+    public async Task The_idempotent_script_declares_what_each_table_leaves_of_an_ended_partition_and_changes_nothing_run_again()
     {
         var name = $"disposition_script_{Guid.CreateVersion7():N}";
         await postgres.ExecuteAsync($"create database {name}");
