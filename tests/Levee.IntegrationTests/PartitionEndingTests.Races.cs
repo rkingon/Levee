@@ -425,7 +425,7 @@ public sealed partial class PartitionEndingTests
     public async Task A_scoped_clients_stream_is_refused_where_the_fence_is_ungranted()
     {
         var db = await DatabaseAsync();
-        const string Revoked = "revoke execute on function levee_partition_fence(text, text) from app";
+        const string Revoked = "revoke execute on function levee_partition_fence(text, text), levee_partition_fenced(text, text) from app";
         await OwnerAsync(db.Owner, Revoked);
         using var host = Build(db);
         var dispatcher = DispatcherOf(host);

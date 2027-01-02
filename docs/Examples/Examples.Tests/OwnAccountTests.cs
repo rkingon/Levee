@@ -139,6 +139,7 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
 
     private static string Phone() => "+1555" + Random.Shared.Next(1_000_000, 9_999_999).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    // begin-snippet: own-account-test-sign-in
     /// <summary>
     /// Signed in by a texted code on the provider's pages, as the web's OpenID Connect handler drives them for the client the Tool
     /// registered: the access token, and the account the phone proved.
@@ -172,6 +173,7 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
         var issued = await tokens.Content.ReadFromJsonAsync<JsonElement>(Ct);
         return (issued.GetProperty("access_token").GetString()!, await AccountAsync(phone));
     }
+    // end-snippet
 
     private static async Task<HttpResponseMessage> PostFormAsync(HttpClient http, string path, params (string Key, string Value)[] fields)
     {
@@ -183,6 +185,7 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
         return await http.SendAsync(request, Ct);
     }
 
+    // begin-snippet: own-account-test-send
     private static async Task<(HttpStatusCode Status, JsonElement Body)> SendAsync(HttpClient http, string operation, object input, string token,
         string? origin = null)
     {
@@ -196,6 +199,7 @@ public sealed partial class OwnAccountTests(PipelineFixture pipeline)
         var text = await response.Content.ReadAsStringAsync(Ct);
         return (response.StatusCode, text.Length == 0 ? default : JsonSerializer.Deserialize<JsonElement>(text));
     }
+    // end-snippet
 
     /// <summary>
     /// A tool called over the Host's MCP route with the person's own token, initialized as a client does; a session id sent back

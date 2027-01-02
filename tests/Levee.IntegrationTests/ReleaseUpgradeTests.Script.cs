@@ -170,6 +170,30 @@ public sealed partial class ReleaseUpgradeTests
     }
 
     /// <summary>
+    /// The same declarations over an installation of the release before, its migration calling no UpgradeLeveeSchema: refused
+    /// with the fix, in the idempotent script as anywhere, the history left as it was.
+    /// </summary>
+    [Fact]
+    public async Task A_declaration_before_the_upgrade_is_refused_with_its_fix()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.35.1");
+        var owner = await InstalledAsync("disposition_early",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(owner, $"""
+            create table "__EFMigrationsHistory" ("MigrationId" character varying(150) primary key, "ProductVersion" character varying(32) not null);
+            insert into "__EFMigrationsHistory" values ('{AppInstalled}', '10.0.0');
+            """);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, Script<DispositionsDb>(o => new(o))));
+
+        Assert.Equal(PostgresErrorCodes.RaiseException, refused.SqlState);
+        Assert.Equal(PostgresChecks.DispositionBeforeUpgrade.Format("RemoveAtEnding", "script_connections", "public", ""), refused.MessageText);
+        Assert.Contains("Fix: call migrationBuilder.UpgradeLeveeSchema() before it", refused.MessageText, StringComparison.Ordinal);
+        Assert.Equal(1L, await OwnerScalarAsync(owner, "select count(*) from \"__EFMigrationsHistory\""));
+    }
+
+    /// <summary>
     /// A 0.14.0 installation holding a client under lvs_ and a key under lvk_, its app's first migration in the history: the
     /// script that drops those leads is refused whole, leaving the history as it was; the one that keeps them retired applies,
     /// and again.

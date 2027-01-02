@@ -518,8 +518,8 @@ more (a phone on the agreement they made, not their notes), each personal column
 ([Data about a person](security.md#data-about-a-person)), and it's copied there before the ending, while the account still
 answers ([An account ended by its person](security.md#an-account-ended-by-its-person)).
 
-Each refuses, as the migration runs, a table no scope holds a partition's row in, one of Levee's own, and a kept table with
-no reason. Declared again, a table's rows become what it now says. A table renamed, or dropped and made again, loses its
+Each refuses, as the migration runs, a table no scope holds a partition's row in, one of Levee's own, a kept table with
+no reason, and any declaration before `UpgradeLeveeSchema()` has brought Levee's schema to 0.37. Declared again, a table's rows become what it now says. A table renamed, or dropped and made again, loses its
 declaration, so an ending refuses its rows until it's declared again.
 
 A table's own declaration decides its rows, whatever its parent's says. An ordinary table's removal reaches none of the

@@ -16,7 +16,8 @@ bump: minor
   sign-in of its own included, which now reads whether its account ended), a stream at its next recheck, introspection, a
   code's or refresh token's redemption, a web's recorded refresh answered again, the provider's cookie and every page and
   sign-in it reaches. A client's own token is unaffected. Its finisher erases the rest (its user, authorizations, tokens,
-  consent requests, the codes and verifications sent to its addresses), taking the subject polled as the ending does, run
+  consent requests, the codes and verifications sent to its addresses, but a spent one its vendor checked, kept until the
+  sweep's hour as what refuses its reference again), taking the subject polled as the ending does, run
   again by the provider's sweep until nothing is left, and a sign-up at its address runs it first and is a new account.
 - **A token bound to a partition is held to it** as it's used, at introspection and at its stream's recheck; at the token
   endpoint it's refused without ending the consent it came from.
