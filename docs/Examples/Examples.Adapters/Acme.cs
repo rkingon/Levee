@@ -169,6 +169,14 @@ internal sealed class AcmePayApi(ProviderClient<AcmePayApi> acme)
     public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, [SendId] string sendId, CancellationToken ct) =>
         acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
     // end-snippet
+
+    [ProviderAction("cards.delete", Acts.Idempotently)]
+    public Task<Result<Unit>> DeleteCardsAsync(string owner, CancellationToken ct) =>
+        acme.SendAsync(ProviderRequest.Delete($"cards/{Uri.EscapeDataString(owner)}"), reply => reply.Status switch
+        {
+            HttpStatusCode.NoContent or HttpStatusCode.NotFound => Result<Unit>.Success(Unit.Value), // gone, whoever removed it
+            _ => reply.Unexpected(),
+        }, ct);
 }
 
 internal sealed record AcmeChargeRequest(string Customer, decimal Amount);
@@ -190,6 +198,12 @@ internal sealed class AcmePayments(AcmePayApi acme) : IPayments
         (await acme.ChargeAsync(new AcmeChargeRequest(subscription.ToString(), amount), sendId, ct)).Map(_ => Unit.Value);
 }
 // end-snippet
+
+[Adapter("acme")]
+internal sealed class AcmeSavedCards(AcmePayApi acme) : ISavedCards
+{
+    public Task<Result<Unit>> ForgetAsync(string account, CancellationToken ct) => acme.DeleteCardsAsync(account, ct);
+}
 
 [Settings("AcmePay", Adapter = typeof(AcmePayments))]
 internal sealed partial record AcmePaySettings(Uri Url, [property: Secret] string Key);

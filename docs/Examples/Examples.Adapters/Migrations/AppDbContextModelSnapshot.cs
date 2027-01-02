@@ -60,6 +60,31 @@ namespace Examples.Adapters.Migrations
                         .HasAnnotation("Levee:ScopeIsolation", "Tenant");
                 });
 
+            modelBuilder.Entity("Examples.Domain.Agreement", b =>
+                {
+                    b.Property<string>("Account")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("AgreedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Phone")
+                        .HasColumnType("text");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Account");
+
+                    b.ToTable("agreements", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.Bill", b =>
                 {
                     b.Property<Guid>("Id")

@@ -55,6 +55,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapTeams();
         modelBuilder.MapCampaigns();
         modelBuilder.MapCustomers();
+        modelBuilder.MapAgreements();
         modelBuilder.MapConnections();
         modelBuilder.MapSentMessages();
         modelBuilder.MapWebhookAccounts();
@@ -489,13 +490,14 @@ call them.
 ### Rows when a partition ends
 
 A partition ended ([A partition ended](security.md#a-partition-ended)) leaves no row of the app's behind that no migration
-spoke for: each table `levee_scope()` holds to a partition says, once, in the migration that makes it, what its rows of an
-ended partition become:
+spoke for: each table `levee_scope()` holds to a partition says, once, in a migration (the one that makes it, or one of
+its own for a table made before), what its rows of an ended partition become:
 
 <!-- snippet: partition-ending-migration -->
 ```csharp
-migrationBuilder.KeepAfterEnding("bills", "Invoices are kept seven years for the tax authority.", KeptFor.Days(2555));
-migrationBuilder.RemoveAtEnding("digests"); // every mode's and holder's rows, which the handler doesn't reach
+// What an ended account's rows become, each the owner's to declare: kept for a reason and a period, or removed.
+migrationBuilder.KeepAfterEnding("agreements", "What a person agreed to is kept seven years for the regulator.", KeptFor.Days(2555));
+migrationBuilder.RemoveAtEnding("notes"); // every mode's and holder's rows, which the handler doesn't reach
 ```
 <!-- end-snippet -->
 
@@ -507,7 +509,14 @@ migrationBuilder.RemoveAtEnding("digests"); // every mode's and holder's rows, w
   from a table so declared, only once no row of another table references it, children before their parents whatever was
   declared first; a row still referenced (another partition's, or an undeclared table's) fails the ending instead of
   cascading.
-- **Neither:** the handler removes them itself, or the ending fails, rolled back, its log naming the table.
+- **Neither:** the handler removes them itself, or the ending fails, rolled back, its log naming the table. Nothing checks
+  a table before an ending meets a row of it there, so a test ends a partition that has written to every table it uses.
+
+A kept row is kept for what its reason needs, and read after by the platform's operations alone: from the ending's commit
+every unit of work in the partition is refused, its person's included. So it holds what the reason needs of them and no
+more (a phone on the agreement they made, not their notes), each personal column marked
+([Data about a person](security.md#data-about-a-person)), and it's copied there before the ending, while the account still
+answers ([An account ended by its person](security.md#an-account-ended-by-its-person)).
 
 Each refuses, as the migration runs, a table no scope holds a partition's row in, one of Levee's own, and a kept table with
 no reason. Declared again, a table's rows become what it now says. A table renamed, or dropped and made again, loses its
@@ -515,9 +524,17 @@ declaration, so an ending refuses its rows until it's declared again.
 
 A table's own declaration decides its rows, whatever its parent's says. An ordinary table's removal reaches none of the
 tables inheriting from it: each held to a scope goes as it's declared, and one held to none (no policy of its own, so no
-declaration can speak for it) fails the ending while it holds a row of the partition. A partitioned table is removed
+declaration can speak for it) fails the ending while it holds a row of the partition, whatever its parent is declared:
+isolate it (`EnableScopeIsolation`), then declare it. A partitioned table is removed
 through its root, its partitions with it, unless one of them is held to a scope of its own: then the root's rows of the
 partition, whichever partitions hold them, fail the ending, and none goes through it.
+
+A policy of the app's own on such a table has to admit the ending's reads. The ending removes a table's rows, looks for any
+left, and looks for rows referencing them, as the platform (`levee_platform()` true) under each table's own row security,
+which Levee's isolation forces. A restrictive policy of the app's that hides a row from the platform hides it from all
+three: the row isn't removed, isn't found left, and the ending commits with it still there. A foreign key pointing into a
+table whose own forced policy hides the rows it points at goes unseen the same way. So such a policy passes the platform:
+`create policy <your_policy> on <your_table> as restrictive using ((select levee_platform()) or <your_condition>)`.
 
 A table kept for `KeptFor.Days(n)` loses an ended partition's rows once n days have passed since the ending (days of UTC, from
 the tombstone's `ended_at`): Levee's periodic job removes them (`levee_process_keys`, wherever a process works a queue), and
@@ -543,7 +560,7 @@ whose removal writes its root, can't be both. The audit's own tables stay append
 **Held:** Levee deletes only from a table its owner declared, and every table held to a scope holds none of an ended
 partition's rows but those declared kept, or the ending's write doesn't commit; a kept table's row goes only once its period
 has passed since the ending, and an append-only one's only by Levee's expiry role, refused to anyone else by its trigger.
-**You decide:** which tables keep their rows, why and for how long, and which are removed.
+**You decide:** which tables keep their rows, why, for how long and what of a person they hold, and which are removed.
 
 ### The Tool, whole
 

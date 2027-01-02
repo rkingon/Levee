@@ -24,7 +24,8 @@ organizations' turns (one a write at an organization's level holds from its pin 
 then the subject; every hold polled and never queued, so two endings holding what the other wants end in `store.contention`
 rather than wait on each other.
 
-Not built, recorded: staff deleting another person's account; restoring one; a grace period before it ends.
+Not built, each open: [staff deleting another person's account](staff-deleting-another-persons-account.md),
+[restoring one](restoring-a-deleted-account.md), [a grace period before it ends](a-grace-period-before-an-account-ends.md).
 
 **Why:** a person whose account is a tenant of one couldn't leave: `scope.last_owner` refused the last owner, and no public call
 ended a Levee.Identity account. The ending is the caller's own, derived from the evidence their token is, because a subject passed

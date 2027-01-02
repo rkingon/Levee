@@ -5287,8 +5287,8 @@ Right: the account's own write.
 
 <!-- snippet: own-account-close-contract -->
 ```csharp
-// A person's own account closed: its write ends the partition, holding it from every other write as it opens.
-[Operation("accounts.close", "account", Summary = "Closes the caller's own account.", Effects = Effects.Write,
+// A person's own account closed, by its owner: its write ends the partition, holding it from every other write as it opens.
+[Operation("accounts.close", "owner", Summary = "Closes the caller's own account.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent, EndsPartition = true)]
 public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOperation
 {
@@ -5296,3 +5296,7 @@ public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOpe
 }
 ```
 <!-- end-snippet -->
+
+A platform's write ending a partition isn't built, nor staff deleting a person's account
+([its decision](decisions/staff-deleting-another-persons-account.md)): the partition's own write ends it, and who may send it
+is the app's policy.
