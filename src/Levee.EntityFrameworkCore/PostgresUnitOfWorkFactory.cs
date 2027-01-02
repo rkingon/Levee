@@ -943,7 +943,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             return null;
         }
-        var mode = scope.ReadOnly ? (snapshot ? "read" : "shared") : scope.EndsPartition ? "exclusive" : "shared";
+        var mode = scope.ReadOnly ? (snapshot ? "read" : "shared") : scope.Ending is not null ? "exclusive" : "shared";
         var installation = $"{db.Database.GetConnectionString()}|{Schema}";
         if (Fenced.ContainsKey(installation))
         {

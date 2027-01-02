@@ -525,8 +525,6 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// </summary>
     internal string? Ending { get; init; }
 
-    internal bool EndsPartition => Ending is not null;
-
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
 
