@@ -465,6 +465,7 @@ Levee.Identity.IProviderEndings.ProveAsync(string, System.Threading.Cancellation
 Levee.Identity.IdentityModuleSchema
 Levee.Identity.IdentityModuleSchema.Name
 Levee.Identity.IdentityModuleSchema.ProofLifetime
+Levee.Identity.IdentityModuleSchema.SubjectTurnWait
 Levee.Identity.PostgresStaffConnections
 Levee.Identity.PostgresStaffConnections.EndAsync(string, System.TimeSpan?, System.Threading.CancellationToken)
 Levee.Identity.PostgresStaffConnections.EndClientAsync(string, System.Threading.CancellationToken)

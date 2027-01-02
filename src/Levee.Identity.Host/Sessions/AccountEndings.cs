@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Levee.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -82,7 +83,8 @@ internal sealed class AccountEndings([FromKeyedServices(IdentitySchema.Login)] N
 
 /// <summary>
 /// An ended account's rest erased, in one transaction on the connection it's given, in the subject's turn (a finisher or a
-/// sign-up at its address beside it waits, then finds it done): the codes and first-party verifications sent to its addresses
+/// sign-up at its address beside it waits, then finds it done; a turn held past <see cref="IdentityModuleSchema.SubjectTurnWait"/>
+/// leaves it to the sweep): the codes and first-party verifications sent to its addresses
 /// (all of them Levee's, whenever sent: erasure errs on the side of more; a vendor's spent reference is kept, since its row is
 /// what refuses that reference again, and swept past its hour), its consent requests, its authorizations and every token issued
 /// under them or to it, and its user, whose own rows (logins, claims, passkeys, registrations, provisionings) go with it. A
@@ -117,10 +119,10 @@ internal static class AccountFinisher
     public static async Task FinishAsync(NpgsqlConnection connection, string subject, CancellationToken ct)
     {
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        await using (var turn = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended('levee_account:' || $1, 0))", connection, transaction))
+        if (!await TurnAsync(connection, transaction, subject, ct))
         {
-            turn.Parameters.Add(new() { Value = subject });
-            await turn.ExecuteNonQueryAsync(ct);
+            await transaction.RollbackAsync(ct);
+            return;
         }
         await using (var ended = new NpgsqlCommand("select exists (select from identity.levee_account_endings where subject = $1)", connection, transaction))
         {
@@ -138,5 +140,24 @@ internal static class AccountFinisher
             await command.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
+    }
+
+    // Polled, never queued, as the ending takes it: a queued exclusive request would hold up every shared one behind it.
+    private static async Task<bool> TurnAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject, CancellationToken ct)
+    {
+        await using var turn = new NpgsqlCommand("select pg_try_advisory_xact_lock(hashtextextended('levee_account:' || $1, 0))", connection, transaction);
+        turn.Parameters.Add(new() { Value = subject });
+        var waited = Stopwatch.StartNew();
+        var wait = TimeSpan.FromMilliseconds(5);
+        while (await turn.ExecuteScalarAsync(ct) is not true)
+        {
+            if (waited.Elapsed >= IdentityModuleSchema.SubjectTurnWait)
+            {
+                return false;
+            }
+            await Task.Delay(wait, ct);
+            wait = TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, TimeSpan.FromMilliseconds(100).Ticks));
+        }
+        return true;
     }
 }
