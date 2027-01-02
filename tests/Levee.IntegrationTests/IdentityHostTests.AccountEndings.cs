@@ -226,13 +226,14 @@ public sealed partial class IdentityHostTests
         var proofs = app.Services.GetRequiredService<AccountEndings>();
         var runtime = new NpgsqlConnectionStringBuilder(db.Owner) { Username = "app", Password = "app" }.ConnectionString;
 
-        async Task<string?> EndAsAsync(string caller, string subject, Guid proof, bool readOnly = false, bool commit = true)
+        async Task<string?> EndAsAsync(string caller, string subject, Guid proof, bool readOnly = false, bool commit = true, string? setting = null)
         {
             await using var connection = new NpgsqlConnection(runtime);
             await connection.OpenAsync(Ct);
             await using var transaction = await connection.BeginTransactionAsync(Ct);
             await using var command = new NpgsqlCommand(
-                $"{(readOnly ? "set transaction read only; " : "")}select set_config('levee.subject', @caller, true); select levee_identity_account_end(@subject, @proof)",
+                $"{(readOnly ? "set transaction read only; " : "")}select set_config('levee.subject', @caller, true); "
+                + $"{(setting is null ? "" : $"select set_config('{setting}', 'on', true); ")}select levee_identity_account_end(@subject, @proof)",
                 connection, transaction);
             command.Parameters.AddWithValue("caller", caller);
             command.Parameters.AddWithValue("subject", subject);
@@ -254,6 +255,11 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal("42501", await EndAsAsync("someone-else", gus, await proofs.ProveAsync(gus, Ct)));
         Assert.Equal("25006", await EndAsAsync(gus, gus, await proofs.ProveAsync(gus, Ct), readOnly: true));
+        // A guest, the system, or a caller bound to a scope or a holder is never the person ending their own account.
+        foreach (var setting in new[] { "levee.guest", "levee.system", "levee.caller_scope", "levee.caller_holder" })
+        {
+            Assert.Equal("42501", await EndAsAsync(gus, gus, await proofs.ProveAsync(gus, Ct), setting: setting));
+        }
         Assert.Equal(IdentityModuleSchema.EndRefused, await EndAsAsync(gus, gus, Guid.NewGuid()));
         Assert.Equal(IdentityModuleSchema.EndRefused, await EndAsAsync(gus, gus, await proofs.ProveAsync("someone-else", Ct)));
         var stale = await proofs.ProveAsync(gus, Ct);
