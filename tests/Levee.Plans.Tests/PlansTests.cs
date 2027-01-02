@@ -557,6 +557,47 @@ public sealed class PlansTests
         Assert.Equal(1L, await count.ExecuteScalarAsync(Ct));
     }
 
+    /// <summary>
+    /// A migration's cascading foreign key into the tenant's plan, uncommitted as the ending begins: the ending waits for it, sees
+    /// it once committed, and is held by the row it would have cascaded into, which is kept.
+    /// </summary>
+    [Fact]
+    public async Task A_foreign_key_the_ending_waits_on_is_seen_once_committed_and_holds_the_ending()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var (tenant, other) = (Tenant(), Tenant());
+        var table = $"plan_refs_{Guid.NewGuid():N}";
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+        await postgres.ExecuteAsync($"""
+            create table {table} (id uuid primary key, account text not null, plan_of text not null);
+            {LeveeSchema.Isolation(table, "account")}
+            select set_config('levee.platform', 'on', true);
+            insert into {table} values (gen_random_uuid(), '{other}', '{tenant}');
+            """, Ct);
+        await using var migration = new NpgsqlConnection(postgres.Owner);
+        await migration.OpenAsync(Ct);
+        await using var adding = await migration.BeginTransactionAsync(Ct);
+        await using (var add = new NpgsqlCommand($"alter table {table} add foreign key (plan_of) references levee_tenant_plan (partition) on delete cascade", migration, adding))
+        {
+            await add.ExecuteNonQueryAsync(Ct);
+        }
+
+        var closing = Task.Run(() => Send(host, new CloseTenant(tenant), new Member("ada", tenant)), Ct);
+        await WaitingAsync(postgres, Ungranted("levee_tenant_plan", "RowExclusiveLock"));
+        await adding.CommitAsync(Ct);
+        var closed = await closing;
+
+        Assert.Equal(LeveeErrors.PartitionHeld, closed.Error?.Code);
+        Assert.StartsWith($"The partition {tenant} has rows in {table} that reference its rows in Levee's levee_tenant_plan, so nothing was ended. Fix: ", closed.Error?.Message,
+            StringComparison.Ordinal);
+        Assert.Equal(1L, await OwnerCountAsync(postgres, tenant));
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var count = new NpgsqlCommand($"select count(*) from {table}", owner);
+        Assert.Equal(1L, await count.ExecuteScalarAsync(Ct));
+    }
+
     /// <summary>Two tenants' endings at once: the second runs while the first, its plan removed, is still open, and both commit.</summary>
     [Fact]
     public async Task Two_tenants_endings_run_beside_each_other()

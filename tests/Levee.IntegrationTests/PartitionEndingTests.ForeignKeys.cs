@@ -6,8 +6,9 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// A table declared removed against a migration adding a foreign key into it, through the dispatcher as the runtime role: a key
-/// added while the ending looks for what references the table's rows waits for the ending, so no cascade reaches a row kept or
-/// another partition's; and two partitions' endings over the same tables run beside each other.
+/// added while the ending looks for what references the table's rows waits for the ending, and one the ending waits on is seen
+/// once committed, so no cascade reaches a row kept or another partition's; and two partitions' endings over the same tables
+/// run beside each other.
 /// </summary>
 public sealed partial class PartitionEndingTests
 {
@@ -60,6 +61,33 @@ public sealed partial class PartitionEndingTests
         Assert.Equal("acme:a1,globex:a1,globex:b1", await ScalarAsync(db,
             "select string_agg(account || ':' || right(linked::text, 2), ',' order by account, linked) from ending_links"));
         Assert.Equal("globex", await ScalarAsync(db, "select string_agg(account, ',') from ending_linked"));
+    }
+
+    [Fact]
+    public async Task A_foreign_key_the_ending_waits_on_is_seen_once_committed_and_holds_the_ending()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, LinkedTables);
+        using var host = Build(db);
+        await using var migration = new NpgsqlConnection(db.Owner);
+        await migration.OpenAsync(Ct);
+        await using var adding = await migration.BeginTransactionAsync(Ct);
+        await using (var add = new NpgsqlCommand("alter table ending_links add foreign key (linked) references ending_linked (id) on delete cascade", migration, adding))
+        {
+            await add.ExecuteNonQueryAsync(Ct);
+        }
+
+        var closing = Task.Run(() => DispatcherOf(host).SendAsync(new CloseAccount(Acme), new Person("ada"), Ct), Ct);
+        await ActivityAsync(db, "The ending", Ungranted("ending_linked", "RowExclusiveLock"));
+        await adding.CommitAsync(Ct);
+        var closed = await closing;
+
+        Assert.Equal(LeveeErrors.Internal, closed.Error?.Code);
+        Assert.Contains(Logged.Entries, e => e.Exception?.Message == PostgresChecks.PartitionLeftBehind.Format("ending.close", Acme,
+            "ending_linked (declared removed, and rows of another table, or of another partition, still reference its rows)"));
+        Assert.Equal("acme:a1,globex:a1,globex:b1", await ScalarAsync(db,
+            "select string_agg(account || ':' || right(linked::text, 2), ',' order by account, linked) from ending_links"));
+        Assert.Equal("acme,globex", await ScalarAsync(db, "select string_agg(account, ',' order by account) from ending_linked"));
     }
 
     [Fact]
