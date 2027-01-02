@@ -496,6 +496,8 @@ internal sealed class LedgerNode(IOAuthGrantLedger ledger, IOAuthGrantSeal seal)
 
         public Task SweepProcessKeysAsync(string jobs, CancellationToken ct) => throw new NotSupportedException();
 
+        public Task ExpireKeptAsync(CancellationToken ct) => throw new NotSupportedException();
+
         public Task CommitAsync(CancellationToken ct) => Task.CompletedTask;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

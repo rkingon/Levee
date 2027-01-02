@@ -1211,7 +1211,8 @@ internal sealed class CloseAccountHandler(IMemberships memberships) : IOperation
   own part of the ending. The write's audit is the record of who ended it.
 - **The app's, as its migrations say.** Each table held to a scope is looked in, every subscope's and holder's rows:
   what the handler removed is gone, a table declared `RemoveAtEnding` is emptied by Levee after the handler's last save,
-  and one declared `KeepAfterEnding` keeps its rows, with the reason and period it was declared with
+  and one declared `KeepAfterEnding` keeps its rows, with the reason and period it was declared with, until that period has
+  passed since the ending, when Levee's sweep removes them
   ([Rows when a partition ends](postgres.md#rows-when-a-partition-ends)). A row left in any other fails the write, rolled
   back: the log names the tables and the fix, the caller is answered `internal`.
 - **Its key never comes back.** The partition's tombstone (`levee_partition_ended`) holds every unit of work from then on:

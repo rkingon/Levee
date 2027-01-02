@@ -1297,6 +1297,12 @@ Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee sc
 Work in … can't be held to its partition: …'s Levee schema ends partitions, and the runtime role isn't granted what holds a partition's work from its ending (an earlier release's grants rerun since), so it's refused rather than run unheld. Fix: as the schema's owner, run this release's grants for the runtime role (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### Partition kept uncleared
+
+```text wrap
+The rows of ended partitions kept in … past the period it's kept for weren't removed: …. Fix: where rows of another table reference them, that table's rows of the partition go first (declare it RemoveAtEnding, or KeepAfterEnding for no longer); where a table can't be swept (partitioned, inheriting, isolated by more than one column), declare it KeptFor.Ever and remove its rows yourself; otherwise what the database answered. Every sweep tries it again.
+```
+
 ### Partition left behind
 
 ```text wrap

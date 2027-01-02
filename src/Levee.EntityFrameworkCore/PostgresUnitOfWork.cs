@@ -310,6 +310,24 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
             $"select {Schema}.levee_idempotency_sweep_processes({{0}}::regclass)", jobs), ct);
 
+    /// <summary>Where the installation has no sweep of kept rows (not yet upgraded), nothing; a table it couldn't clear is a warning.</summary>
+    public async Task ExpireKeptAsync(CancellationToken ct)
+    {
+        var sweep = LeveeSchema.KeptSweepFunction(Schema);
+        if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select to_regprocedure('{sweep}') is not null as \"Value\"")).SingleAsync(ct))
+        {
+            return;
+        }
+        var uncleared = await db.Database.SqlQuery<LeftRow>(FormattableStringFactory.Create(
+            $"select o_table as \"Table\", o_problem as \"Problem\" from {sweep}")).ToListAsync(ct);
+        var log = logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        foreach (var table in uncleared)
+        {
+            LogKeptUncleared(log, PostgresChecks.PartitionKeptUncleared.Format(table.Table, table.Problem));
+        }
+    }
+
     private AuditEntry? _audit;
 
     public void Audit(AuditEntry entry) => _audit = entry ?? throw new ArgumentNullException(nameof(entry));
@@ -480,6 +498,9 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
             return (TransactionOutcome.Unknown, other);
         }
     }
+
+    [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning, Message = "{Uncleared}")]
+    private static partial void LogKeptUncleared(Microsoft.Extensions.Logging.ILogger logger, string uncleared);
 
     [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
         Message = "What a committed write wakes couldn't be told of it; the write stands")]
