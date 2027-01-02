@@ -1,6 +1,6 @@
 ---
 status: open
-release: next
+release: 0.37.0
 from: the maintainer
 ---
 
