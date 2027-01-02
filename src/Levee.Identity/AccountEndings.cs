@@ -23,6 +23,86 @@ internal interface IProviderEndings
     /// codes and verifications sent before it ended), once; nothing where it isn't ended. Safe to run again, and beside the sweep.
     /// </summary>
     Task FinishAsync(string subject, CancellationToken ct);
+
+    /// <summary>
+    /// What the provider's login lacks of what an ending's proof, its finisher and its sweep need, said as privileges on tables;
+    /// null where it lacks nothing. Asked before anything is ended, so an ending that couldn't be finished changes nothing.
+    /// </summary>
+    Task<string?> MissingAsync(CancellationToken ct);
+}
+
+/// <summary>
+/// The calling person's account ended in their own write (<see cref="ICallerAccount"/>): the caller judged a person ending their own,
+/// then their memberships ended (core's, judged as the write commits), then the account (<see cref="PostgresAccountEndings"/>), and
+/// once the write has committed the rest erased (<see cref="IProviderEndings.FinishAsync"/>; the sweep where that fails or never runs).
+/// Whatever fails refuses the operation, so a handler that catches it commits nothing of it, a partition it ended first included.
+/// </summary>
+internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation current, LeveeOptions options, PostgresAccountEndings endings,
+    IUnitOfWorkFactory factory, IServiceProvider services) : ICallerAccount
+{
+    public async Task EndAsync(CancellationToken ct)
+    {
+        var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
+            ? running
+            : throw new InvalidOperationException(AccountChecks.OutsideHandler.Format());
+        try
+        {
+            if (!context.DeclaresWrite)
+            {
+                throw new InvalidOperationException(AccountChecks.NotWrite.Format(context.Descriptor.Name));
+            }
+            if (NotThePerson(context) is { } who)
+            {
+                throw new OperationRefusedException(Error.Forbidden(LeveeErrors.AccountPersonOnly,
+                    $"An account is ended by its own person, signed in with their own token and sending the write themselves; {context.Descriptor.Name} was sent {who}, so nothing was ended."));
+            }
+            if (services.GetService<IProviderEndings>() is not { } provider)
+            {
+                throw new InvalidOperationException(AccountEndingChecks.NoProvider.Format(context.Descriptor.Name));
+            }
+            if (!await SubjectEndings.InstalledAsync(db, ct))
+            {
+                throw new InvalidOperationException(PostgresChecks.AccountEndNotInstalled.Format(context.Descriptor.Name, db.LeveeSchemaName()));
+            }
+            if (await provider.MissingAsync(ct) is { } missing)
+            {
+                throw new InvalidOperationException(AccountEndingChecks.ProviderUngranted.Format(context.Descriptor.Name, missing));
+            }
+            var subject = context.Principal.Subject;
+            // Core's first: it takes each partition's and parent's turn before the subject's lock, the order every way a membership is
+            // made takes them in; the identity provider's ending takes the subject's lock again, already held.
+            await SubjectEndings.EndAsync(db, options.Roles.Top, ct);
+            await endings.EndAsync(subject, ct);
+            context.EndsAccount = true;
+            SubjectEndings.AfterCommit(db, token => provider.FinishAsync(subject, token));
+        }
+        catch (Exception e)
+        {
+            context.Refuse(e is OperationRefusedException refused ? refused.Refusal
+                : factory.Classify(e) ?? Error.Internal(System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString()));
+            throw;
+        }
+    }
+
+    /// <summary>How the call was sent, where it isn't by the person themselves with their own token; null where it is.</summary>
+    private static string? NotThePerson(OperationContext context)
+    {
+        var principal = context.Principal;
+        return context switch
+        {
+            { PartOf: not null } => "from inside another operation",
+            { Job: not null } => "as a job's or a process's run",
+            _ when Dispatcher.Restored(principal) || Dispatcher.ConfinedTo(principal) is not null => "as a job's or a process's run",
+            { Scope.Platform: true } => "across every scope (Platform = true)",
+            _ when principal is JobPrincipal or SystemPrincipal or AnonymousPrincipal => $"as {principal.GetType().Name}, no person",
+            _ when principal is IDelegatePrincipal or IParentDelegatePrincipal or IStaffDelegatePrincipal => "by a third-party client acting for them",
+            _ when principal is IGuestPrincipal => "by a guest",
+            _ when principal is IScopedPrincipal or IParentScopedPrincipal or IAccessLimitedPrincipal => "with a key or a client's credential",
+            _ when Dispatcher.KindOf(principal) != SubjectKind.User => "by the platform's staff",
+            _ when context.Proven is not { } proven || proven != principal.Subject => "without the person's own token, validated by Levee's sign-in for this very request",
+            _ => null,
+        };
+    }
 }
 
 /// <summary>
@@ -111,6 +191,10 @@ internal static class AccountEndingChecks
     public static readonly RunTimeCheck NoAccount = new(Area,
         "{0} asked for the ending of {1}, which is no account of the identity provider's, so nothing was ended. "
         + "Fix: end the account of the person whose own write it is, context.Principal.Subject.");
+
+    public static readonly RunTimeCheck ProviderUngranted = new(Area,
+        "{0} ends its caller's account, and the identity login lacks {1}, which the ending's proof, its finisher or its sweep needs, so nothing was ended. "
+        + "Fix: as the owner, run LeveeIdentitySetup.Grants(\"identity\") (the Tool's grants) after sign-in's store is migrated.");
 
     public static readonly RunTimeCheck Unproved = new(Area,
         "The account {0} wasn't ended, and nothing changed: the identity provider's proof wasn't in the store the app's transaction reaches. Either the app's "

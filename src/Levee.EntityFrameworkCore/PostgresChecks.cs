@@ -210,6 +210,12 @@ internal static class PostgresChecks
         + "migrationBuilder.RemoveAtEnding(\"<your_table>\") where Levee removes them, or migrationBuilder.KeepAfterEnding(\"<your_table>\", \"<why they're kept>\", KeptFor.Days(<days>)) "
         + "where they're kept (KeptFor.Ever for no end). A table declared removed whose rows another still references keeps them: declare or remove that one too.");
 
+    public static readonly RunTimeCheck AccountEndNotInstalled = new(Area,
+        "{0} ends its caller's account, and {1}'s Levee schema can't end a subject's memberships (an installation from before 0.37.0), or the runtime role "
+        + "isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade "
+        + "(migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants "
+        + "(LeveeSchema.Grants, dotnet levee db grants).");
+
     public static readonly RunTimeCheck ParentEndNotInstalled = new(Area,
         "{0} asked IMemberships to end the parent {1}, and {2}'s Levee schema can't end one (an installation from before 0.20.0), or the runtime role "
         + "isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade "

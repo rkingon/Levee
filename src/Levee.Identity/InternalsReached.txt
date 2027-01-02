@@ -2,12 +2,19 @@
 # Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
 
 [Levee]
+Levee.AccountChecks
+Levee.AccountChecks.NotWrite
+Levee.AccountChecks.OutsideHandler
 Levee.Addresses
 Levee.Addresses.Canonical(string)
 Levee.AmbientOperation
 Levee.AmbientOperation.Current
 Levee.CurrentOperation
 Levee.CurrentOperation.Context
+Levee.Dispatcher.ConfinedTo(Levee.Principal)
+Levee.Dispatcher.KindOf(Levee.Principal)
+Levee.Dispatcher.Restored(Levee.Principal)
+Levee.Error.Internal(string, bool)
 Levee.IAmbientTransaction
 Levee.IAmbientTransaction.Current
 Levee.IStaffApprovals
@@ -21,12 +28,21 @@ Levee.IStaffStore.AdmitsAsync(System.Collections.Generic.IReadOnlyList<string>, 
 Levee.IStaffStore.HoldAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
+Levee.IUnitOfWorkFactory
+Levee.IUnitOfWorkFactory.Classify(System.Exception, Levee.ScopeLevel)
 Levee.LeveeModule.LeveeModule()
 Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
 Levee.LeveeModuleOptions.LeveeModuleOptions(string)
 Levee.LeveeOptions.Module<T>()
+Levee.LeveeOptions.Roles
+Levee.MembershipRoles.Top
 Levee.OperationContext.DeclaresWrite
+Levee.OperationContext.EndsAccount
+Levee.OperationContext.Job
+Levee.OperationContext.PartOf
+Levee.OperationContext.Proven
 Levee.OperationContext.ReadsBeyondEveryPartition()
+Levee.OperationContext.Refuse(Levee.Error)
 Levee.OperationContext.SentBy
 Levee.OperationDescriptor.Cached
 Levee.RunTimeCheck
@@ -64,3 +80,10 @@ Levee.EntityFrameworkCore.ModuleSchema.Install(string)
 Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
 Levee.EntityFrameworkCore.OperationRefusedException
 Levee.EntityFrameworkCore.OperationRefusedException.OperationRefusedException(Levee.Error)
+Levee.EntityFrameworkCore.OperationRefusedException.Refusal
+Levee.EntityFrameworkCore.PostgresChecks
+Levee.EntityFrameworkCore.PostgresChecks.AccountEndNotInstalled
+Levee.EntityFrameworkCore.SubjectEndings
+Levee.EntityFrameworkCore.SubjectEndings.AfterCommit(Microsoft.EntityFrameworkCore.DbContext, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task>)
+Levee.EntityFrameworkCore.SubjectEndings.EndAsync(Microsoft.EntityFrameworkCore.DbContext, string, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.SubjectEndings.InstalledAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)

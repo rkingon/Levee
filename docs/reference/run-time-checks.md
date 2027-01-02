@@ -1111,6 +1111,12 @@ IFlags was asked whether … is on, and nothing answers it: the app neither regi
 
 ## Postgres
 
+### Account end not installed
+
+```text wrap
+… ends its caller's account, and …'s Levee schema can't end a subject's memberships (an installation from before 0.37.0), or the runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Across scopes not owner
 
 ```text wrap
@@ -1650,6 +1656,12 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 ### Ending sends
 
 ```text wrap
+… ended its caller's account, which holds their memberships and their subject until it commits, and it sends …, a write, which could wait on them. Fix: do what … does in …'s own handler, before the account is ended; anything after it is sent by someone else once … has committed.
+```
+
+### Ending sends
+
+```text wrap
 … ends its partition, which holds the partition from every other write until it commits, and it sends …, a write, which would wait on it. Fix: do what … does to the partition in …'s own handler, which shares its transaction; send … from the caller once … has committed where it's another partition's.
 ```
 
@@ -1830,6 +1842,12 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 ### Not write
 
 ```text wrap
+… asked ICallerAccount to end its caller's account without declaring a write, and the ending commits with the write it's part of. Fix: declare it [Operation("…", "<your-access>", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)].
+```
+
+### Not write
+
+```text wrap
 … asked for an account's ending without declaring a write, and an ending commits with the write it's part of. Fix: end the account from the person's own write (Effects = Effects.Write).
 ```
 
@@ -1837,6 +1855,12 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 
 ```text wrap
 An account's ending needs module …'s schema at version … in …, which hasn't been installed there. Fix: run the Tool's migrations as the owner (ModuleSchemas installs the module's schema), then LeveeSchema.Grants(<YourAppRole>).
+```
+
+### Outside handler
+
+```text wrap
+ICallerAccount was asked to end an account outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: end the account in the handler of the person's own write, awaited before it returns.
 ```
 
 ### Outside handler
@@ -1945,6 +1969,12 @@ IStaff was asked to … outside an operation's handler (an access policy, an adm
 
 ```text wrap
 A password was set, and the Host's sign-in declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())), or sign people in the ways it declares (a passkey, a code).
+```
+
+### Provider ungranted
+
+```text wrap
+… ends its caller's account, and the identity login lacks …, which the ending's proof, its finisher or its sweep needs, so nothing was ended. Fix: as the owner, run LeveeIdentitySetup.Grants("identity") (the Tool's grants) after sign-in's store is migrated.
 ```
 
 ### Scheme added as it runs
@@ -2071,6 +2101,12 @@ ITenantRoles was asked to … outside an operation's handler (an access policy, 
 
 ```text wrap
 The account … wasn't ended, and nothing changed: the identity provider's proof wasn't in the store the app's transaction reaches. Either the app's login (Postgres:Logins:app) and the identity login (Postgres:Logins:identity) reach different databases or servers, or the write held the proof past its five minutes. Fix: point both logins at the one database that holds Levee's schema and the identity schema; where they already do, end the account in a write that doesn't wait that long before it.
+```
+
+### Unserved
+
+```text wrap
+… asked ICallerAccount to end its caller's account in a process that signs no one in: the account is the identity provider's, ended where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that serves sign-in, referencing Levee.Identity.Host, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>)).
 ```
 
 ### Unserved

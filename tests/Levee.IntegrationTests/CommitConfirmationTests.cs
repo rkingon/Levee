@@ -29,6 +29,26 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
         public void Committed(AuditEntry entry) => Interlocked.Increment(ref Count);
     }
 
+    private readonly AfterCommitProbe _after = new();
+
+    /// <summary>A step left to run after each write's commit (as an account's finisher is): counted where it runs.</summary>
+    private sealed class AfterCommitProbe : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public int Ran;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            SubjectEndings.AfterCommit(eventData.Context!, _ =>
+            {
+                Interlocked.Increment(ref Ran);
+                return Task.CompletedTask;
+            });
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose() => _traced.Dispose();
@@ -51,6 +71,8 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
         var tenant = $"t{Guid.NewGuid():N}";
         var ada = new Member($"ada@{tenant}", tenant);
         var note = new CreateNote(Guid.CreateVersion7(), tenant, "durable, unanswered");
+        Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "answered"), ada, Ct)).IsSuccess);
+        var afterAnswered = _after.Ran;
         using var root = Traced.Root();
 
         var sending = dispatcher.SendAsync(note, ada, "create-once", Ct);
@@ -67,7 +89,10 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where id = $1", note.Id));
         var span = Assert.Single(_traced.InTrace(root.TraceId));
         Assert.Equal(("unknown", true), (Tag(span, "levee.transaction.outcome"), Tag(span, "levee.handler.ran")));
-        Assert.Equal(1, _told.Count);
+        Assert.Equal(2, _told.Count);
+        // What's left to run after a commit runs once it's confirmed, never where its answer was lost.
+        Assert.True(afterAnswered > 0);
+        Assert.Equal(afterAnswered, _after.Ran);
 
         // The caller retries as transient tells it to, under the same key: the first result, and nothing written again.
         var retried = await dispatcher.SendAsync(note, ada, "create-once", Ct);
@@ -76,7 +101,7 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where id = $1", note.Id));
         var again = _traced.InTrace(root.TraceId).Single(s => s != span);
         Assert.Equal(("kept", false), (Tag(again, "levee.idempotency.claim"), Tag(again, "levee.handler.ran")));
-        Assert.Equal(1, _told.Count);
+        Assert.Equal(2, _told.Count);
     }
 
     private static object? Tag(Activity span, string name) => span.GetTagItem(name);
@@ -86,7 +111,7 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
-        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()).AddInterceptors(_after));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         // Oxbow's tables are in the database, and the isolation check leaves alone only what an installed package owns.

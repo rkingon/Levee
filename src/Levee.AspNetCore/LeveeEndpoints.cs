@@ -95,7 +95,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             listed => Results.Text(PublishedCatalog.Of(listed, dispatcher.Catalog.Refusals).ToJsonString(LeveeJson.Options), "application/json"))).WithMetadata(route);
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
-            var identified = await Identify(http);
+            var identified = await IdentifySelectedAsync(http, principal);
             if (identified.Caller is not { } caller)
             {
                 return Fail(identified.Failure!, http, options);
@@ -121,7 +121,8 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return Fail(unsigned, http, options);
             }
-            var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, IdempotencyKey(http), Arrival(http), http.RequestAborted);
+            var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, IdempotencyKey(http),
+                Arrival(http) with { Person = ProvenPerson(http, identified.Selection, caller) }, http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
         }).WithMetadata(operations);
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
@@ -432,6 +433,15 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// and the page and element a web says it came from, and what it says sent it, kept only when well-formed and never trusted:
     /// the client asserts them.
     /// </summary>
+    /// <summary>
+    /// The subject of the person's own token Levee validated, where <paramref name="caller"/> was mapped from exactly that and the
+    /// request says nothing sent it for them (an assistant's <see cref="ReportedOrigin.Header"/>, whatever its value): the evidence
+    /// an account's ending asks of the send it's handed to, never kept past it.
+    /// </summary>
+    internal static string? ProvenPerson(HttpContext http, EvidenceSelection? selection, Principal caller) =>
+        selection is { Outcome: SelectionOutcome.Proven, Capture.Credential: { Kind: Caller.Person, Subject: var person } } && person == caller.Subject
+            && !http.Request.Headers.ContainsKey(ReportedOrigin.Header) ? person : null;
+
     internal static HttpArrival Arrival(HttpContext http) =>
         new((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "", http.Request.Method)
         {

@@ -259,6 +259,21 @@ public static class LeveeErrors
     public const string PartitionEnded = "scope.ended";
 
     /// <summary>
+    /// An account's ending (<c>ICallerAccount.EndAsync</c>) asked for by a caller that isn't a person ending their own, signed in
+    /// with their own token and sending the write themselves: a third-party client acting for them, staff, a guest, a key or a
+    /// server's client, a job or a process run for them, or a write sent from inside another. Nothing was changed.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string AccountPersonOnly = "account.person_only";
+
+    /// <summary>
+    /// A membership asked for a subject whose account was ended (<c>ICallerAccount.EndAsync</c>): a grant, an acceptance, a
+    /// founding or the Tool's, whichever waited on the ending. Nothing was changed; the subject never comes back.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string AccountEnded = "account.ended";
+
+    /// <summary>
     /// An acceptance (<c>Joins = Join.Invited</c>) no pending invitation to the person's verified addresses matches (none,
     /// expired, revoked, declined, accepted): nothing was read.
     /// </summary>
@@ -710,7 +725,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, PartitionHeld, PartitionEnded, Uninvited, InvitationAnotherAddress, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, PartitionHeld, PartitionEnded, AccountPersonOnly, AccountEnded, Uninvited, InvitationAnotherAddress, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged, CredentialExpired,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentDiscontinued, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundFilterBusy, InboundAttemptsSpent,

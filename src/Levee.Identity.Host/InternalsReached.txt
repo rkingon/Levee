@@ -461,7 +461,9 @@ Levee.Identity.HeldConnection.Resource
 Levee.Identity.HeldConnection.SignedIn
 Levee.Identity.IProviderEndings
 Levee.Identity.IProviderEndings.FinishAsync(string, System.Threading.CancellationToken)
+Levee.Identity.IProviderEndings.MissingAsync(System.Threading.CancellationToken)
 Levee.Identity.IProviderEndings.ProveAsync(string, System.Threading.CancellationToken)
+Levee.Identity.IdentityCallerAccount
 Levee.Identity.IdentityModuleSchema
 Levee.Identity.IdentityModuleSchema.Name
 Levee.Identity.IdentityModuleSchema.ProofLifetime

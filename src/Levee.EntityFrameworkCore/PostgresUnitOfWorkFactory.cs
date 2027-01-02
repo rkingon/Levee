@@ -829,6 +829,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                             + "holds it yet. Fix: grant someone the top role first, in this write or before it."),
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
                         LeveeSchema.PartitionEndedState => Error.Forbidden(LeveeErrors.PartitionEnded, "The partition was ended: nothing in it is read or written."),
+                        LeveeSchema.AccountEndedState => Error.Conflict(LeveeErrors.AccountEnded, "The subject's account was ended: no membership is made for it again."),
                         LeveeSchema.RoleUnknownState => Error.Validation(LeveeErrors.RoleUnknown, "A role a tenant defined isn't one defined where it was asked for: "
                             + "not homed at the partition or at its parent (or, at a parent, not the parent's), or since removed. Fix: name a role ITenantRoles.ListAsync lists there; "
                             + "an invitation naming one is refreshed with roles that are, or revoked."),

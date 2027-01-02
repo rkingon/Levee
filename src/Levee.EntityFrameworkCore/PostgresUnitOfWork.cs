@@ -106,6 +106,14 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// <summary>The partition its write ended (<c>IMemberships.EndAsync</c>), finished last before it commits; null where it ended none.</summary>
     internal string? EndedPartition { get; set; }
 
+    private readonly List<Func<CancellationToken, Task>> _afterCommit = [];
+
+    /// <summary>
+    /// <paramref name="step"/> run once the server confirms this unit's COMMIT, never where it rolled back or its answer was lost:
+    /// work that may be left to a sweep (an account's finisher), so its failure is logged and changes nothing of the answer.
+    /// </summary>
+    internal void AfterCommit(Func<CancellationToken, Task> step) => _afterCommit.Add(step);
+
     public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
 
     public void NameRead(IOperation operation) => Aggregates.NameRead(db, operation);
@@ -419,6 +427,20 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
+        if (answer.Outcome == TransactionOutcome.Committed)
+        {
+            foreach (var step in _afterCommit)
+            {
+                try
+                {
+                    await step(CancellationToken.None);
+                }
+                catch (Exception e)
+                {
+                    LogAfterCommitFailed(logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, e);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -480,6 +502,10 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
             return (TransactionOutcome.Unknown, other);
         }
     }
+
+    [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
+        Message = "What a committed write left to run after it failed; the write stands, and its sweep finishes it")]
+    private static partial void LogAfterCommitFailed(Microsoft.Extensions.Logging.ILogger logger, Exception exception);
 
     [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
         Message = "What a committed write wakes couldn't be told of it; the write stands")]

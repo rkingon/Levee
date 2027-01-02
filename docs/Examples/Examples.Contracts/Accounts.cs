@@ -22,3 +22,13 @@ public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOpe
     string IScopedOperation.ScopeKey => Account;
 }
 // end-snippet
+
+// begin-snippet: own-account-delete-contract
+// A person deleting their account, and the tenant of one that's theirs with it, in one write: it holds the tenant as it opens.
+[Operation("accounts.delete", "account", Summary = "Deletes the caller's account and the tenant that's theirs.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record DeleteAccount(string Account) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+// end-snippet
