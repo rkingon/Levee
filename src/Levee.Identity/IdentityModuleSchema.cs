@@ -44,12 +44,6 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     /// <summary>How long a proof the provider wrote is good for: it's made for the one ending that spends it at once.</summary>
     internal static readonly TimeSpan ProofLifetime = TimeSpan.FromMinutes(5);
 
-    /// <summary>
-    /// How long an ending or its finisher polls for the subject's turn (<c>levee_account:</c>) before giving up: each takes it
-    /// exclusively and never queues for it, so a shared taker beside a holder is never held up behind one waiting.
-    /// </summary>
-    internal static readonly TimeSpan SubjectTurnWait = TimeSpan.FromSeconds(10);
-
     /// <summary>The SQLSTATE an ending refuses with, changing nothing: the store isn't the provider's, is older, or holds no such account.</summary>
     internal const string EndRefused = "55000";
 
@@ -84,8 +78,6 @@ internal sealed class IdentityModuleSchema : ModuleSchema
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_until timestamptz;
-              declare v_wait double precision := 0.005;
               begin
                 if coalesce(p_subject, '') = '' or coalesce(current_setting('levee.subject', true), '') is distinct from p_subject
                    or {{schema}}.levee_platform() or coalesce(current_setting('levee.system', true), '') = 'on'
@@ -97,14 +89,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                   raise exception 'An account is ended in a write' using errcode = '25006';
                 end if;
                 -- The subject's turn, polled and never queued (staff's match waiting on it finds the ending).
-                v_until := clock_timestamp() + interval '{{(int)SubjectTurnWait.TotalSeconds}} seconds';
-                while not pg_try_advisory_xact_lock(hashtextextended('levee_account:' || p_subject, 0)) loop
-                  if clock_timestamp() >= v_until then
-                    raise exception 'The account %''s turn was held past its ending''s wait', p_subject using errcode = '55P03';
-                  end if;
-                  perform pg_sleep(v_wait);
-                  v_wait := least(v_wait * 2, 0.1);
-                end loop;
+                perform {{schema}}.levee_lock_polled('levee_account:' || p_subject, false);
                 if to_regclass('{{ProofsTable}}') is null or to_regclass('{{EndingsTable}}') is null then
                   raise exception 'The identity provider''s store is older than this release: it keeps no account''s ending' using errcode = '{{EndRefused}}', hint = '{{EndHint.StoreOlder}}';
                 end if;

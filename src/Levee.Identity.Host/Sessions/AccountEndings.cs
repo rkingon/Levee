@@ -106,7 +106,7 @@ internal sealed class AccountEndings([FromKeyedServices(IdentitySchema.Login)] N
 
 /// <summary>
 /// An ended account's rest erased, in one transaction on the connection it's given, in the subject's turn (a finisher or a
-/// sign-up at its address beside it waits, then finds it done; a turn held past <see cref="IdentityModuleSchema.SubjectTurnWait"/>
+/// sign-up at its address beside it waits, then finds it done; a turn held past <see cref="LeveeSchema.AccountEndingWait"/> seconds
 /// leaves it to the sweep): the codes and first-party verifications sent to its addresses
 /// (all of them Levee's, whenever sent: erasure errs on the side of more; a vendor's spent reference is kept, since its row is
 /// what refuses that reference again, and swept past its hour), its consent requests, its authorizations and every token issued
@@ -174,7 +174,7 @@ internal static class AccountFinisher
         var wait = TimeSpan.FromMilliseconds(5);
         while (await turn.ExecuteScalarAsync(ct) is not true)
         {
-            if (waited.Elapsed >= IdentityModuleSchema.SubjectTurnWait)
+            if (waited.Elapsed >= TimeSpan.FromSeconds(LeveeSchema.AccountEndingWait))
             {
                 return false;
             }
