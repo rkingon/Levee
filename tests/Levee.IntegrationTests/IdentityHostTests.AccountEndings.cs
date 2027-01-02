@@ -305,4 +305,177 @@ public sealed partial class IdentityHostTests
         Assert.Equal(0L, await count.ExecuteScalarAsync(Ct));
         Assert.Equal(HttpStatusCode.OK, await WhoStatusAsync(browser, tokens));
     }
+
+    /// <summary>
+    /// As the runtime role: staff's match and a call spending under a domain's grant each come wholly before an ending or wholly
+    /// after it, in either order. A match waiting on an ending binds and links nothing; one the ending waits on is undone by it;
+    /// a spend the ending waits on commits first; one waiting on the ending finds no standing.
+    /// </summary>
+    [Fact]
+    public async Task Staffs_match_and_a_spend_under_a_domains_grant_come_wholly_before_an_ending_or_after_it()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, staff: true);
+        var proofs = app.Services.GetRequiredService<AccountEndings>();
+        var staff = app.Services.GetRequiredService<StaffUnit>();
+        var runtime = new NpgsqlConnectionStringBuilder(db.Owner) { Username = "app", Password = "app" }.ConnectionString;
+        var domain = $"d{Guid.NewGuid():N}.example.test";
+        await StaffGrantAsync(app, "staff.grant_domain", new { domain });
+
+        async Task<(string Subject, string Address, Guid Grant)> StaffAsync(string name, int n)
+        {
+            var address = $"{name}@{domain}";
+            var subject = await UserAsync(app, address, $"Correct-horse-9{n}");
+            await ConfirmedAsync(app, subject, address);
+            return (subject, address.ToUpperInvariant(), (await StaffGrantAsync(app, address)).Id);
+        }
+
+        async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> OpenAsync()
+        {
+            var connection = new NpgsqlConnection(runtime);
+            await connection.OpenAsync(Ct);
+            return (connection, await connection.BeginTransactionAsync(Ct));
+        }
+
+        async Task<object?> LastAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql, params object[] values)
+        {
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
+            foreach (var value in values)
+            {
+                command.Parameters.Add(new() { Value = value });
+            }
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            await reader.ReadAsync(Ct);
+            return reader.IsDBNull(reader.FieldCount - 1) ? null : reader.GetValue(reader.FieldCount - 1);
+        }
+
+        async Task EndAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject, Guid proof) =>
+            await LastAsync(connection, transaction, "select set_config('levee.subject', $1, true), levee_identity_account_end($1, $2)", subject, proof);
+
+        Task<object?> MatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject, string address) =>
+            LastAsync(connection, transaction, "select set_config('levee.platform', 'on', true), set_config('levee.system', 'on', true), "
+                + "set_config('levee.subject', $1, true), levee_staff_match($2, $3)", StaffText.Matcher, subject, new[] { address });
+
+        async Task<bool> SpendAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject) =>
+            (bool)(await LastAsync(connection, transaction, "select set_config('levee.subject', $1, true), "
+                + "levee_staff_approval_spend($1, null::text, null::text, null::uuid, 'ops.forget', 'platform', 'h', '{}'::jsonb)", subject))!;
+
+        async Task ApprovedAsync(string subject) => await OwnerAsync(db, $$"""
+            insert into levee_staff_approval (id, subject, operation, scope, hash, input, approved_at)
+              values ('{{Guid.CreateVersion7()}}', '{{subject}}', 'ops.forget', 'platform', 'h', '{}', now())
+            """);
+
+        Task<long> LinksAsync(string subject) => OwnerCountAsync(db, $"select count(*) from levee_staff_link where subject = '{subject}'");
+
+        // The ending first: the match waits on its turn, then binds and links nothing.
+        var ava = await StaffAsync("ava", 1);
+        var (ending, endingIn) = await OpenAsync();
+        await EndAsync(ending, endingIn, ava.Subject, await proofs.ProveAsync(ava.Subject, Ct));
+        var (matching, matchingIn) = await OpenAsync();
+        var matched = MatchAsync(matching, matchingIn, ava.Subject, ava.Address);
+        await BlockedOnAsync(db, ending);
+        await endingIn.CommitAsync(Ct);
+        Assert.Null(await matched);
+        await matchingIn.CommitAsync(Ct);
+        Assert.Equal(0, await LinksAsync(ava.Subject));
+        // Never theirs, so still the address's next account's to claim.
+        Assert.Equal(1, await OwnerCountAsync(db, $"select count(*) from levee_staff where id = '{ava.Grant}' and subject is null and revoked_at is null"));
+
+        // The match first: the ending waits on it, then revokes what it bound and removes what it linked.
+        var bea = await StaffAsync("bea", 2);
+        (matching, matchingIn) = await OpenAsync();
+        Assert.NotNull(await MatchAsync(matching, matchingIn, bea.Subject, bea.Address));
+        (ending, endingIn) = await OpenAsync();
+        var ended = EndAsync(ending, endingIn, bea.Subject, await proofs.ProveAsync(bea.Subject, Ct));
+        await BlockedOnAsync(db, matching);
+        await matchingIn.CommitAsync(Ct);
+        await ended;
+        await endingIn.CommitAsync(Ct);
+        Assert.Equal(0, await LinksAsync(bea.Subject));
+        Assert.Equal(1, await OwnerCountAsync(db,
+            $"select count(*) from levee_staff where id = '{bea.Grant}' and subject = '{bea.Subject}' and revoked_at is not null"));
+
+        // A spend under the domain's grant first: the ending waits for its commit.
+        var cy = await StaffAsync("cy", 3);
+        await staff.MatchAsync(cy.Subject, [cy.Address], Ct);
+        await ApprovedAsync(cy.Subject);
+        var (spending, spendingIn) = await OpenAsync();
+        var spentFirst = await SpendAsync(spending, spendingIn, cy.Subject);
+        (ending, endingIn) = await OpenAsync();
+        ended = EndAsync(ending, endingIn, cy.Subject, await proofs.ProveAsync(cy.Subject, Ct));
+        await BlockedOnAsync(db, spending);
+        await spendingIn.CommitAsync(Ct);
+        await ended;
+        await endingIn.CommitAsync(Ct);
+        Assert.True(spentFirst);
+        Assert.Equal(0, await LinksAsync(cy.Subject));
+
+        // The ending first: a spend under the domain's grant waits for it, then finds no standing.
+        var dee = await StaffAsync("dee", 4);
+        await staff.MatchAsync(dee.Subject, [dee.Address], Ct);
+        await ApprovedAsync(dee.Subject);
+        (ending, endingIn) = await OpenAsync();
+        await EndAsync(ending, endingIn, dee.Subject, await proofs.ProveAsync(dee.Subject, Ct));
+        (spending, spendingIn) = await OpenAsync();
+        var spend = SpendAsync(spending, spendingIn, dee.Subject);
+        await BlockedOnAsync(db, ending);
+        await endingIn.CommitAsync(Ct);
+        Assert.False(await spend);
+        await spendingIn.CommitAsync(Ct);
+
+        foreach (var connection in new[] { ending, matching, spending })
+        {
+            await connection.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// A code and a device's approval the provider issued before the ending redeem nothing after it, and a device's refresh token
+    /// nothing either: every grant names its sign-in's session, which the ending leaves as it was, so the account is what refuses it.
+    /// </summary>
+    [Fact]
+    public async Task A_code_and_a_devices_grant_issued_before_an_ending_redeem_nothing_after_it()
+    {
+        var db = await DatabaseAsync();
+        var cli = $"cli-{Guid.CreateVersion7():N}";
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.DeviceClientAsync(source, cli, "Acme CLI", Ct);
+        }
+        await using var app = await HostAsync(db);
+        var ivy = await UserAsync(app, "ivy.ends@example.test", "Correct-horse-87");
+        using var browser = Client(app);
+        using var device = Client(app);
+        using var polled = Client(app);
+        var tokens = await SignInAsync(browser, "ivy.ends@example.test", "Correct-horse-87");
+        // A device approved and its tokens taken, and another approved and not yet polled.
+        var first = await DeviceAsync(polled, cli);
+        using (var approved = await AnswerAsync(browser, first.GetProperty("user_code").GetString()!, allow: true))
+        {
+            Assert.True(approved.IsSuccessStatusCode || approved.StatusCode == HttpStatusCode.Redirect, approved.StatusCode.ToString());
+        }
+        var devices = await PollAsync(polled, cli, first);
+        Assert.True(devices.TryGetProperty("refresh_token", out _), devices.ToString());
+        var second = await DeviceAsync(device, cli);
+        using (var approved = await AnswerAsync(browser, second.GetProperty("user_code").GetString()!, allow: true))
+        {
+            Assert.True(approved.IsSuccessStatusCode || approved.StatusCode == HttpStatusCode.Redirect, approved.StatusCode.ToString());
+        }
+        // A code issued for the web and not yet redeemed.
+        var verifier = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var challenge = Convert.ToBase64String(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(verifier))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        using var authorized = await browser.GetAsync($"connect/authorize?client_id=web&response_type=code&scope=openid%20offline_access"
+            + $"&redirect_uri={Uri.EscapeDataString(Web)}&code_challenge={challenge}&code_challenge_method=S256&state=s", Ct);
+        var code = System.Web.HttpUtility.ParseQueryString(authorized.Headers.Location!.Query)["code"]!;
+
+        Assert.Equal(HttpStatusCode.OK, (await EndMyAccountAsync(browser, tokens)).Status);
+
+        var redeemed = await TokenAsync(browser, ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", Web), ("client_id", "web"),
+            ("client_secret", "web-secret"), ("code_verifier", verifier));
+        Assert.Equal("invalid_grant", Error(redeemed));
+        Assert.Equal("invalid_grant", Error(await PollAsync(device, cli, second)));
+        Assert.Equal("invalid_grant", Error(await TokenAsync(polled, ("grant_type", "refresh_token"),
+            ("refresh_token", devices.GetProperty("refresh_token").GetString()!), ("client_id", cli))));
+        Assert.Equal(0, await OwnerCountAsync(db, $"select count(*) from identity.levee_ended_sessions where subject = '{ivy}'"));
+    }
 }

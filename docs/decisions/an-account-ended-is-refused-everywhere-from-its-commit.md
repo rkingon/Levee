@@ -14,7 +14,9 @@ introspection, a code's or refresh token's redemption, a web's recorded refresh,
 A client's own token isn't the account's. An address staff grant bound to the person is revoked, not unbound, and a
 domain grant loses only their link. A finisher erases the rest after the commit, whole or not at all, run again by the
 sweep until nothing is left; a sign-up at the address runs it first and gets a new subject. A token bound to a partition
-is held to it as it's used, and refused at the token endpoint without ending the consent it came from.
+is held to it as it's used, and refused at the token endpoint without ending the consent it came from. A web's own
+session ticket, which names no subject the provider reads, lasts on pages the web renders alone until its next `Recheck`
+(five minutes by default), as a sign-in ended elsewhere does; every call it forwards is refused at once.
 
 **Why:** a cut-off at the commit is the only one a rollback can't leave half-done: the app's write and the ending are one
 transaction, and what would otherwise outlive it (a locally validated token, a cookie, a recorded answer) reads the

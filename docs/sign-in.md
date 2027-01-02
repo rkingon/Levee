@@ -3457,7 +3457,9 @@ used (below):
   domain grant loses only their link. A finisher then erases the rest (the account, its authorizations and tokens, its
   consent requests, the codes and first-party verifications sent to its addresses); the provider's sweep runs it again
   until nothing is left, and a sign-up at the address runs it first and is a new account, its own subject. A web's own
-  session ticket asks the provider at its `Recheck`, as after a sign-out elsewhere.
+  session ticket holds no subject the provider can read, so another browser's web goes on showing pages the web renders
+  on its own until its next `Recheck` (`LeveeSignInOptions.Recheck`, five minutes by default), the bound a sign-in ended
+  elsewhere already has; every call it forwards to the Host is refused at once.
 - **A token bound to a partition** (a scope's client, a member's delegate, a guest) is read against the partition as it's
   used: once the partition has ended, it's refused at the Host, at introspection and at its stream's recheck, and its
   refresh is refused without ending the consent it came from, which stays the member's record.
