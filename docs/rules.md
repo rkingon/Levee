@@ -167,6 +167,9 @@ Only `IApiKeys` and `IRegisteredClients` issue, list and revoke a key or a clien
 `levee_registered_client_*`): the app's SQL could otherwise issue one beyond the words its caller holds.
 Only Levee.Identity asks for, approves and spends a staff member's approval of a destructive call (`levee_staff_approval_*`):
 the app's SQL could otherwise spend one on a write whose handler never ran.
+Only the unit of work and `IMemberships` fence and end a partition (`levee_partition_fence`, `levee_partition_end*`), and only
+`ICallerAccount` ends an account (`levee_subject_end`, `levee_identity_account_end`): the app's SQL could otherwise end a
+partition no write declared, hold one from its ending, or end an account its person never asked to end.
 Only Levee's admin operations reach staff's administration of what runs (`levee.admin`, and the functions that read it,
 `levee_*admin_*`, at any table prefix): a platform operation's SQL could otherwise retry or cancel any tenant's job, or
 replay any tenant's delivery, and the database refuses it too.
@@ -5256,3 +5259,47 @@ private static ProviderRequest Valuation(string address, bool fresh)
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE293: A partition is ended by its own write
+
+`EndsPartition = true` declares the write that may end its partition with `IMemberships.EndAsync`
+([Security](security.md#a-partition-ended)): its unit of work holds the partition from every other write as it opens, so
+nothing commits into it between the ending and its commit. So an ending is:
+
+- **A write** (`Effects.Write`, with `Effects.External` beside it where it acts at a vendor too): a read commits nothing.
+- **In a partition:** its input's (`IScopedOperation`) or its caller's (`CallerScoped`), never `Platform`, `Unscoped` or a
+  parent's level, which hold no partition.
+- **Joining no one:** a partition is joined by one write and ended by another.
+- **Not a subscription:** a stream commits nothing.
+
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; `EndAsync` holds the
+rest as it runs (the partition's own key, a caller bound to all of it, no write sending it), and the database the ending.
+
+Wrong: an account closed across every scope.
+
+<!-- snippet: levee293-wrong -->
+```csharp
+// An account closed across every scope: no partition is its write's, so none is held from other writes as it ends.
+[Operation("accounts.close", "platform-admin", Summary = "Closes an account.", Platform = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record CloseAccount(string Account) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+Right: the account's own write.
+
+<!-- snippet: own-account-close-contract -->
+```csharp
+// A person's own account closed, by its owner: its write ends the partition, holding it from every other write as it opens.
+[Operation("accounts.close", "owner", Summary = "Closes the caller's own account.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+```
+<!-- end-snippet -->
+
+A platform's write ending a partition isn't built, nor staff deleting a person's account
+([its decision](decisions/staff-deleting-another-persons-account.md)): the partition's own write ends it, and who may send it
+is the app's policy.

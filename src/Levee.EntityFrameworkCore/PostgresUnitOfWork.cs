@@ -100,6 +100,20 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// <summary>An invitee's acceptance at a parent's level: its membership is pinned there, and it writes none of the parent's rows.</summary>
     internal bool JoinsAtParent { get; init; }
 
+    /// <summary>The server's backend its transaction is on: what a transaction beside it names as its caller's (<c>levee.beside_of</c>).</summary>
+    internal int Backend { get; init; }
+
+    /// <summary>The partition its write ended (<c>IMemberships.EndAsync</c>), finished last before it commits; null where it ended none.</summary>
+    internal string? EndedPartition { get; set; }
+
+    private readonly List<Func<Task>> _afterCommit = [];
+
+    /// <summary>
+    /// <paramref name="step"/> run once the server confirms this unit's COMMIT, never where it rolled back or its answer was lost:
+    /// work that may be left to a sweep (an account's finisher), so its failure is logged and changes nothing of the answer.
+    /// </summary>
+    internal void AfterCommit(Func<Task> step) => _afterCommit.Add(step);
+
     public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
 
     public void NameRead(IOperation operation) => Aggregates.NameRead(db, operation);
@@ -247,7 +261,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
             $"select {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}(hashtextextended({{0}}, 0))", "levee.guest\n" + guest), ct);
 
-    public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target);
+    public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target) { Of = Backend };
 
     // Installations whose runtime role reads generations, by where the transaction resolves names: once it does, it does.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Generations = new(StringComparer.Ordinal);
@@ -303,6 +317,24 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
             $"select {Schema}.levee_idempotency_sweep_processes({{0}}::regclass)", jobs), ct);
+
+    /// <summary>Where the installation has no sweep of kept rows (not yet upgraded), nothing; a table it couldn't clear is a warning.</summary>
+    public async Task ExpireKeptAsync(CancellationToken ct)
+    {
+        var sweep = LeveeSchema.KeptSweepFunction(Schema);
+        if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select to_regprocedure('{sweep}') is not null as \"Value\"")).SingleAsync(ct))
+        {
+            return;
+        }
+        var uncleared = await db.Database.SqlQuery<LeftRow>(FormattableStringFactory.Create(
+            $"select o_table as \"Table\", o_problem as \"Problem\" from {sweep}")).ToListAsync(ct);
+        var log = logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        foreach (var table in uncleared)
+        {
+            LogKeptUncleared(log, PostgresChecks.PartitionKeptUncleared.Format(table.Table, table.Problem));
+        }
+    }
 
     private AuditEntry? _audit;
 
@@ -381,6 +413,11 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
                 : System.Runtime.CompilerServices.FormattableStringFactory.Create(
                     $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}})", key.Subject, key.Operation, key.Key, kept), ct);
         }
+        // Last before COMMIT, after the audit and the kept answer, so it sees every row the write leaves.
+        if (EndedPartition is { } ended)
+        {
+            await FinishEndingAsync(ended, ct);
+        }
         // The last point the caller's cancellation is heard: COMMIT, once sent, is waited for.
         ct.ThrowIfCancellationRequested();
         var answer = await CommitOnServerAsync();
@@ -408,6 +445,48 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
+        if (answer.Outcome == TransactionOutcome.Committed)
+        {
+            foreach (var step in _afterCommit)
+            {
+                try
+                {
+                    await step();
+                }
+                catch (Exception e)
+                {
+                    try
+                    {
+                        LogAfterCommitFailed(logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, e);
+                    }
+                    catch (Exception)
+                    {
+                        // The commit stands: nothing after it may replace its answer.
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The ending's finish: each table declared removed emptied of the partition's rows, then what's left undeclared, named in the
+    /// log with the fix and never to the caller, failing the write, which rolls back.
+    /// </summary>
+    private async Task FinishEndingAsync(string partition, CancellationToken ct)
+    {
+        var left = await db.Database.SqlQuery<LeftRow>(FormattableStringFactory.Create(
+            $"select o_table as \"Table\", o_problem as \"Problem\" from {Schema}.levee_partition_end_finish()")).ToListAsync(ct);
+        if (left.Count > 0)
+        {
+            throw new InvalidOperationException(PostgresChecks.PartitionLeftBehind.Format(_audit?.Operation ?? "The write", partition,
+                string.Join("; ", left.Select(l => $"{l.Table} ({l.Problem})"))));
+        }
+    }
+
+    private sealed class LeftRow
+    {
+        public string Table { get; init; } = "";
+        public string Problem { get; init; } = "";
     }
 
     /// <summary>
@@ -448,6 +527,13 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
             return (TransactionOutcome.Unknown, other);
         }
     }
+
+    [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning, Message = "{Uncleared}")]
+    private static partial void LogKeptUncleared(Microsoft.Extensions.Logging.ILogger logger, string uncleared);
+
+    [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
+        Message = "What a committed write left to run after it failed; the write stands, and its sweep finishes it")]
+    private static partial void LogAfterCommitFailed(Microsoft.Extensions.Logging.ILogger logger, Exception exception);
 
     [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
         Message = "What a committed write wakes couldn't be told of it; the write stands")]

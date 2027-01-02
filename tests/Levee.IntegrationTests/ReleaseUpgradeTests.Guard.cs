@@ -118,6 +118,8 @@ public sealed partial class ReleaseUpgradeTests
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
+        // An app that ends no partition: one that does starts only on a Levee schema that can end one, which some of these never reach.
+        builder.Services.AddSingleton(new OperationCatalog(LeveeComposition.Catalog.All.Where(o => !o.EndsPartition)));
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow(null);
         using var host = builder.Build();

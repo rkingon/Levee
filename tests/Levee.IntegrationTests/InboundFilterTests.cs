@@ -258,6 +258,8 @@ public sealed class InboundFilterTests(PostgresFixture postgres) : IClassFixture
 
         Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
         Assert.Equal(1, await KeptAsync("evt_unfinished_" + id.ToString("N")));
+        // Processed by this Host, whose settings hold its connection: left to the next test's, it's refused there and counted in its trace.
+        Assert.Equal("processed", await SettledAsync("evt_unfinished_" + id.ToString("N")));
     }
 
     [Fact]

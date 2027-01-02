@@ -24,6 +24,10 @@ public static partial class LeveeSchema
                   if p_write and current_setting('transaction_read_only') = 'on' then
                     raise exception 'A tenant''s role is changed in a write' using errcode = '25006';
                   end if;
+                  if p_write and to_regclass('{{schema}}.{{PartitionEndedTable}}') is not null and exists (select 1 from {{schema}}.{{PartitionEndedTable}} e
+                      where e.partition = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1)) then
+                    raise exception 'The partition % was ended', split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1) using errcode = '{{PartitionEndedState}}';
+                  end if;
                   return query select split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1), {{schema}}.levee_parent();
                   return;
                 end if;

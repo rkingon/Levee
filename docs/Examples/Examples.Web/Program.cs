@@ -73,6 +73,7 @@ app.MapAgentDriveConsent();
 app.MapLeveeWeb<App>();
 // end-snippet
 app.MapFunnel();
+app.MapAccount();
 app.MapAssistant();
 
 app.Run();

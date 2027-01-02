@@ -143,3 +143,10 @@ static Levee.EntityFrameworkCore.LeveeSearchExtensions.HasSearch<T>(this Microso
 static Levee.EntityFrameworkCore.LeveeSearchExtensions.SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!
 static Levee.EntityFrameworkCore.LeveeSearchExtensions.SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, Levee.EntityFrameworkCore.SearchTypos typos, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!
 Levee.EntityFrameworkCore.SearchBuilder<T>.Email(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field, bool nameAsWords) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!
+Levee.EntityFrameworkCore.KeptFor
+static Levee.EntityFrameworkCore.KeptFor.Days(int days) -> Levee.EntityFrameworkCore.KeptFor!
+static Levee.EntityFrameworkCore.KeptFor.Ever.get -> Levee.EntityFrameworkCore.KeptFor!
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.KeepAfterEnding(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! reason, Levee.EntityFrameworkCore.KeptFor! period, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.RemoveAtEnding(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeSchema.KeepAfterEnding(string! table, string! reason, Levee.EntityFrameworkCore.KeptFor! period, string! schema = "public") -> string!
+static Levee.EntityFrameworkCore.LeveeSchema.RemoveAtEnding(string! table, string! schema = "public") -> string!

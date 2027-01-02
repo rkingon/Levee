@@ -16,8 +16,12 @@ internal sealed class WebhooksSchema : ModuleSchema
 
     public const string AttemptTable = "levee_webhook_attempt";
 
-    /// <summary>The schema's version: 2 keeps a replay asked for while an attempt is on the wire until that attempt has settled; 3 lets staff read and replay every scope's.</summary>
-    public const int Version = 3;
+    /// <summary>
+    /// The schema's version: 2 keeps a replay asked for while an attempt is on the wire until that attempt has settled; 3 lets staff
+    /// read and replay every scope's; 4 ends a partition's endpoints and its deliveries still to send as it's ended, and holds a
+    /// subscription and a replay to its partition's fence.
+    /// </summary>
+    public const int Version = 4;
 
     public const string Trigger = "levee_webhook_record";
 
@@ -30,7 +34,30 @@ internal sealed class WebhooksSchema : ModuleSchema
     /// <summary>The longest wait between a delivery's attempts.</summary>
     public const string LongestWait = "6 hours";
 
-    public override string Install(string schema) => Tables(schema) + "\n" + Recording(schema) + "\n" + Tenants(schema) + "\n" + Sending(schema) + "\n" + Staff(schema);
+    public override string Install(string schema) =>
+        Tables(schema) + "\n" + Recording(schema) + "\n" + Tenants(schema) + "\n" + Sending(schema) + "\n" + Staff(schema) + "\n" + Ending(schema);
+
+    /// <summary>
+    /// A partition's endpoints and deliveries ended as it's ended, every scope's of it (version 4), by core's
+    /// <c>levee_partition_end</c> alone, so granted to no one. Each delivery still to send, claimed or not, ends unsent, the reason
+    /// its outcome (<c>scope.ended</c>, as an attempt refused by the ended partition is recorded): one claimed opens nothing after,
+    /// and one on the wire, whose operation's unit holds the partition until it commits, finishes first and records nothing after.
+    /// Each endpoint is retired, as an unsubscription retires it: nothing more is recorded for it, and the sweep removes it once
+    /// its deliveries are gone.
+    /// </summary>
+    private static string Ending(string schema) => $$"""
+        create or replace function {{schema}}.levee_partition_end_webhooks(p_partition text) returns void language plpgsql volatile security definer
+          set search_path = {{schema}}, pg_temp
+          as $$
+          begin
+            update {{schema}}.{{DeliveryTable}} d set state = 'failed', last_outcome = '{{LeveeErrors.PartitionEnded}}', ended_at = now(), claim = null,
+                claimed_until = null, replay_pending = false
+              where {{LeveeSchema.InPartition("d.scope", "p_partition")}} and d.state = 'pending';
+            update {{schema}}.{{EndpointTable}} e set retired_at = now()
+              where {{LeveeSchema.InPartition("e.scope", "p_partition")}} and e.retired_at is null;
+          end $$;
+        revoke all on function {{schema}}.levee_partition_end_webhooks(text) from public;
+        """;
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) => [.. Runtime(schema).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
 
@@ -91,6 +118,8 @@ internal sealed class WebhooksSchema : ModuleSchema
             if current_setting('transaction_read_only') = 'on' then
               raise exception 'A webhook is replayed in a write' using errcode = '25006';
             end if;
+            -- Its partition held before its row, which an ending ends: an ended one's is refused, one ending waits for it.
+            {{LeveeSchema.PartitionFenced(schema, "p_scope")}}
             select e.off_at is not null, e.retired_at is not null into v_off, v_retired
               from {{schema}}.{{DeliveryTable}} d join {{schema}}.{{EndpointTable}} e on e.id = d.endpoint
               where d.id = p_delivery and d.scope = p_scope
@@ -224,6 +253,8 @@ internal sealed class WebhooksSchema : ModuleSchema
           as $$
           declare v_scope text := {{schema}}.levee_webhook_scope(true);
           begin
+            -- Held by the write since it opened: after its own EndAsync, the ending refuses it.
+            {{LeveeSchema.PartitionFenced(schema, "v_scope")}}
             if p_id is null or coalesce(p_endpoint, '') = '' or p_secret is null or coalesce(cardinality(p_names), 0) = 0 then
               raise exception 'An endpoint is subscribed with its id, its address, its secret and an event' using errcode = '22023';
             end if;
@@ -310,8 +341,11 @@ internal sealed class WebhooksSchema : ModuleSchema
         create or replace function {{schema}}.levee_webhook_replay(p_delivery uuid) returns boolean language plpgsql volatile security definer
           set search_path = {{schema}}, pg_temp
           as $$
+          declare v_scope text := {{schema}}.levee_webhook_scope(true);
           begin
-            return {{schema}}.levee_webhook_replay_of(p_delivery, {{schema}}.levee_webhook_scope(true));
+            -- Held by the write since it opened: after its own EndAsync, the ending refuses it.
+            {{LeveeSchema.PartitionFenced(schema, "v_scope")}}
+            return {{schema}}.levee_webhook_replay_of(p_delivery, v_scope);
           end $$;
         revoke all on function {{schema}}.levee_webhook_subscribe(uuid, text, bytea, text[]) from public;
         revoke all on function {{schema}}.levee_webhook_unsubscribe(uuid) from public;

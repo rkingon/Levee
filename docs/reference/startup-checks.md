@@ -253,6 +253,12 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 … is keyed by …. Fix: key it by a string, number, Guid, date or enum (LEVEE104).
 ```
 
+### End unfit
+
+```text wrap
+… ends its partition (EndsPartition = true) and …. Fix: … (LEVEE293).
+```
+
 ### External unheld
 
 ```text wrap
@@ -1013,6 +1019,12 @@ Oxbow's tables are installed but the app doesn't register Oxbow, which is what a
 
 ```text wrap
 The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: …. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then EnableScopeParents(table, partitionColumn, parentColumn) again, which makes its triggers.
+```
+
+### Partition end not installed at start
+
+```text wrap
+… … (EndsPartition = true), and …'s Levee schema can't end one (an installation from before 0.37.0, or a migration recorded without UpgradeLeveeSchema()), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeEnding) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool as every deploy does (the migrations, LeveeSchema.Modules(LeveeComposition.Modules), the grants). A migration already applied isn't run again, so the call goes in a new one.
 ```
 
 ### Quota across not installed

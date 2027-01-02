@@ -22,8 +22,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     /// <summary>How often a pending end no run will deliver is looked for.</summary>
     internal static readonly TimeSpan Settling = TimeSpan.FromMinutes(1);
 
-    /// <summary>How long a delivery the store or a restorer couldn't make waits: a snooze, never an attempt.</summary>
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+    /// <summary>How long what the store or a restorer couldn't answer waits (a delivery, a process's partition read): a snooze, never an attempt.</summary>
+    internal static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     // Its own purpose, apart from the kind's args and a process's results, so none is read as another.
     private const string Purpose = "levee_job_end.discard";
@@ -192,6 +192,22 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             else
             {
                 var failed = await process(principal);
+                // Its partition ended: refused for good under this attempt's lock, the discard not sent, since its scope opens to nothing now.
+                if (failed is PartitionEndedRun partition)
+                {
+                    try
+                    {
+                        await RefuseAsync(link, attempt.AttemptedAt, partition.Error.Code, new JobDiscarded(JobEnd.Refused, partition.Error.Code, partition.Error.Kind,
+                            partition.Ran ? attempt.Number : attempt.Number - 1, MayHaveReached: false), caller, target, ct);
+                    }
+                    // Recorded on a later run, spending no attempt: spent, the next would be taken for attempts run out.
+                    catch (Exception e) when (Passing(e) && !ct.IsCancellationRequested)
+                    {
+                        return new JobSnoozeException(Wait);
+                    }
+                    attempt.Outcome(JobEndRow.Refused);
+                    return null;
+                }
                 if (failed is null)
                 {
                     var recorded = await dispatcher.InUnitOrRefusedAsync(target, principal, "a process's end",

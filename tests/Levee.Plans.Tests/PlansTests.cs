@@ -386,7 +386,7 @@ public sealed class PlansTests
             """, owner);
         Assert.Equal(6L, (long)(await policies.ExecuteScalarAsync(Ct))!);
         await using var version = new NpgsqlCommand("select version from public.levee_module where name = 'plans'", owner);
-        Assert.Equal(1, (int)(await version.ExecuteScalarAsync(Ct))!);
+        Assert.Equal(PlansSchema.Version, (int)(await version.ExecuteScalarAsync(Ct))!);
     }
 
     private static async Task<long> OwnerCountAsync(LeveePostgres postgres, string tenant)
@@ -400,4 +400,362 @@ public sealed class PlansTests
             """, owner) { Parameters = { new() { Value = tenant } } };
         return (long)(await count.ExecuteScalarAsync(Ct))!;
     }
+
+    /// <summary>
+    /// A tenant closed by its own write: its plan, flags and settings go with it, another tenant's stay, and the platform sets
+    /// nothing for it after.
+    /// </summary>
+    [Fact]
+    public async Task An_ended_partitions_plan_flags_and_settings_go_with_it_and_the_platform_sets_none_after()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var (tenant, other) = (Tenant(), Tenant());
+        foreach (var partition in new[] { tenant, other })
+        {
+            await Send(host, new SetPlan(partition, "team"), Operator);
+            await Send(host, new SetFlag(partition, "search.beta", true), Operator);
+            await Send(host, new SetBranding(partition, new Branding("#ff0000")), Operator);
+        }
+
+        var closed = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));
+        var planAfter = await Send(host, new SetPlan(tenant, "pro"), Operator);
+        var flagAfter = await Send(host, new SetFlag(tenant, "search.beta", null), Operator);
+        var brandingAfter = await Send(host, new SetBranding(tenant, new Branding()), Operator);
+
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
+        Assert.Equal(3L, await OwnerCountAsync(postgres, other));
+        Assert.All(new[] { planAfter.Error?.Code, flagAfter.Error?.Code, brandingAfter.Error?.Code }, code => Assert.Equal(LeveeErrors.PartitionEnded, code));
+    }
+
+    /// <summary>
+    /// The platform's write of a tenant's plan against the tenant's ending, as the runtime role, in each order: holding the tenant
+    /// first, it commits and the ending removes what it set; begun while the ending holds it, it waits and is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_plan_set_racing_the_ending_commits_first_and_is_removed_or_waits_and_is_refused(bool endFirst)
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var tenant = Tenant();
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct);
+        async Task RunAsync(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        if (endFirst)
+        {
+            await RunAsync($"""
+                select set_config('levee.scope', '{tenant}', true), set_config('levee.subject', 'ada', true), set_config('levee.ends', 'on', true),
+                  levee_partition_fence('{tenant}', 'exclusive');
+                select o_refused from levee_partition_end();
+                """);
+            var setting = Task.Run(() => Send(host, new SetPlan(tenant, "pro"), Operator), Ct);
+            await WaitingAsync(postgres, "advisory");
+            await RunAsync("select count(*) from levee_partition_end_finish()");
+            await transaction.CommitAsync(Ct);
+
+            Assert.Equal(LeveeErrors.PartitionEnded, (await setting).Error?.Code);
+        }
+        else
+        {
+            await RunAsync($"""
+                select set_config('levee.platform', 'on', true), levee_tenant_plan_fence('{tenant}');
+                insert into levee_tenant_plan values ('{tenant}', 'pro');
+                """);
+            var closing = Task.Run(() => Send(host, new CloseTenant(tenant), new Member("ada", tenant)), Ct);
+            await WaitingAsync(postgres, "PgSleep");
+            await transaction.CommitAsync(Ct);
+
+            Assert.True((await closing).IsSuccess, (await closing).Error?.Message);
+        }
+        Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
+    }
+
+    /// <summary>
+    /// A row of the app's referencing the tenant's plan holds its ending, naming it, rather than be cascaded into: another
+    /// partition's, and one a holder's policy hides from the ending's own caller.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_row_referencing_the_tenants_plan_holds_its_ending_and_is_never_cascaded_into(bool held)
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var (tenant, other) = (Tenant(), Tenant());
+        var table = $"plan_refs_{Guid.NewGuid():N}";
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+        await postgres.ExecuteAsync($"""
+            create table {table} (id uuid primary key, account text not null, holder text, plan_of text not null references levee_tenant_plan (partition) on delete cascade);
+            {LeveeSchema.Isolation(table, "account")}
+            {(held ? LeveeSchema.HolderIsolation(table, "holder") : "")}
+            select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true);
+            insert into {table} values (gen_random_uuid(), '{other}', {(held ? "'agent-1'" : "null")}, '{tenant}');
+            """, Ct);
+
+        var closed = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));
+
+        Assert.Equal(LeveeErrors.PartitionHeld, closed.Error?.Code);
+        Assert.StartsWith($"The partition {tenant} has rows in {table} that reference its rows in Levee's levee_tenant_plan, so nothing was ended. Fix: ", closed.Error?.Message,
+            StringComparison.Ordinal);
+        Assert.Equal(1L, await OwnerCountAsync(postgres, tenant));
+    }
+
+    /// <summary>
+    /// A migration adding a cascading foreign key into the tenant's plan while its ending looks for what references it, held there
+    /// by a key it reads into a table the test holds: the key waits for the ending, and another partition's row it would have
+    /// cascaded into is kept.
+    /// </summary>
+    [Fact]
+    public async Task A_foreign_key_added_while_the_ending_looks_for_references_waits_for_it_and_cascades_into_nothing()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var (tenant, other) = (Tenant(), Tenant());
+        var (table, gate) = ($"plan_refs_{Guid.NewGuid():N}", $"plan_gate_{Guid.NewGuid():N}");
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+        await Send(host, new SetPlan(other, "team"), Operator);
+        await postgres.ExecuteAsync($"""
+            create table {gate} (plan_of text references levee_tenant_plan (partition));
+            create table {table} (id uuid primary key, account text not null, plan_of text not null);
+            {LeveeSchema.Isolation(table, "account")}
+            select set_config('levee.platform', 'on', true);
+            insert into {table} values (gen_random_uuid(), '{other}', '{tenant}');
+            """, Ct);
+        await using var holder = new NpgsqlConnection(postgres.Owner);
+        await holder.OpenAsync(Ct);
+        await using var held = await holder.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand($"lock table {gate} in access exclusive mode", holder, held))
+        {
+            await hold.ExecuteNonQueryAsync(Ct);
+        }
+
+        var closing = Task.Run(() => Send(host, new CloseTenant(tenant), new Member("ada", tenant)), Ct);
+        await WaitingAsync(postgres, Ungranted(gate, "AccessShareLock"));
+        var adding = Task.Run(() => postgres.ExecuteAsync($"alter table {table} add foreign key (plan_of) references levee_tenant_plan (partition) on delete cascade", Ct), Ct);
+        var waited = await WaitedAsync(postgres, adding, Ungranted("levee_tenant_plan", "ShareRowExclusiveLock"));
+        await held.RollbackAsync(Ct);
+        var closed = await closing;
+        var added = await Record.ExceptionAsync(() => adding);
+
+        Assert.True(waited, "The foreign key was added while the ending held the table.");
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, (added as PostgresException)?.SqlState);
+        Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
+        Assert.Equal(1L, await OwnerCountAsync(postgres, other));
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var count = new NpgsqlCommand($"select count(*) from {table}", owner);
+        Assert.Equal(1L, await count.ExecuteScalarAsync(Ct));
+    }
+
+    /// <summary>
+    /// A migration's cascading foreign key into the tenant's plan, uncommitted as the ending begins: the ending waits for it, sees
+    /// it once committed, and is held by the row it would have cascaded into, which is kept.
+    /// </summary>
+    [Fact]
+    public async Task A_foreign_key_the_ending_waits_on_is_seen_once_committed_and_holds_the_ending()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var (tenant, other) = (Tenant(), Tenant());
+        var table = $"plan_refs_{Guid.NewGuid():N}";
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+        await postgres.ExecuteAsync($"""
+            create table {table} (id uuid primary key, account text not null, plan_of text not null);
+            {LeveeSchema.Isolation(table, "account")}
+            select set_config('levee.platform', 'on', true);
+            insert into {table} values (gen_random_uuid(), '{other}', '{tenant}');
+            """, Ct);
+        await using var migration = new NpgsqlConnection(postgres.Owner);
+        await migration.OpenAsync(Ct);
+        await using var adding = await migration.BeginTransactionAsync(Ct);
+        await using (var add = new NpgsqlCommand($"alter table {table} add foreign key (plan_of) references levee_tenant_plan (partition) on delete cascade", migration, adding))
+        {
+            await add.ExecuteNonQueryAsync(Ct);
+        }
+
+        var closing = Task.Run(() => Send(host, new CloseTenant(tenant), new Member("ada", tenant)), Ct);
+        await WaitingAsync(postgres, Ungranted("levee_tenant_plan", "RowExclusiveLock"));
+        await adding.CommitAsync(Ct);
+        var closed = await closing;
+
+        Assert.Equal(LeveeErrors.PartitionHeld, closed.Error?.Code);
+        Assert.StartsWith($"The partition {tenant} has rows in {table} that reference its rows in Levee's levee_tenant_plan, so nothing was ended. Fix: ", closed.Error?.Message,
+            StringComparison.Ordinal);
+        Assert.Equal(1L, await OwnerCountAsync(postgres, tenant));
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var count = new NpgsqlCommand($"select count(*) from {table}", owner);
+        Assert.Equal(1L, await count.ExecuteScalarAsync(Ct));
+    }
+
+    /// <summary>Two tenants' endings at once: the second runs while the first, its plan removed, is still open, and both commit.</summary>
+    [Fact]
+    public async Task Two_tenants_endings_run_beside_each_other()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var (tenant, other) = (Tenant(), Tenant());
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+        await Send(host, new SetPlan(other, "team"), Operator);
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct);
+        await using (var ending = new NpgsqlCommand($"""
+            select set_config('levee.scope', '{tenant}', true), set_config('levee.subject', 'ada', true), set_config('levee.ends', 'on', true),
+              levee_partition_fence('{tenant}', 'exclusive');
+            select o_refused from levee_partition_end();
+            select count(*) from levee_partition_end_finish();
+            """, connection, transaction))
+        {
+            await ending.ExecuteNonQueryAsync(Ct);
+        }
+
+        var closed = await Send(host, new CloseTenant(other), new Member("ada", other)).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await transaction.CommitAsync(Ct);
+
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
+        Assert.Equal(0L, await OwnerCountAsync(postgres, other));
+    }
+
+    /// <summary>
+    /// Under a schema owner row-level security binds (neither superuser nor BYPASSRLS), as a production owner is: another
+    /// partition's row, held by a holder, referencing the tenant's plan by a cascading key holds the tenant's ending, and is
+    /// never deleted by it.
+    /// </summary>
+    [Fact]
+    public async Task Under_an_owner_row_security_binds_a_held_row_of_another_partition_referencing_the_plan_holds_the_ending()
+    {
+        await using var postgres = await StartAsync();
+        var id = Guid.NewGuid().ToString("N");
+        var (schema, role, tenant, other) = ($"bound_{id}", $"bound_owner_{id}", Tenant(), Tenant());
+        await postgres.ExecuteAsync($"create role {role} login password 'bound' nosuperuser nobypassrls; create schema {schema} authorization {role};", Ct);
+        await using var owner = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = role, Password = "bound" }.ConnectionString);
+        await owner.OpenAsync(Ct);
+        async Task<object?> RunAsync(string sql, NpgsqlTransaction? transaction = null)
+        {
+            await using var command = new NpgsqlCommand(sql, owner, transaction);
+            return await command.ExecuteScalarAsync(Ct);
+        }
+        await RunAsync($"""
+            {LeveeSchema.Create(schema)}
+            {LeveeSchema.Modules(LeveeComposition.Modules, schema)}
+            create table {schema}.plan_refs (id uuid primary key, account text not null, holder text,
+              plan_of text not null references {schema}.levee_tenant_plan (partition) on delete cascade);
+            {LeveeSchema.Isolation($"{schema}.plan_refs", "account", schema: schema)}
+            {LeveeSchema.HolderIsolation($"{schema}.plan_refs", "holder", schema: schema)}
+            """);
+        await using (var seed = await owner.BeginTransactionAsync(Ct))
+        {
+            await RunAsync($"""
+                select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true);
+                insert into {schema}.levee_tenant_plan values ('{tenant}', 'team');
+                insert into {schema}.plan_refs values (gen_random_uuid(), '{other}', 'agent-1', '{tenant}');
+                """, seed);
+            await seed.CommitAsync(Ct);
+        }
+
+        string? refused;
+        await using (var ending = await owner.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct))
+        {
+            await RunAsync($"""
+                select set_config('levee.scope', '{tenant}', true), set_config('levee.subject', 'ada', true), set_config('levee.ends', 'on', true),
+                  {schema}.levee_partition_fence('{tenant}', 'exclusive')
+                """, ending);
+            refused = await RunAsync($"select o_refused from {schema}.levee_partition_end()", ending) as string;
+            if (refused is null)
+            {
+                await RunAsync($"select count(*) from {schema}.levee_partition_end_finish()", ending);
+            }
+            await ending.CommitAsync(Ct);
+        }
+        await using var count = await owner.BeginTransactionAsync(Ct);
+        await RunAsync("select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true)", count);
+        var left = await RunAsync($"select count(*) from {schema}.plan_refs", count);
+
+        Assert.Equal("has rows in plan_refs that reference its rows in Levee's levee_tenant_plan", refused);
+        Assert.Equal(1L, left);
+    }
+
+    /// <summary>
+    /// The module installed from before its part of an ending (its function gone, its version set back): the tenant's ending is
+    /// refused, its rows kept; installed again with the runtime role's grants, it's ended with them.
+    /// </summary>
+    [Fact]
+    public async Task Installed_from_before_its_part_of_an_ending_the_module_refuses_it_until_its_installed_again()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var tenant = Tenant();
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+        await postgres.ExecuteAsync("drop function levee_partition_end_plans(text); update levee_module set version = 1 where name = 'plans';", Ct);
+
+        var refused = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));
+        var refusedLeft = await OwnerCountAsync(postgres, tenant);
+        await postgres.ExecuteAsync(LeveeSchema.Modules(LeveeComposition.Modules) + "\n" + LeveeSchema.Grants("app"), Ct);
+        var closed = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));
+
+        Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
+        Assert.Equal(1L, refusedLeft);
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
+    }
+
+    /// <summary>
+    /// Until a backend of the database waits: on an advisory lock, polling for one (PgSleep), or as the count SQL given instead
+    /// counts.
+    /// </summary>
+    private static async Task WaitingAsync(LeveePostgres postgres, string on)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await WaitersAsync(postgres, on) == 0)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"Nothing waited ({on}).");
+            await Task.Delay(25, Ct);
+        }
+    }
+
+    /// <summary>Whether <paramref name="task"/> came to wait, as the count SQL <paramref name="on"/> counts, before it finished.</summary>
+    private static async Task<bool> WaitedAsync(LeveePostgres postgres, Task task, string on)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!task.IsCompleted)
+        {
+            if (await WaitersAsync(postgres, on) > 0)
+            {
+                return true;
+            }
+            Assert.True(DateTime.UtcNow < deadline, "It neither waited nor finished.");
+            await Task.Delay(25, Ct);
+        }
+        return false;
+    }
+
+    private static async Task<long> WaitersAsync(LeveePostgres postgres, string on)
+    {
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var count = new NpgsqlCommand(on switch
+        {
+            "PgSleep" => "select count(*) from pg_stat_activity where datname = current_database() and wait_event = 'PgSleep'",
+            "advisory" => "select count(*) from pg_locks l join pg_database d on d.oid = l.database where d.datname = current_database() and l.locktype = 'advisory' and not l.granted",
+            _ => on,
+        }, owner);
+        return (long)(await count.ExecuteScalarAsync(Ct))!;
+    }
+
+    private static string Ungranted(string relation, string mode) => $"""
+        select count(*) from pg_locks l join pg_database d on d.oid = l.database
+        where d.datname = current_database() and l.relation = '{relation}'::regclass and l.mode = '{mode}' and not l.granted
+        """;
 }

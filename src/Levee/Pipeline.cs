@@ -235,6 +235,15 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// </summary>
     internal bool HoldsParentTurn { get; set; }
 
+    /// <summary>Whether its handler ended its caller's account (<see cref="ICallerAccount"/>): it sends no write after.</summary>
+    internal bool EndsAccount { get; set; }
+
+    /// <summary>
+    /// The subject of the person's own token a Levee entry point validated and mapped this very call's caller from: the request's,
+    /// never a send's, a job's or a process's. Null for any other call.
+    /// </summary>
+    internal string? Proven { get; init; }
+
     /// <summary>The key it was claimed under, which what its handler sends that commits on its own is kept by; null where none was.</summary>
     internal KeyedSend? Keyed { get; set; }
 
@@ -510,6 +519,12 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// </summary>
     internal bool Consenting { get; init; }
 
+    /// <summary>
+    /// The operation whose write ends its partition (<see cref="OperationAttribute.EndsPartition"/>): its unit of work holds the
+    /// partition from every other write as it opens.
+    /// </summary>
+    internal string? Ending { get; init; }
+
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
 
@@ -590,7 +605,7 @@ internal enum Joined
     Index = "`[Operation(..., Joins = Join.Found)]` on the founding write",
     Doc = "docs/security.md#A tenant founded by a person")]
 [Brief("An app people sign in to with no organizations (an account each)",
-    Shape = "Each person a tenant of one, its key their subject (one that may hold a ':' escaped, Uri.EscapeDataString, in the key and the policy alike): [Operation(\"accounts.open\", \"<YourAccess>\", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)] on an IScopedOperation, sent as them after their first sign-in, which the sign-in decision admits with no membership yet; each operation on the account's data an IScopedOperation of that key, its tables under EnableScopeIsolation; the IAccessPolicy grants a person only where request.Scope.Key == <YourPerson>.Subject, so a second member is refused. Never Unscoped rows filtered by a user id.",
+    Shape = "Each person a tenant of one, its key their subject (one that may hold a ':' escaped, Uri.EscapeDataString, in the key and the policy alike): [Operation(\"accounts.open\", \"<YourAccess>\", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)] on an IScopedOperation, sent as them after their first sign-in, which the sign-in decision admits with no membership yet; each operation on the account's data an IScopedOperation of that key, its tables under EnableScopeIsolation; the IAccessPolicy grants a person only where request.Scope.Key == <YourPerson>.Subject, so a second member is refused. Deleted by its person in one write that ends the tenant and the account together (ICallerAccount), never by ending the tenant alone, whose key is refused for good. Never Unscoped rows filtered by a user id.",
     Index = "a tenant of one per person, keyed by their subject: `Joins = Join.Found`, the policy comparing `request.Scope.Key` with it",
     Doc = "docs/security.md#An account of each person's own")]
 public enum Join
@@ -988,6 +1003,12 @@ internal interface IUnitOfWork : IAsyncDisposable
     Task SweepProcessKeysAsync(string jobs, CancellationToken ct);
 
     /// <summary>
+    /// Removes, in this transaction, each kept table's rows of an ended partition past the period it's kept for; a table whose
+    /// rows can't be removed is logged, with why, and the rest go on.
+    /// </summary>
+    Task ExpireKeptAsync(CancellationToken ct);
+
+    /// <summary>
     /// Returns once the store answered that it committed. <paramref name="ct"/> stops what comes before COMMIT (the last save,
     /// the audit, the key's result), which then rolls back; once COMMIT is sent it isn't cancelled, since a cancelled wait
     /// would leave the caller not knowing whether it happened. A refusal the store answers (a deferred constraint) rolled it
@@ -1001,7 +1022,11 @@ internal interface IUnitOfWork : IAsyncDisposable
 /// A connection beside a unit of work's, the schema Levee's objects are in there, and where the unit's own transaction
 /// resolves names (its server, database, role and search path): what the connection must resolve too before it writes.
 /// </summary>
-internal sealed record Beside(System.Data.Common.DbConnection Connection, string Schema, object Target);
+internal sealed record Beside(System.Data.Common.DbConnection Connection, string Schema, object Target)
+{
+    /// <summary>The server's backend of the transaction it's beside, which a writer beside it may defer to; 0 for none known.</summary>
+    public int Of { get; init; }
+}
 
 internal enum TransactionOutcome
 {

@@ -64,6 +64,10 @@ internal static class PublishedCatalog
         {
             written["destructive"] = true;
         }
+        if (o.EndsPartition)
+        {
+            written["endsPartition"] = true;
+        }
         written["types"] = contract["types"]!.DeepClone();
         return written;
     }

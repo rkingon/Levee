@@ -172,19 +172,20 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs, ISer
     /// server (address, port, start), database, role and search path, which the operation's isolation check passed.
     /// </summary>
     internal static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, object operations, CancellationToken ct,
-        Func<string, string>? elsewhere = null)
+        Func<string, string>? elsewhere = null, int besideOf = 0)
     {
         await using var set = new NpgsqlCommand("""
             select inet_server_addr()::text, inet_server_port()::text, extract(epoch from pg_postmaster_start_time())::text, current_database()::text, current_user::text,
               current_setting('search_path')
             from (select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true),
-              set_config('levee.holder', $3, true), set_config('levee.holders', $4, true)) as scoped
+              set_config('levee.holder', $3, true), set_config('levee.holders', $4, true), set_config('levee.beside_of', $5, true)) as scoped
             """, connection, tx)
         {
             Parameters =
             {
                 new() { Value = scope.Key ?? "" }, new() { Value = scope.Platform ? "on" : "off" },
                 new() { Value = scope.Holder ?? "" }, new() { Value = scope.EveryHolder ? "any" : "" },
+                new() { Value = besideOf == 0 ? "" : besideOf.ToString(System.Globalization.CultureInfo.InvariantCulture) },
             },
         };
         await using var read = await set.ExecuteReaderAsync(ct);

@@ -12,10 +12,35 @@ internal sealed class InboundSchema : ModuleSchema
     /// <summary>The module's name, as its package declares it.</summary>
     public const string Name = "inbound";
 
-    /// <summary>The module's schema's version, as its package declares it: raised whenever its install makes something new.</summary>
-    public const int Version = 4;
+    /// <summary>
+    /// The module's schema's version, as its package declares it: raised whenever its install makes something new. 5 ends a
+    /// partition's deliveries still to process as it's ended, and holds a replay to its partition's fence.
+    /// </summary>
+    public const int Version = 5;
 
-    public override string Install(string schema) => Inbox(schema) + "\n" + Admin(schema);
+    /// <summary>What a delivery its partition's ending settled says, beside its code (<see cref="LeveeErrors.PartitionEnded"/>).</summary>
+    internal const string EndedReason = "Its partition was ended before it was processed.";
+
+    public override string Install(string schema) => Inbox(schema) + "\n" + Admin(schema) + "\n" + Ending(schema);
+
+    /// <summary>
+    /// A partition's deliveries still to process ended as it's ended (version 5), by core's <c>levee_partition_end</c> alone, so
+    /// granted to no one: each bound to it, any scope of it, or a platform's handed to it, settled refused with the ended
+    /// partition's code, as its job records a write the ended partition refuses. Its payload and what it decided are kept for the
+    /// source's sweep, as any refused delivery's. One a job is running has its next write refused at open, and its settle is
+    /// answered quietly; one whose write is on the wire holds the partition until it commits, so it's settled after.
+    /// </summary>
+    private static string Ending(string schema) => $$"""
+        create or replace function {{schema}}.levee_partition_end_inbound(p_partition text) returns void language plpgsql volatile security definer
+          set search_path = {{schema}}, pg_temp
+          as $$
+          begin
+            update {{schema}}.{{InboundTable}} r set state = 'refused', code = '{{LeveeErrors.PartitionEnded}}', reason = '{{EndedReason}}', settled_at = clock_timestamp()
+              where r.state = 'pending' and ({{LeveeSchema.InPartition("r.bound_scope", "p_partition")}}
+                or r.{{InboundPartitionColumn}} = p_partition or r.{{InboundHandedColumn}} = p_partition);
+          end $$;
+        revoke all on function {{schema}}.levee_partition_end_inbound(text) from public;
+        """;
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
         [.. InboundFunctions(schema).Concat(InboundPollFunctions(schema)).Concat(InboundSocketFunctions(schema)).Concat(AdminFunctions(schema))
@@ -46,6 +71,7 @@ internal sealed class InboundSchema : ModuleSchema
         create or replace function {{schema}}.levee_inbound_admin_replayable(r {{schema}}.{{InboundTable}}, p_windows jsonb) returns boolean
           language sql stable set search_path = {{schema}}, pg_temp
           as $$ select r.state not in ('pending', 'processed') and r.payload is not null and coalesce(p_windows ? r.source, false)
+                   and not {{schema}}.levee_inbound_ended(r)
                    and (r.settled_at is null
                      or r.settled_at + make_interval(secs => (p_windows ->> r.source)::double precision) > clock_timestamp()) $$;
         -- Newest first, a page at a time below (p_before_at, p_before_id); every scope's, parent's, partition's and holder's.
@@ -74,11 +100,18 @@ internal sealed class InboundSchema : ModuleSchema
           language plpgsql security definer set search_path = {{schema}}, pg_temp
           as $$
           declare r {{schema}}.{{InboundTable}};
+          declare v_partition text;
           begin
             perform {{schema}}.levee_inbound_admin_guard();
+            -- Its partition held before its row, which an ending settles: an ended one's is refused, one ending waits for it.
+            select {{schema}}.levee_inbound_partition(d) into v_partition from {{schema}}.{{InboundTable}} d where d.id = p_receipt and d.source = p_source;
+            {{LeveeSchema.PartitionFenced(schema, "v_partition")}}
             select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt and i.source = p_source for update;
             if not found then
               return 'not_found';
+            end if;
+            if {{schema}}.levee_inbound_partition(r) is distinct from v_partition then
+              raise exception 'Delivery %''s binding changed as it was replayed', r.id using errcode = '40001';
             end if;
             if r.state = 'pending' then
               return 'unfinished';
@@ -931,6 +964,40 @@ internal sealed class InboundSchema : ModuleSchema
                     'claimed_until', c.claimed_until, 'version', c.xmin::text)
                   from {{schema}}.{{InboundSocketTable}} c where c.source = p_source order by c.namespace;
               end $$;
+            -- The partition a delivery writes in (version 5): its scope's, its partition, or the one a platform's was handed; null for
+            -- a parent's, and a platform's not handed.
+            create or replace function {{schema}}.levee_inbound_partition(p_receipt {{schema}}.{{InboundTable}}) returns text language sql immutable
+              set search_path = {{schema}}, pg_temp
+              as $$ select coalesce(split_part(p_receipt.bound_scope, '{{WorkScope.PartitionSeparator}}', 1), p_receipt.{{InboundPartitionColumn}}, p_receipt.{{InboundHandedColumn}}) $$;
+            -- Whether that partition was ended, read in the statement's snapshot: never, where Levee's schema ends none.
+            create or replace function {{schema}}.levee_inbound_ended(p_receipt {{schema}}.{{InboundTable}}) returns boolean language plpgsql stable
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if to_regclass('{{schema}}.{{LeveeSchema.PartitionEndedTable}}') is null then
+                  return false;
+                end if;
+                return exists (select 1 from {{schema}}.{{LeveeSchema.PartitionEndedTable}} e where e.partition = {{schema}}.levee_inbound_partition(p_receipt));
+              end $$;
+            -- Whether the delivery was settled by its partition's ending, or its job's write refused by it.
+            create or replace function {{schema}}.levee_inbound_ended_settled(p_receipt {{schema}}.{{InboundTable}}) returns boolean language sql immutable
+              set search_path = {{schema}}, pg_temp
+              as $$ select p_receipt.state = 'refused' and p_receipt.code is not distinct from '{{LeveeErrors.PartitionEnded}}' $$;
+            revoke all on function {{schema}}.levee_inbound_partition({{schema}}.{{InboundTable}}) from public;
+            revoke all on function {{schema}}.levee_inbound_ended({{schema}}.{{InboundTable}}) from public;
+            revoke all on function {{schema}}.levee_inbound_ended_settled({{schema}}.{{InboundTable}}) from public;
+            -- Whether a delivery may be kept under a binding to p_scope or p_partition: its partition held from its ending until the
+            -- transaction commits, so an ending under way waits for what's kept and then ends it, and false where it was ended.
+            -- Taken before the root's row is held, which an ending removing the app's rows locks.
+            create or replace function {{schema}}.levee_inbound_binding_live(p_scope text, p_partition text) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                {{LeveeSchema.PartitionFenced(schema, $"coalesce(split_part(p_scope, '{WorkScope.PartitionSeparator}', 1), p_partition)")}}
+                return true;
+              exception when sqlstate '{{LeveeSchema.PartitionEndedState}}' then
+                return false;
+              end $$;
             -- The job p_job's attempt p_attempted, held for share in this transaction, as the delivery's current job; raises
             -- LVJ01 when it isn't the one running.
             create or replace function {{schema}}.levee_inbound_attempt(p_receipt {{schema}}.{{InboundTable}}, p_jobs regclass, p_job bigint, p_attempted timestamptz)
@@ -960,6 +1027,10 @@ internal sealed class InboundSchema : ModuleSchema
               declare v_platform boolean;
               begin
                 select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt;
+                if found and {{schema}}.levee_inbound_ended_settled(r) then
+                  perform {{schema}}.levee_inbound_attempt(r, p_jobs, p_job, p_attempted);
+                  raise exception 'The partition % was ended', {{schema}}.levee_inbound_partition(r) using errcode = '{{LeveeSchema.PartitionEndedState}}';
+                end if;
                 if not found or r.state <> 'pending' then
                   raise exception 'Delivery % isn''t pending', p_receipt using errcode = 'LVJ01';
                 end if;
@@ -994,12 +1065,24 @@ internal sealed class InboundSchema : ModuleSchema
               returns text language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare r {{schema}}.{{InboundTable}};
+              declare v_ended boolean := false;
               begin
                 perform {{schema}}.levee_inbound_guard();
                 if coalesce(p_partition, '') = '' or strpos(p_partition, '{{WorkScope.PartitionSeparator}}') > 0 then
                   raise exception 'A delivery is handed a partition, not %', coalesce(p_partition, 'null') using errcode = '22023';
                 end if;
+                -- The partition held before the delivery's row, which its ending settles; one ended is handed to, and ends it.
+                begin
+                  {{LeveeSchema.PartitionFenced(schema, "p_partition")}}
+                exception when sqlstate '{{LeveeSchema.PartitionEndedState}}' then
+                  v_ended := true;
+                end;
                 select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt for update;
+                -- Settled by the ending under this very attempt: answered where it was handed, and its writes there are refused.
+                if found and {{schema}}.levee_inbound_ended_settled(r) and r.{{InboundHandedColumn}} is not null then
+                  perform {{schema}}.levee_inbound_attempt(r, p_jobs, p_job, p_attempted);
+                  return r.{{InboundHandedColumn}};
+                end if;
                 if not found or r.state <> 'pending' then
                   raise exception 'Delivery % isn''t pending', p_receipt using errcode = 'LVJ01';
                 end if;
@@ -1013,7 +1096,10 @@ internal sealed class InboundSchema : ModuleSchema
                 if exists (select 1 from {{schema}}.{{InboundPlatformWriteTable}} w where w.receipt = r.id) then
                   return '';
                 end if;
-                update {{schema}}.{{InboundTable}} i set {{InboundHandedColumn}} = p_partition where i.id = r.id;
+                update {{schema}}.{{InboundTable}} i set {{InboundHandedColumn}} = p_partition,
+                    state = case when v_ended then 'refused' else i.state end, code = case when v_ended then '{{LeveeErrors.PartitionEnded}}' else i.code end,
+                    reason = case when v_ended then '{{EndedReason}}' else i.reason end, settled_at = case when v_ended then clock_timestamp() else i.settled_at end
+                  where i.id = r.id;
                 return p_partition;
               end $$;
             -- The delivery its job's attempt processes, as the attempt begins: counted once per attempt, whatever loads it.
@@ -1021,13 +1107,30 @@ internal sealed class InboundSchema : ModuleSchema
               returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare r {{schema}}.{{InboundTable}};
+              declare v_partition text;
               begin
                 perform {{schema}}.levee_inbound_guard();
+                -- Its partition held before its row: an ending under way is waited for, and then read.
+                select {{schema}}.levee_inbound_partition(d) into v_partition from {{schema}}.{{InboundTable}} d where d.job_table = p_jobs and d.job_id = p_job;
+                begin
+                  {{LeveeSchema.PartitionFenced(schema, "v_partition")}}
+                exception when sqlstate '{{LeveeSchema.PartitionEndedState}}' then
+                  null;
+                end;
                 select * into r from {{schema}}.{{InboundTable}} i where i.job_table = p_jobs and i.job_id = p_job for update;
                 if not found then
                   return null;
                 end if;
+                if {{schema}}.levee_inbound_partition(r) is distinct from v_partition then
+                  raise exception 'Delivery %''s binding changed as it was loaded', r.id using errcode = '40001';
+                end if;
                 perform {{schema}}.levee_inbound_attempt(r, p_jobs, p_job, p_attempted);
+                -- Kept, reopened or handed to a partition since ended: settled here, never processed.
+                if r.state = 'pending' and {{schema}}.levee_inbound_ended(r) then
+                  update {{schema}}.{{InboundTable}} i set state = 'refused', code = '{{LeveeErrors.PartitionEnded}}', reason = '{{EndedReason}}',
+                      settled_at = clock_timestamp()
+                    where i.id = r.id returning * into r;
+                end if;
                 if r.state = 'pending' and r.last_attempted_at is distinct from p_attempted then
                   update {{schema}}.{{InboundTable}} i set attempts = i.attempts + 1, last_attempted_at = p_attempted where i.id = r.id
                     returning * into r;
@@ -1064,6 +1167,11 @@ internal sealed class InboundSchema : ModuleSchema
                   raise exception 'A delivery doesn''t end %', p_state;
                 end if;
                 select * into r from {{schema}}.{{InboundTable}} i where i.job_table = p_jobs and i.job_id = p_job for update;
+                -- Its partition's ending settled it under this very attempt, which finishes as it is: no rescuer takes it over.
+                if found and {{schema}}.levee_inbound_ended_settled(r) then
+                  perform {{schema}}.levee_inbound_attempt(r, p_jobs, p_job, p_attempted);
+                  return;
+                end if;
                 if not found or r.state <> 'pending' then
                   raise exception 'Job %''s delivery isn''t pending', p_job using errcode = 'LVJ01';
                 end if;
@@ -1156,7 +1264,8 @@ internal sealed class InboundSchema : ModuleSchema
             -- A source's deliveries the transaction may see, received since p_since, oldest first; never a payload.
             create or replace function {{schema}}.levee_inbound_list(p_source text, p_since timestamptz, p_take integer) returns setof jsonb
               language sql stable security definer set search_path = {{schema}}, pg_temp
-              as $$ select to_jsonb(r) - 'payload' || jsonb_build_object('replayable', r.state not in ('pending', 'processed') and r.payload is not null)
+              as $$ select to_jsonb(r) - 'payload' || jsonb_build_object('replayable', r.state not in ('pending', 'processed') and r.payload is not null
+                      and not {{schema}}.levee_inbound_ended(r))
                     from {{schema}}.{{InboundTable}} r
                     where r.source = p_source and r.last_received_at >= p_since and {{schema}}.levee_inbound_visible(r)
                     order by r.received_at, r.id
@@ -1178,8 +1287,19 @@ internal sealed class InboundSchema : ModuleSchema
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare r {{schema}}.{{InboundTable}};
+              declare v_partition text;
               begin
-                -- Held to the caller before anything is locked: another scope's delivery is neither seen nor held up.
+                -- Held to the caller before anything is locked or held: another scope's delivery is neither seen nor held up. Then its
+                -- partition held before its row, which an ending settles: an ended one's is refused, one ending waits for it.
+                select {{schema}}.levee_inbound_partition(d) into v_partition from {{schema}}.{{InboundTable}} d
+                  where d.id = p_receipt and ({{schema}}.levee_platform() or (d.bound_scope is not null and d.bound_scope = {{schema}}.levee_scope())
+                    or (d.{{InboundPartitionColumn}} is not null and {{schema}}.levee_scope() <> ''
+                        and d.{{InboundPartitionColumn}} = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1)))
+                    and {{schema}}.levee_inbound_holds(d);
+                if not found then
+                  return 'not_found';
+                end if;
+                {{LeveeSchema.PartitionFenced(schema, "v_partition")}}
                 select * into r from {{schema}}.{{InboundTable}} i
                   where i.id = p_receipt and ({{schema}}.levee_platform() or (i.bound_scope is not null and i.bound_scope = {{schema}}.levee_scope())
                     or (i.{{InboundPartitionColumn}} is not null and {{schema}}.levee_scope() <> ''
@@ -1188,6 +1308,9 @@ internal sealed class InboundSchema : ModuleSchema
                   for update;
                 if not found then
                   return 'not_found';
+                end if;
+                if {{schema}}.levee_inbound_partition(r) is distinct from v_partition then
+                  raise exception 'Delivery %''s binding changed as it was replayed', r.id using errcode = '40001';
                 end if;
                 if r.state = 'pending' then
                   return 'unfinished';
@@ -1368,7 +1491,10 @@ internal sealed class InboundSchema : ModuleSchema
         $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer, text)";
 
     /// <summary>What the runtime role is granted of a vendor's deliveries: every one of their functions it calls.</summary>
-    internal static string[] InboundFunctions(string schema) => [HolderAccept(schema), .. InboundFunctionsBeforeHolders(schema)];
+    internal static string[] InboundFunctions(string schema) => [HolderAccept(schema), BindingLive(schema), .. InboundFunctionsBeforeHolders(schema)];
+
+    /// <summary>What every path that keeps a delivery asks first, before the root it's bound by (version 5).</summary>
+    internal static string BindingLive(string schema) => $"{schema}.levee_inbound_binding_live(text, text)";
 
     /// <summary>What a webhook's Host from before 0.17.0 calls, its accept binding no holder.</summary>
     internal static string[] InboundFunctionsBeforeHolders(string schema) =>

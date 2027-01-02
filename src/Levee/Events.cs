@@ -383,6 +383,12 @@ internal sealed record HttpArrival(string Route, string Method)
     /// <summary>What the request says sent it (<see cref="ReportedOrigin.Header"/>): one of <see cref="ReportedOrigin"/>'s, or null.</summary>
     public string? Origin { get; init; }
 
+    /// <summary>
+    /// The subject of the person's own token Levee's authentication validated for the request, the caller mapped from it: what an
+    /// account's ending is asked by (<see cref="ICallerAccount"/>). Null for any other credential, or the app's own authentication.
+    /// </summary>
+    public string? Person { get; init; }
+
     /// <summary>The status Levee's endpoints answer it with: the problem's, or 200.</summary>
     public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Code, error.Kind)) { Origin = Origin };
 }

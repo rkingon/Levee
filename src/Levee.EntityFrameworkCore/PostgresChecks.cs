@@ -157,6 +157,14 @@ internal static class PostgresChecks
         + "installation from before 0.12.0), or the runtime role isn't granted levee_quota_take_across, so the app doesn't start. Fix: as the schema's "
         + "owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
+    /// <summary>{0} the operations; {1} "ends its partition" or "end their partitions"; {2} Levee's schema; {3} that schema as UpgradeLeveeSchema takes it, none for public.</summary>
+    public static readonly StartupCheck PartitionEndNotInstalledAtStart = new(Area,
+        "{0} {1} (EndsPartition = true), and {2}'s Levee schema can't end one (an installation from before 0.37.0, or "
+        + "a migration recorded without UpgradeLeveeSchema()), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, add a "
+        + "new migration (dotnet ef migrations add LeveeEnding) whose Up is migrationBuilder.UpgradeLeveeSchema({3}), then run the Tool as every "
+        + "deploy does (the migrations, LeveeSchema.Modules(LeveeComposition.Modules), the grants). A migration already applied isn't run again, so "
+        + "the call goes in a new one.");
+
     public static readonly StartupCheck ParentLevelNotInstalled = new(Area,
         "{0} {1} at the caller's parent's level (Level = ScopeLevel.Parent), and {2}'s Levee schema can't hold a caller to its parent (an installation "
         + "from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run "
@@ -185,6 +193,48 @@ internal static class PostgresChecks
         + "runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run "
         + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
         + "dotnet levee db grants).");
+
+    public static readonly RunTimeCheck OwnerWriteIsolated = new(Area,
+        "The owner's transaction writes into {0}, and it isn't at read committed, so it couldn't see the partition ended while it waited. "
+        + "Fix: begin it at read committed, the default: connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).");
+
+    public static readonly RunTimeCheck OwnerPartitionEnded = new(Area,
+        "The owner's transaction writes into {0}, which was ended, and an ended partition is never written again, so nothing is changed. "
+        + "Fix: write into a partition that's live; an ended one's key never comes back.");
+
+    public static readonly RunTimeCheck PartitionEndNotInstalled = new(Area,
+        "{0} ends its partition, and {1}'s Levee schema can't end one (an installation from before 0.37.0), so nothing is changed. "
+        + "Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), "
+        + "then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
+
+    public static readonly RunTimeCheck PartitionFenceUngranted = new(Area,
+        "Work in {0} can't be held to its partition: {1}'s Levee schema ends partitions, and the runtime role isn't granted what holds a partition's work from "
+        + "its ending (an earlier release's grants rerun since), so it's refused rather than run unheld. Fix: as the schema's owner, run this release's grants "
+        + "for the runtime role (LeveeSchema.Grants, dotnet levee db grants).");
+
+    public static readonly RunTimeCheck PartitionLeftBehind = new(Area,
+        "{0} ended the partition {1}, and rows of it are left in {2}, so the write is rolled back and the partition stays. "
+        + "Fix: remove them in {0}'s handler before it returns, or declare what each table's rows become in a migration, as the schema's owner: "
+        + "migrationBuilder.RemoveAtEnding(\"<your_table>\") where Levee removes them, or migrationBuilder.KeepAfterEnding(\"<your_table>\", \"<why they're kept>\", KeptFor.Days(<days>)) "
+        + "where they're kept (KeptFor.Ever for no end). A table declared removed whose rows another still references keeps them: declare or remove that one too.");
+
+    /// <summary>{0} is KeepAfterEnding or RemoveAtEnding; {1} its table; {2} Levee's schema; {3} that schema as UpgradeLeveeSchema takes it, none for public.</summary>
+    public static readonly RunTimeCheck DispositionBeforeUpgrade = new(Area,
+        "{0}(\"{1}\") declares what the table's rows become once their partition ends, and {2}'s Levee schema can't end one yet (from "
+        + "before 0.37.0), so the migration stops here. Fix: call migrationBuilder.UpgradeLeveeSchema({3}) before it, first in this "
+        + "migration's Up or in an earlier migration that hasn't been applied.");
+
+    public static readonly RunTimeCheck AccountEndNotInstalled = new(Area,
+        "{0} ends its caller's account, and {1}'s Levee schema can't end a subject's memberships (an installation from before 0.37.0), or the runtime role "
+        + "isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade "
+        + "(migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants "
+        + "(LeveeSchema.Grants, dotnet levee db grants).");
+
+    public static readonly RunTimeCheck PartitionKeptUncleared = new(Area,
+        "The rows of ended partitions kept in {0} past the period it's kept for weren't removed: {1}. Fix: where rows of another table "
+        + "reference them, that table's rows of the partition go first (declare it RemoveAtEnding, or KeepAfterEnding for no longer); where "
+        + "a table can't be swept (partitioned, inheriting, isolated by more than one column, under a policy of the app's own), declare it KeptFor.Ever and remove its rows "
+        + "yourself; otherwise what the database answered. Every sweep tries it again.");
 
     public static readonly RunTimeCheck ParentEndNotInstalled = new(Area,
         "{0} asked IMemberships to end the parent {1}, and {2}'s Levee schema can't end one (an installation from before 0.20.0), or the runtime role "

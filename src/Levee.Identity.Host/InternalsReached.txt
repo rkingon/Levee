@@ -444,6 +444,7 @@ Levee.EntityFrameworkCore.IdentitySchema.ServerHistory
 Levee.EntityFrameworkCore.IdentitySchema.UsersHistory
 Levee.EntityFrameworkCore.LeveeOwner.RegisteredClientHolderAsync(System.Data.Common.DbTransaction, string, string, System.Threading.CancellationToken)
 Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions.HostStartedAt(Microsoft.Extensions.DependencyInjection.IServiceCollection)
+Levee.EntityFrameworkCore.LeveeSchema.AccountEndingWait
 Levee.EntityFrameworkCore.MadeDataSource
 Levee.EntityFrameworkCore.MadeDataSource.Ceiling
 Levee.EntityFrameworkCore.MadeDataSource.Login
@@ -459,8 +460,14 @@ Levee.Identity.HeldConnection.Grant
 Levee.Identity.HeldConnection.Refreshes
 Levee.Identity.HeldConnection.Resource
 Levee.Identity.HeldConnection.SignedIn
+Levee.Identity.IProviderEndings
+Levee.Identity.IProviderEndings.FinishAsync(string, System.Threading.CancellationToken)
+Levee.Identity.IProviderEndings.MissingAsync(System.Threading.CancellationToken)
+Levee.Identity.IProviderEndings.ProveAsync(string, System.Threading.CancellationToken)
+Levee.Identity.IdentityCallerAccount
 Levee.Identity.IdentityModuleSchema
 Levee.Identity.IdentityModuleSchema.Name
+Levee.Identity.IdentityModuleSchema.ProofLifetime
 Levee.Identity.PostgresStaffConnections
 Levee.Identity.PostgresStaffConnections.EndAsync(string, System.TimeSpan?, System.Threading.CancellationToken)
 Levee.Identity.PostgresStaffConnections.EndClientAsync(string, System.Threading.CancellationToken)

@@ -83,6 +83,8 @@ plan set first is one ([A person founds a tenant](decisions/a-person-founds-a-te
 and flag reads, an operation behind a flag, a quota counted by scope, and a listing that holds an operation behind a
 flag. What it allows is unknown, so nothing guesses.
 An operation that reads none of these runs, and its settings, which are the partition's and not its plan's, still read.
+A partition ended ([A partition ended](security.md#a-partition-ended)) takes its plan, flags and settings with it, and the
+platform sets none for it after (`scope.ended`).
 
 **Held:** `levee_tenant_plan` is read by its partition alone and written by a platform operation alone, by Postgres's
 policy ([Read by a partition, written by the platform](postgres.md#read-by-a-partition-written-by-the-platform)); the

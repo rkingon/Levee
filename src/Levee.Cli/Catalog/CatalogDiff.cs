@@ -285,6 +285,13 @@ internal static class CatalogDiff
                     + "Fix: keep it as it was; what a person approves is an operation of its own, beside this one."
                 : "no longer destructive: a call runs without a person's approval.");
         }
+        if (was.EndsPartition != now.EndsPartition)
+        {
+            Change(was.EndsPartition, was.EndsPartition
+                ? "no longer ends its partition: a client that sends it to close an account or a tenant has it refused, and the partition stays. "
+                    + "Fix: keep EndsPartition = true on it; a write that doesn't end it is an operation of its own, beside this one."
+                : "now may end its partition: a call ends it, where its handler does.");
+        }
         if (was.Summary != now.Summary)
         {
             Change(false, "its summary changed.");

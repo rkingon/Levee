@@ -2365,3 +2365,15 @@ Levee.SignInCodeVerdict
 Levee.SignInCodeVerdict.Expired = 2 -> Levee.SignInCodeVerdict
 Levee.SignInCodeVerdict.Right = 1 -> Levee.SignInCodeVerdict
 Levee.SignInCodeVerdict.Wrong = 0 -> Levee.SignInCodeVerdict
+const Levee.LeveeErrors.PartitionEnded = "scope.ended" -> string!
+const Levee.LeveeErrors.PartitionHeld = "scope.partition_held" -> string!
+Levee.IMemberships.EndAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.OperationAttribute.EndsPartition.get -> bool
+Levee.OperationAttribute.EndsPartition.set -> void
+Levee.OperationDescriptor.EndingPartition() -> Levee.OperationDescriptor!
+Levee.OperationDescriptor.EndsPartition.get -> bool
+const Levee.LeveeErrors.AccountEnded = "account.ended" -> string!
+const Levee.LeveeErrors.AccountPersonOnly = "account.person_only" -> string!
+Levee.ICallerAccount
+Levee.ICallerAccount.EndAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.ICallerAccount.JudgeAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

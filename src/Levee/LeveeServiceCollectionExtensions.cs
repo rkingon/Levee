@@ -122,6 +122,7 @@ public static class LeveeServiceCollectionExtensions
         // Levee.Identity's Host side's where the process activates it (AddLeveeIdentity), whichever is registered first.
         services.TryAddScoped<IConsents, UnservedConsents>();
         services.TryAddScoped<IAddressHolders, UnservedAddressHolders>();
+        services.TryAddScoped<ICallerAccount, UnservedCallerAccount>();
         return services;
     }
 

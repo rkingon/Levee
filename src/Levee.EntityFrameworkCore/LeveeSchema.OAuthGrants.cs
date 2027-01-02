@@ -246,6 +246,7 @@ public static partial class LeveeSchema
               as $$
               declare g {{schema}}.{{OAuthGrantTable}};
               begin
+                {{Unended(schema, "p_home")}}
                 if p_make then
                   insert into {{schema}}.{{OAuthGrantTable}} (scope, partitioned, provider, connection) values (p_home, p_partitioned, p_provider, p_connection)
                     on conflict do nothing;
@@ -272,6 +273,23 @@ public static partial class LeveeSchema
             -- A row removed, or given another grant (by any write, a trigger's included), retires the grant it named, in that write's
             -- transaction: recorded whatever the provider, and every grant kept of it forgotten. Its arguments are the row's key
             -- column and grant column, as the owner's HoldAggregates read them from the model.
+            -- p_connection's grant retired: recorded whatever the provider, and every grant kept of it forgotten, in the caller's
+            -- transaction (a row's removal, or its partition's ending).
+            create or replace function {{schema}}.levee_oauth_grant_retire_connection(p_connection text) returns void language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                insert into {{schema}}.{{OAuthRetiredTable}} (connection, at) values (p_connection, clock_timestamp()) on conflict do nothing;
+                update {{schema}}.{{OAuthGrantTable}} r set consent = r.consent + 1, generation = r.consent + 1, pending = null, state = 'none',
+                    access_token = null, access_until = null, refresh_token = null, claim = null, claimed_until = null, ended_claim = null,
+                    pending_staged = false, staged = null, staged_access = null, staged_access_until = null, staged_refresh = null, staged_until = null,
+                    updated_at = clock_timestamp()
+                  where r.connection = p_connection;
+                -- Only tidied: an attempt begun before this retirement can't finish (its grant's consent moved on), so none is waited for.
+                delete from {{schema}}.{{OAuthAttemptTable}} a where a.ctid in
+                  (select x.ctid from {{schema}}.{{OAuthAttemptTable}} x where x.connection = p_connection for update skip locked);
+              end $$;
+            revoke all on function {{schema}}.levee_oauth_grant_retire_connection(text) from public;
             create or replace function {{schema}}.levee_oauth_grant_retire() returns trigger language plpgsql security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -292,15 +310,7 @@ public static partial class LeveeSchema
                 select format('%s.%s/%s/%s', n.nspname, c.relname, v_old ->> tg_argv[0], v_old ->> tg_argv[1]) into v_connection
                   from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
                   where c.oid = coalesce(pg_catalog.pg_partition_root(tg_relid), tg_relid);
-                insert into {{schema}}.{{OAuthRetiredTable}} (connection, at) values (v_connection, clock_timestamp()) on conflict do nothing;
-                update {{schema}}.{{OAuthGrantTable}} r set consent = r.consent + 1, generation = r.consent + 1, pending = null, state = 'none',
-                    access_token = null, access_until = null, refresh_token = null, claim = null, claimed_until = null, ended_claim = null,
-                    pending_staged = false, staged = null, staged_access = null, staged_access_until = null, staged_refresh = null, staged_until = null,
-                    updated_at = clock_timestamp()
-                  where r.connection = v_connection;
-                -- Only tidied: an attempt begun before this retirement can't finish (its grant's consent moved on), so none is waited for.
-                delete from {{schema}}.{{OAuthAttemptTable}} a where a.ctid in
-                  (select x.ctid from {{schema}}.{{OAuthAttemptTable}} x where x.connection = v_connection for update skip locked);
+                perform {{schema}}.levee_oauth_grant_retire_connection(v_connection);
                 return null;
               end $$;
             -- The code recorded and a consent's turn taken, in one commit, with the home its tokens are sealed under: no turn when
@@ -342,6 +352,7 @@ public static partial class LeveeSchema
               declare v_partitioned boolean;
               begin
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
+                {{Unended(schema, "v_home")}}
                 return query select t.turn, t.home
                   from {{schema}}.levee_oauth_consent_turn(v_home, v_partitioned, p_provider, format('%s.%s/%s/%s', p_schema, p_table, p_key, p_grant), p_digest, false) t;
               end $$;
@@ -529,6 +540,7 @@ public static partial class LeveeSchema
                   raise exception 'A consent''s attempt for a holder keeps its sign-in and access word, and an ordinary one neither' using errcode = '22023';
                 end if;
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
+                {{Unended(schema, "v_home")}}
                 -- Read, never held: a begin's transaction is the operation's, and a send later in it takes the grant beside.
                 if exists (select 1 from {{schema}}.{{OAuthGrantTable}} r where r.provider = p_provider and r.connection = v_connection
                            and (r.scope is distinct from v_home or r.partitioned is distinct from v_partitioned)) then

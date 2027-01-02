@@ -272,7 +272,8 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
 
     /// <summary>
     /// The signal listener's own connection, given another of the login's data sources than the one held: every watch is
-    /// answered the refusal, rather than waiting on a listener that retries it.
+    /// answered the refusal, rather than waiting on a listener that retries it. A watch of a tenant opens a unit of work to ask
+    /// whether the tenant was ended, so one opened on that data source is refused there first, answered as any operation is.
     /// </summary>
     [Fact]
     public async Task A_watch_is_answered_the_refusal_of_a_listener_given_another_data_source_of_its_login()
@@ -281,23 +282,25 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
         await using var first = LeveeDataSource.Create(settings, Production, "app");
         await using var second = LeveeDataSource.Create(settings, Production, "app");
         var pick = first;
-        using var host = Chosen(() => pick);
+        var logs = new Logs();
+        using var host = Chosen(() => pick, logs);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var tenant = $"t{Guid.CreateVersion7():N}";
         var ada = new Member($"ada@{tenant}", tenant);
         Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "held"), ada, Ct)).IsSuccess);
-        pick = second;
-
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         watching.CancelAfter(TimeSpan.FromSeconds(10));
-        var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
-        {
-            var watch = (await dispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token)).Value.GetAsyncEnumerator(watching.Token);
-            await watch.MoveNextAsync();
-        });
-        var refused = Assert.IsType<InvalidOperationException>(failed.InnerException);
 
+        var opened = await dispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token);
+        pick = second;
+        var failed = await Assert.ThrowsAsync<OperationFailedException>(async () => await opened.Value.GetAsyncEnumerator(watching.Token).MoveNextAsync());
+        var refusedOpening = await dispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token);
+
+        var refused = Assert.IsType<InvalidOperationException>(failed.InnerException);
         Assert.Contains("SampleDbContext's, listening for signals, and the one held before it", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(LeveeErrors.Internal, refusedOpening.Error?.Code);
+        Assert.Contains(logs.Entries, e => e.Exception is InvalidOperationException i
+            && i.Message.Contains("SampleDbContext's, chosen per call, and the one held before it", StringComparison.Ordinal));
     }
 
     // A library's store, as sign-in's is: a context of its own whose connections open outside an operation.
@@ -476,16 +479,20 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
         var watch = (await dispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token)).Value.GetAsyncEnumerator(watching.Token);
         Assert.True(await watch.MoveNextAsync());
         await watch.DisposeAsync();
-        using var refusedHost = Chosen(() => unexempt);
+        // Opened on the exempt pool, as a watch of a tenant opens a unit of work to ask whether the tenant was ended; listening on the other.
+        var refusedPick = exempt;
+        var logs = new Logs();
+        using var refusedHost = Chosen(() => refusedPick, logs);
         var refusedDispatcher = refusedHost.Services.GetRequiredService<Dispatcher>();
 
-        var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
-        {
-            var refusedWatch = (await refusedDispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token)).Value.GetAsyncEnumerator(watching.Token);
-            await refusedWatch.MoveNextAsync();
-        });
+        var refusedOpened = await refusedDispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token);
+        refusedPick = unexempt;
+        var failed = await Assert.ThrowsAsync<OperationFailedException>(async () => await refusedOpened.Value.GetAsyncEnumerator(watching.Token).MoveNextAsync());
+        var refusedOpening = await refusedDispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token);
 
         Assert.Contains("SampleDbContext, listening for signals: SSL Mode=Prefer", Assert.IsType<InvalidOperationException>(failed.InnerException).Message, StringComparison.Ordinal);
+        Assert.Equal(LeveeErrors.Internal, refusedOpening.Error?.Code);
+        Assert.Contains(logs.Entries, e => e.Exception is InvalidOperationException i && i.Message.Contains("SSL Mode=Prefer", StringComparison.Ordinal));
     }
 
     /// <summary>

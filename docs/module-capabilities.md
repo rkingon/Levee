@@ -14,14 +14,14 @@ never edited: `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` rewrites i
 | Package | Module | Schema | Host side | Oxbow jobs | Provides |
 |---|---|---|---|---|---|
 | `Levee.Admin` | `admin` | none | · | · | · |
-| `Levee.ApiAccess` | `api_access` | 5 | `Levee.ApiAccess.Host` | · | `IApiKeys`, `IRegisteredClients` |
+| `Levee.ApiAccess` | `api_access` | 6 | `Levee.ApiAccess.Host` | · | `IApiKeys`, `IRegisteredClients` |
 | `Levee.Events` | `events` | 3 | · | ✓ | · |
-| `Levee.Identity` | `identity` | 4 | `Levee.Identity.Host` | · | `IStaff` |
-| `Levee.Inbound` | `inbound` | 4 | `Levee.Inbound.Host` | ✓ | `IInboundDeliveries` |
-| `Levee.Invitations` | `invitations` | 6 | · | · | `IInvitations` |
+| `Levee.Identity` | `identity` | 5 | `Levee.Identity.Host` | · | `IStaff` |
+| `Levee.Inbound` | `inbound` | 5 | `Levee.Inbound.Host` | ✓ | `IInboundDeliveries` |
+| `Levee.Invitations` | `invitations` | 7 | · | · | `IInvitations` |
 | `Levee.Organizations` | `organizations` | none | · | · | · |
-| `Levee.Plans` | `plans` | 1 | · | · | `IPlans` |
-| `Levee.Webhooks` | `webhooks` | 3 | · | ✓ | `IWebhooks` |
+| `Levee.Plans` | `plans` | 2 | · | · | `IPlans` |
+| `Levee.Webhooks` | `webhooks` | 4 | · | ✓ | `IWebhooks` |
 <!-- end-generated -->
 
 ## The capabilities

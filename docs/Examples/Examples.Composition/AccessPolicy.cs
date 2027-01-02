@@ -28,6 +28,9 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
+            // A person's own account, closed or deleted by that person alone: no delegate, client or owner of another tenant.
+            (_, var caller) when request.Input is CloseAccount or DeleteAccount => caller is Person p && request.Scope.Key == p.Subject ? null
+                : Error.Forbidden("access.denied", "An account is closed by its own person."),
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("member" or "owner", Person) => null, // a person signed in: the database holds them to the tenants they belong to, by role
             ("person", Person) => null, // what any person may do before they belong: found a tenant, answer an invitation

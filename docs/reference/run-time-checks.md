@@ -1111,6 +1111,12 @@ IFlags was asked whether … is on, and nothing answers it: the app neither regi
 
 ## Postgres
 
+### Account end not installed
+
+```text wrap
+… ends its caller's account, and …'s Levee schema can't end a subject's memberships (an installation from before 0.37.0), or the runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Across scopes not owner
 
 ```text wrap
@@ -1169,6 +1175,12 @@ The cursor isn't one of …'s pages: its key isn't a …. Fix: hand AfterAsync t
 
 ```text wrap
 … asked IMemberships for the membership directory, and …'s Levee schema can't list it (an installation from before 0.18.0, or Levee.Invitations' from before its version 3), or the runtime role isn't granted what does (an earlier release's grants rerun since). Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Disposition before upgrade
+
+```text wrap
+…("…") declares what the table's rows become once their partition ends, and …'s Levee schema can't end one yet (from before 0.37.0), so the migration stops here. Fix: call migrationBuilder.UpgradeLeveeSchema(…) before it, first in this migration's Up or in an earlier migration that hasn't been applied.
 ```
 
 ### Feed query shape
@@ -1249,6 +1261,18 @@ A feed's cursor at now was asked of a standby, whose snapshot doesn't say which 
 The app's DbContext ran a command outside an operation's unit of work (…), so it's not authorized, scoped or audited. Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().
 ```
 
+### Owner partition ended
+
+```text wrap
+The owner's transaction writes into …, which was ended, and an ended partition is never written again, so nothing is changed. Fix: write into a partition that's live; an ended one's key never comes back.
+```
+
+### Owner write isolated
+
+```text wrap
+The owner's transaction writes into …, and it isn't at read committed, so it couldn't see the partition ended while it waited. Fix: begin it at read committed, the default: connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).
+```
+
 ### Parent admin not installed
 
 ```text wrap
@@ -1271,6 +1295,30 @@ The app's DbContext ran a command outside an operation's unit of work (…), so 
 
 ```text wrap
 Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee schema can't hold it to its membership there (an installation from before 0.10.0), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Partition end not installed
+
+```text wrap
+… ends its partition, and …'s Levee schema can't end one (an installation from before 0.37.0), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Partition fence ungranted
+
+```text wrap
+Work in … can't be held to its partition: …'s Levee schema ends partitions, and the runtime role isn't granted what holds a partition's work from its ending (an earlier release's grants rerun since), so it's refused rather than run unheld. Fix: as the schema's owner, run this release's grants for the runtime role (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Partition kept uncleared
+
+```text wrap
+The rows of ended partitions kept in … past the period it's kept for weren't removed: …. Fix: where rows of another table reference them, that table's rows of the partition go first (declare it RemoveAtEnding, or KeepAfterEnding for no longer); where a table can't be swept (partitioned, inheriting, isolated by more than one column, under a policy of the app's own), declare it KeptFor.Ever and remove its rows yourself; otherwise what the database answered. Every sweep tries it again.
+```
+
+### Partition left behind
+
+```text wrap
+… ended the partition …, and rows of it are left in …, so the write is rolled back and the partition stays. Fix: remove them in …'s handler before it returns, or declare what each table's rows become in a migration, as the schema's owner: migrationBuilder.RemoveAtEnding("<your_table>") where Levee removes them, or migrationBuilder.KeepAfterEnding("<your_table>", "<why they're kept>", KeptFor.Days(<days>)) where they're kept (KeptFor.Ever for no end). A table declared removed whose rows another still references keeps them: declare or remove that one too.
 ```
 
 ### Quota uncounted
@@ -1473,6 +1521,12 @@ EnableDeclaredSearch was called in a migration with no Designer, so it has no ta
 
 ## Security
 
+### Address ending
+
+```text wrap
+The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the account … still holds as it ends, its finisher not done after it was run. Fix: run the Tool again once sign-in's sweep has finished that account's ending (select finished_at from identity.levee_account_endings where subject = '…' answers a time).
+```
+
 ### Address held as
 
 ```text wrap
@@ -1585,6 +1639,42 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 
 ```text wrap
 … asked IMemberships for the membership directory, every parent's, which is the platform's to read, from an operation across every scope (Platform = true). Fix: list the parents from a platform operation, [Operation(..., Platform = true)]; a member lists their own with MineAsync, from an unscoped read.
+```
+
+### End by held
+
+```text wrap
+… asked IMemberships to end its partition as …, a caller …, which reaches a part of it, never all of it. Fix: end it as a caller bound to the partition whole, a person who's its member or a credential issued at its own key with no holder.
+```
+
+### End outside partition
+
+```text wrap
+… asked IMemberships to end …: a partition is ended whole, from a write at its own key, never a mode or subscope of it (the part after the key's first ':'). Fix: send … with the partition's own key as its ScopeKey….
+```
+
+### End sent
+
+```text wrap
+… ends its partition, and it was sent from inside …, whose transaction may hold the partition until it commits, so the ending would wait on it. Fix: send … from the caller, as its own request, once … has committed.
+```
+
+### End undeclared
+
+```text wrap
+… asked IMemberships to end its partition without declaring it: the write that ends a partition holds it from every other write as its unit of work opens, which only its declaration does. Fix: declare it [Operation("…", "<your-access>", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)], its input an IScopedOperation whose ScopeKey is the partition.
+```
+
+### Ending sends
+
+```text wrap
+… ended its caller's account, which holds their memberships and their subject until it commits, and it sends …, a write, which could wait on them. Fix: do what … does in …'s own handler, before the account is ended; anything after it is sent by someone else once … has committed.
+```
+
+### Ending sends
+
+```text wrap
+… ends its partition, which holds the partition from every other write until it commits, and it sends …, a write, which would wait on it. Fix: do what … does to the partition in …'s own handler, which shares its transaction; send … from the caller once … has committed where it's another partition's.
 ```
 
 ### Enqueued
@@ -1713,6 +1803,12 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 … asked … to … the parent …, and …'s Levee schema doesn't hold Levee's invitations (the module isn't installed, or from before 0.12.0), or the runtime role isn't granted their functions (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### No account
+
+```text wrap
+… asked for the ending of …, which is no account of the identity provider's, so nothing was ended. Fix: end the account of the person whose own write it is, context.Principal.Subject.
+```
+
 ### No address
 
 ```text wrap
@@ -1723,6 +1819,12 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 
 ```text wrap
 … is destructive, so a person approves each call of it, and no one approves a call of this caller's, so none can be: nothing was done. Fix: send … as a caller the app's approval serves: with Levee.Identity's, a staff member of the platform's staff the app keeps (services.AddLeveeOperations(configuration, o => o.Staff()), a live grant matching them), or a client one connected; opened beyond staff (o.BeyondStaff), it's still approved for staff alone.
+```
+
+### No provider
+
+```text wrap
+… asked for an account's ending in a process without Levee.Identity's provider, which alone proves the app's transaction reaches its store. Fix: end the account from an operation of the Host that composes Levee.Identity's sign-in.
 ```
 
 ### No verified addresses
@@ -1747,6 +1849,30 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 
 ```text wrap
 … asked IAddressHolders who holds an address …: who holds an address is the platform's own to ask, never a person's or a tenant's client's, whatever the access policy grants. Fix: ask it from an operation declared [Operation(..., Platform = true, Internal = true)] that the system, staff ([SignedIn(Caller.Staff)]) or the platform's client ([SignedIn(Caller.Platform)]) sends.
+```
+
+### Not write
+
+```text wrap
+… asked ICallerAccount to end its caller's account without declaring a write, and the ending commits with the write it's part of. Fix: declare it [Operation("…", "<your-access>", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)].
+```
+
+### Not write
+
+```text wrap
+… asked for an account's ending without declaring a write, and an ending commits with the write it's part of. Fix: end the account from the person's own write (Effects = Effects.Write).
+```
+
+### Older
+
+```text wrap
+An account's ending needs module …'s schema at version … in …, which hasn't been installed there. Fix: run the Tool's migrations as the owner (ModuleSchemas installs the module's schema), then LeveeSchema.Grants(<YourAppRole>).
+```
+
+### Outside handler
+
+```text wrap
+ICallerAccount was asked to end an account outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: end the account in the handler of the person's own write, awaited before it returns.
 ```
 
 ### Outside handler
@@ -1777,6 +1903,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 
 ```text wrap
 IRegisteredClients was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: register, revoke and list clients in the handler of the scope's operation, awaited before it returns.
+```
+
+### Outside handler
+
+```text wrap
+An account's ending was asked for outside an operation's handler, where no unit of work holds it to a write. Fix: end the account in the handler of the person's own write, awaited before it returns.
 ```
 
 ### Outside handler
@@ -1851,6 +1983,12 @@ IStaff was asked to … outside an operation's handler (an access policy, an adm
 A password was set, and the Host's sign-in declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())), or sign people in the ways it declares (a passkey, a code).
 ```
 
+### Provider ungranted
+
+```text wrap
+… ends its caller's account, and the identity login lacks …, which the ending's proof, its finisher or its sweep needs, so nothing was ended. Fix: as the owner, run LeveeIdentitySetup.Grants("identity") (the Tool's grants) after sign-in's store is migrated.
+```
+
 ### Scheme added as it runs
 
 ```text wrap
@@ -1879,6 +2017,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 
 ```text wrap
 … is destructive, so a person approves each call of it, and it was sent once by a claim, which a call a person approves keeps none of. Fix: send … as a call of its own once a person approves it, Idempotent or Conflicts so a retry does it once.
+```
+
+### Store older
+
+```text wrap
+An account's ending found the identity provider's store older than this release (…). Fix: run LeveeIdentitySetup.MigrateAsync(owner, ct) and LeveeIdentitySetup.Grants("identity") in the Tool, then end the account again.
 ```
 
 ### Tenant roles cached
@@ -1963,6 +2107,18 @@ ITenantRoles was asked to … outside an operation's handler (an access policy, 
 
 ```text wrap
 … implements … without it: Levee's own is registered where the app composes its store (AddLeveePostgres). Fix: implement … in …, or take Levee's IMemberships in place of the app's own.
+```
+
+### Unproved
+
+```text wrap
+The account … wasn't ended, and nothing changed: the identity provider's proof wasn't in the store the app's transaction reaches. Either the app's login (Postgres:Logins:app) and the identity login (Postgres:Logins:identity) reach different databases or servers, or the write held the proof past its five minutes. Fix: point both logins at the one database that holds Levee's schema and the identity schema; where they already do, end the account in a write that doesn't wait that long before it.
+```
+
+### Unserved
+
+```text wrap
+… asked ICallerAccount to end its caller's account in a process that signs no one in: the account is the identity provider's, ended where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that serves sign-in, referencing Levee.Identity.Host, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>)).
 ```
 
 ### Unserved

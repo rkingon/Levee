@@ -299,6 +299,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void Credit(Principal principal, CredentialKind? credential) => Credited.AddOrUpdate(principal, new StrongBox<CredentialKind?>(credential));
 
+    /// <summary>Whether <paramref name="principal"/> is a job's or a process's run, restored from what its enqueuer was.</summary>
+    internal static bool Restored(Principal principal) => Credited.TryGetValue(principal, out _);
+
     // Who each job's or process's run is recorded as: its enqueuer's kind, kept with it where the run's own principal would say
     // another (a connection's job, which runs with no authority of the system's but is no person's either).
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StrongBox<SubjectKind>> Recorded = [];
@@ -380,6 +383,20 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(from.Descriptor.Name, $"sends {descriptor.Name}",
                 "send it from the caller once this write has committed, or from a partition's write"));
         }
+        if (descriptor.EndsPartition && observed.SentBy is { } outer)
+        {
+            throw new InvalidOperationException(MembershipChecks.EndSent.Format(descriptor.Name, outer.Descriptor.Name));
+        }
+        // The ending holds its partition from every other write until it commits: one it sends would wait on it.
+        if (!descriptor.ReadOnly && Ending(observed.SentBy) is { } ending)
+        {
+            throw new InvalidOperationException(MembershipChecks.EndingSends.Format(ending.Descriptor.Name, descriptor.Name));
+        }
+        // An account's ending holds its person's memberships and subject until it commits: a write it sends could wait on them.
+        if (!descriptor.ReadOnly && EndingAccount(observed.SentBy) is { } closing)
+        {
+            throw new InvalidOperationException(AccountChecks.EndingSends.Format(closing.Descriptor.Name, descriptor.Name));
+        }
         // A parent's turn, and the membership rows it changed, are held until the sender commits: a write's pin could wait on them forever.
         if (!descriptor.ReadOnly && HoldingParentTurn(observed.SentBy) is { } holder)
         {
@@ -390,6 +407,32 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException(MembershipChecks.ParentWriteSent.Format(sender.Descriptor.Name, descriptor.Name));
         }
+    }
+
+    /// <summary>The operation sending, or one above it, that ends its partition: null where none does.</summary>
+    private static OperationContext? Ending(OperationContext? sending)
+    {
+        for (var above = sending; above is not null; above = above.SentBy)
+        {
+            if (above.Descriptor.EndsPartition)
+            {
+                return above;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The operation sending, or one above it, that ended its caller's account: null where none did.</summary>
+    private static OperationContext? EndingAccount(OperationContext? sending)
+    {
+        for (var above = sending; above is not null; above = above.SentBy)
+        {
+            if (above.EndsAccount)
+            {
+                return above;
+            }
+        }
+        return null;
     }
 
     /// <summary>The operation sending, or one above it, whose transaction took a parent's turn by naming the parent: null where none did.</summary>
@@ -556,15 +599,25 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// where a platform process's writes may be. Oxbow's table is read by the owner of Levee's functions, only one the owner
     /// named (<c>LeveeSchema.ProcessJobTable</c>), and the sweep is refused, deleting nothing, where row-level security
     /// would hide a job from it: the runtime role reads none of the table. Every key past its lifetime goes with them, once
-    /// the owner has upgraded Levee's schema.
+    /// the owner has upgraded Levee's schema. Then, in a unit of its own, each kept table's rows of an ended partition past
+    /// the period it's kept for.
     /// </summary>
     internal async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
     {
-        await using var services = OwnedScope.Of(scopes, log, "processes' keys");
-        await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
-            .BeginAsync(new WorkScope(null, ReadOnly: false), Sweeper, Unwitnessed.Instance, ct);
-        await unit.SweepProcessKeysAsync(jobs, ct);
-        await unit.CommitAsync(ct);
+        await using (var services = OwnedScope.Of(scopes, log, "processes' keys"))
+        {
+            await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(null, ReadOnly: false), Sweeper, Unwitnessed.Instance, ct);
+            await unit.SweepProcessKeysAsync(jobs, ct);
+            await unit.CommitAsync(ct);
+        }
+        await using (var services = OwnedScope.Of(scopes, log, "kept rows past their period"))
+        {
+            await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(null, ReadOnly: false), Sweeper, Unwitnessed.Instance, ct);
+            await unit.ExpireKeptAsync(ct);
+            await unit.CommitAsync(ct);
+        }
     }
 
     /// <summary>
@@ -589,6 +642,37 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         CancellationToken ct) =>
         InUnitOrRefusedAsync(scope, principal, what, (_, services, t) => run(services, t), ct);
 
+    /// <summary>
+    /// A unit of work opened as <paramref name="principal"/>; where its open is refused and the principal is a process's run, the
+    /// run is told (<see cref="ProcessRun.Opened"/>), so a refusal of its partition's ending at any open, a send's check, its
+    /// call, a long step's read, ends it.
+    /// </summary>
+    internal static async Task<IUnitOfWork> OpenAsync(IUnitOfWorkFactory factory, WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct,
+        JoinRequest? join = null)
+    {
+        try
+        {
+            return await factory.BeginAsync(scope, principal, witness, ct, join);
+        }
+        catch (Exception e) when (Runs.TryGetValue(principal, out var run) && factory.Classify(e) is { } refused)
+        {
+            run.Opened(scope, refused);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Whether the partition a process's run is held to (<paramref name="held"/>) has ended, read as the run's caller in a unit
+    /// of its own there: its fence's read, in the unit's snapshot, so an ending not yet committed isn't seen. Its refused open
+    /// marks the run ended (<see cref="ProcessRun.Opened"/>); any other refusal reads as not ended; a failure to read is thrown,
+    /// never answered as either.
+    /// </summary>
+    internal async Task<Error?> PartitionEndedAsync(Principal principal, WorkScope held, CancellationToken ct)
+    {
+        var read = await InUnitOrRefusedAsync(held with { ReadOnly = true }, principal, "a process's partition", (_, _) => Task.FromResult(true), ct);
+        return read.IsSuccess || read.Error.Code != LeveeErrors.PartitionEnded ? null : read.Error;
+    }
+
     /// <summary>As the other, handing <paramref name="run"/> the unit too: for a write of Levee's own beside it (a long step's billed send's record) that must commit in the transaction the run's hold is taken in.</summary>
     internal async Task<Result<T>> InUnitOrRefusedAsync<T>(WorkScope scope, Principal principal, string what, Func<IUnitOfWork, IServiceProvider, CancellationToken, Task<T>> run,
         CancellationToken ct)
@@ -598,7 +682,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         IUnitOfWork unit;
         try
         {
-            unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
+            unit = await OpenAsync(factory, scope, principal, Unwitnessed.Instance, ct);
         }
         catch (Exception e) when (factory.Classify(e) is { Kind: ErrorKind.Forbidden } refused)
         {
@@ -750,6 +834,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 refused ??= away;
             }
+        }
+        // A process whose partition a unit's open found ended: nothing of its run follows, whoever sends as it.
+        if (run?.Ended is { } ended)
+        {
+            refused ??= ended;
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -971,7 +1060,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
-            await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, operation, principal, services.ServiceProvider, ct));
+            // A write that ends its partition holds it from every other as it opens, never by taking more later.
+            scope = descriptor.EndsPartition ? scope with { Ending = descriptor.Name } : scope;
+            await using var unit = await OpenAsync(factory, scope, principal, observed, ct, await JoinOfAsync(descriptor, operation, principal, services.ServiceProvider, ct));
             var roles = Held(unit);
             if (RoleRefuses(descriptor, principal, scope, roles) is { } unentitled)
             {
@@ -1020,6 +1111,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
                 AdmittedFor = observed.AdmittedFor,
                 HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),
+                // The request's own: no send, job or process carries what the entry point proved.
+                Proven = sender is null && observed.PartOf is null && job is null ? observed.Http?.Person : null,
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // A client staff connected writes only while its connection holds, held from here to the write's commit: a

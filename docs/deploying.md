@@ -122,6 +122,37 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.36 to 0.37
+
+0.37 ends a partition (a tenant closed) and a person's account (deleted by them), each from a write of the app's. Its schema,
+its modules and sign-in's store all move. A Host of 0.37 starts only on its modules and sign-in's store, whether or not the
+app ends anything, and only on its schema where its catalog declares an ending (`EndsPartition = true`). In order:
+
+1. **The tool and the packages, to 0.37.0**, as for any release ([Upgrading](#upgrading)).
+2. **The release's migration:** a new migration of the app's whose `Up` is `migrationBuilder.UpgradeLeveeSchema()`, and, where
+   the app will end partitions, what each table held to a scope keeps or has removed once its partition ends
+   (`KeepAfterEnding`, `RemoveAtEnding`, [Rows when a partition ends](postgres.md#rows-when-a-partition-ends)), in it or one
+   of its own. Nothing checks a table until an ending meets a row of it, so a test ends a partition that wrote to every table.
+3. **The Tool, then the Hosts**, as for any release: the migrations, the modules again (Levee.ApiAccess 6, Levee.Identity 5,
+   Levee.Inbound 5, Levee.Invitations 7, Levee.Plans 2, Levee.Webhooks 4), Levee's grants, then sign-in's store
+   (`LeveeIdentitySetup.MigrateAsync`, adding `20270101000000_AccountEndings`) and its grants (`LeveeIdentitySetup.Grants`). A
+   0.37 Host refuses to start on an older module or without sign-in's new tables, and its readiness fails until the identity
+   role's grants have run again. One whose catalog declares an ending refuses to start on a schema the upgrade didn't
+   reach, naming a new migration; one whose catalog doesn't starts, and ends nothing.
+4. **The Tool's membership and mapping writes at read committed**, Postgres's default: `LeveeOwner.GrantMembershipAsync`,
+   `GrantParentMembershipAsync`, `AdoptClientAsync`, a platform write mapping a partition under a parent and
+   `EnableScopeParents`' first mapping each refuse another isolation level (SQLSTATE 25001). A Tool that imports members in a
+   repeatable-read transaction opens a read-committed one.
+5. **Only then offer closing a tenant or deleting an account**, once every Host, queue worker and Tool runs 0.37 and no process
+   of 0.36 is left: a 0.36 writer isn't held from an ending and can write into a partition as it ends, and a 0.36 Host doesn't
+   read an account's ending and goes on honoring its tokens. An app that deploys by rolling runs both releases side by side
+   as it rolls, so this is two deploys: the first moves every process to 0.37, with no operation that ends one; the second,
+   once the first has finished, adds the operation (or whatever the app reaches it through). Each call refuses, changing
+   nothing and naming its fix, where the schema, a module or the grants are older.
+
+Roll back only the Hosts, and only before anything has ended: once a partition or an account has, a 0.36 Host reopens both
+holes above.
+
 ### From 0.32 to 0.33
 
 0.33 adds to Levee's schema the read a member's consent page lists the partitions they reach through an organization's
