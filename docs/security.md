@@ -1208,7 +1208,13 @@ internal sealed class CloseAccountHandler(IMemberships memberships) : IOperation
 - **Levee's, at once, in every scope of it.** Every member, the last owner included; every tenant role homed there; its
   route claims; every OAuth grant of its connections (its tokens and anything staged cleared, its consent moved on, as a
   row's removal retires it) and every attempt begun there; and each installed module's rows of it, through the module's
-  own part of the ending. The write's audit is the record of who ended it.
+  own part of the ending: its API keys and registered clients revoked, its pending invitations revoked, its webhook
+  endpoints retired, its plan, flags and settings removed. The write's audit is the record of who ended it.
+- **Its background work, unsent.** A webhook delivery still to send ends unsent and a vendor's delivery still to process
+  ends `refused`, each with `scope.ended` as its outcome: one claimed opens nothing after, one on the wire (its unit holding
+  the partition) finishes first and nothing follows it, and a replay, the tenant's, the platform's or staff's, is refused.
+  A vendor's delivery for the ended partition is kept nowhere after (answered as declined), and its polls and held sockets
+  stop. Usage, billed sends, once markers, the audit and idempotency answers stay, each for its own lifetime.
 - **The app's, as its migrations say.** Each table held to a scope is looked in, every subscope's and holder's rows:
   what the handler removed is gone, a table declared `RemoveAtEnding` is emptied by Levee after the handler's last save,
   and one declared `KeepAfterEnding` keeps its rows, with the reason and period it was declared with, until that period has
@@ -1217,7 +1223,8 @@ internal sealed class CloseAccountHandler(IMemberships memberships) : IOperation
   back: the log names the tables and the fix, the caller is answered `internal`.
 - **Its key never comes back.** The partition's tombstone (`levee_partition_ended`) holds every unit of work from then on:
   a read, a write, a founding, a Tool-provisioned client with no membership to lose, in any subscope, is answered
-  `scope.ended`; so is a grant or a tenant role after `EndAsync` in the same write. The Tool's
+  `scope.ended`; so is a grant, a tenant role, an invitation, a key, a client or a subscription after `EndAsync` in the
+  same write, and a credential the platform names there, or a plan it sets, from the commit. The Tool's
   `LeveeOwner.GrantMembershipAsync` refuses it too, and a platform's write that would map it under a parent.
 - **Its background work ends with it.** A job or a process of it, queued or running, ends once with `scope.ended`
   recorded, its discard refused, and isn't attempted again; a process running as it ends finishes its step and nothing of

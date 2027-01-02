@@ -1053,6 +1053,10 @@ public sealed class ShortCodeInbound : IInboundSource<ShortCodeText>
   arrives, takes its place and is processed afresh, counted in `Reopened`: an event isn't lost to a record the app read
   wrong, once the app reads it right. A copy that still doesn't read is rejected again; a copy of a delivery that ended any
   other way is its duplicate.
+- **Its partition ended:** `refused`, `scope.ended`, as the partition's ending settles each delivery still to process
+  ([A partition ended](security.md#a-partition-ended)); one its job loads, or hands to it, after is settled the same, a
+  write its hook sends is refused, and it's never replayed. Nothing is kept for an ended partition after
+  (answered as declined), and its polls and held sockets stop.
 
 A delivery that didn't process keeps its payload for `ReplayFor`, sealed. A delivery whose job Oxbow ended before it
 settled (cancelled, discarded, pruned) is given a job again, its attempts carried, until they're spent: none is left

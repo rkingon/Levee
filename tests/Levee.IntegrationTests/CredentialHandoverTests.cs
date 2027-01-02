@@ -296,7 +296,7 @@ public sealed class CredentialHandoverTests(OwnPostgresFixture postgres) : IClas
         var (key, job) = await RunAsync(running, tenant, ada, id, HandoverMode.Gated);
         var run = HandoverRun.For(key);
         await run.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        await ScalarAsync(running.Db.Owner, EndedPartitionJobTests.StandIns + LeveeSchema.RemoveAtEnding(HandoverDb.Table));
+        await ScalarAsync(running.Db.Owner, LeveeSchema.RemoveAtEnding(HandoverDb.Table));
         var closed = await running.Dispatcher.SendAsync(new CloseEndedTenant(tenant), ada, Ct);
         Assert.True(closed.IsSuccess, closed.Error?.Message);
 

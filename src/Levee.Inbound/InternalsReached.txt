@@ -257,7 +257,11 @@ Levee.EntityFrameworkCore.Identifiers
 Levee.EntityFrameworkCore.Identifiers.Quote(string)
 Levee.EntityFrameworkCore.IsolationTarget
 Levee.EntityFrameworkCore.LeveeSchema.IdempotencyTable
+Levee.EntityFrameworkCore.LeveeSchema.InPartition(string, string)
 Levee.EntityFrameworkCore.LeveeSchema.OAuthGrantTable
+Levee.EntityFrameworkCore.LeveeSchema.PartitionEndedState
+Levee.EntityFrameworkCore.LeveeSchema.PartitionEndedTable
+Levee.EntityFrameworkCore.LeveeSchema.PartitionFenced(string, string)
 Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)

@@ -983,4 +983,42 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
 
         Assert.Equal("processed", await SettledAsync(db, "b1"));
     }
+
+    /// <summary>
+    /// A connection whose root the app keeps past its partition's ending, ended after its poll was due: the poll reads nothing
+    /// from the vendor and keeps nothing, and a delivery its webhook brings after is answered as kept, nothing kept.
+    /// </summary>
+    [Fact]
+    public async Task A_connection_whose_partition_ended_after_its_poll_was_due_reads_and_keeps_nothing_and_its_webhook_keeps_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var project = $"solo{Guid.NewGuid():N}";
+        var (line, key) = await LineAsync(host, project: project);
+        VendorIn(line, project, "e1");
+        Assert.Contains(line, (await host.Poller.DueAsync(host.Source, Ct)).Select(t => t.Key));
+        await OwnerAsync(db.Owner, LeveeSchema.KeepAfterEnding("project_lines", "The app keeps its connections for the vendor's own records.", KeptFor.Days(30)));
+
+        await using (var connection = new NpgsqlConnection(db.App))
+        {
+            await connection.OpenAsync(Ct);
+            await using var ending = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct);
+            await using var command = new NpgsqlCommand($"""
+                select set_config('levee.scope', '{project}', true), set_config('levee.subject', 'ada', true), set_config('levee.ends', 'on', true),
+                  levee_partition_fence('{project}', 'exclusive');
+                select o_refused from levee_partition_end();
+                select count(*) from levee_partition_end_finish();
+                """, connection, ending);
+            await command.ExecuteNonQueryAsync(Ct);
+            await ending.CommitAsync(Ct);
+        }
+        var polled = await host.PollAsync(line);
+        var posted = await PostAsync(host, line, key, "w1");
+
+        Assert.Equal(PollEnd.Gone, polled);
+        Assert.Equal(0, FakeVendor.Of(line).Reads);
+        Assert.Equal(HttpStatusCode.OK, posted);
+        Assert.Equal("", await ReceiptsAsync(db));
+        Assert.Equal(0L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound_cursor"));
+    }
 }

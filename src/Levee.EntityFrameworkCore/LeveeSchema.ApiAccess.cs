@@ -14,9 +14,10 @@ internal sealed class ApiAccessSchema : ModuleSchema
     /// <summary>
     /// The module's schema's version, as its package declares it: raised whenever its install makes something new. 3 names a
     /// credential's target from the platform, and keeps a receipt for one; 4 revokes a parent's clients as it's ended; 5 changes a
-    /// client's access in place, holding each token to the generation it was issued at.
+    /// client's access in place, holding each token to the generation it was issued at; 6 ends a partition's keys and clients as
+    /// it's ended, and holds every issue, redemption and platform change of its credentials to its partition's fence.
     /// </summary>
-    public const int Version = 5;
+    public const int Version = 6;
 
     /// <summary>What raises a request asked again for another credential, classified as <see cref="LeveeErrors.IdempotencyMismatch"/>.</summary>
     public const string ReceiptMismatchState = "LV010";
@@ -61,6 +62,7 @@ public static partial class LeveeSchema
         {RegisteredClients(schema)}
         {NamedCredentials(schema)}
         {ParentClientsEnd(schema)}
+        {PartitionCredentialsEnd(schema)}
         """;
 
     /// <summary>
@@ -90,5 +92,32 @@ public static partial class LeveeSchema
             end if;
           end $$;
         revoke all on function {{schema}}.levee_parent_clients_end(text) from public;
+        """;
+
+    /// <summary>
+    /// A partition's keys and clients revoked as it's ended, every scope's of it (version 6), by core's <c>levee_partition_end</c>
+    /// alone, so granted to no one: their rows stay, so no id a row held is ever taken again. Refused while a receipt for a key or a
+    /// client in it is still open, which only the staff who asked may cancel. No lock of its own: every issue, redemption and
+    /// platform change of the partition's credentials holds its fence shared first, so what committed before the ending is read
+    /// here and nothing is made after; no receipt's row is locked, which a redemption holds while it works.
+    /// </summary>
+    private static string PartitionCredentialsEnd(string schema) => $$"""
+        create or replace function {{schema}}.levee_partition_end_api_access(p_partition text) returns void language plpgsql volatile security definer
+          set search_path = {{schema}}, pg_temp
+          as $$
+          declare v_open integer;
+          begin
+            select count(*)::integer into v_open from {{schema}}.{{CredentialReceiptTable}} r
+              where {{InPartition("r.scope_key", "p_partition")}} and r.ended is null and r.redeem_by > clock_timestamp()
+                and (r.expires_at is null or r.expires_at > clock_timestamp());
+            if v_open > 0 then
+              raise exception 'still has % credential receipt(s) open for a key or a client in it, which only the staff who asked may cancel', v_open
+                using errcode = '{{PartitionHeldState}}',
+                  hint = 'Fix: they cancel it where they redeem it (the Host''s Credentials page), or end the partition once it lapses.';
+            end if;
+            update {{schema}}.{{ApiKeyTable}} k set revoked_at = clock_timestamp() where {{InPartition("k.scope_key", "p_partition")}} and k.revoked_at is null;
+            update {{schema}}.{{RegisteredClientTable}} c set revoked_at = clock_timestamp() where {{InPartition("c.scope_key", "p_partition")}} and c.revoked_at is null;
+          end $$;
+        revoke all on function {{schema}}.levee_partition_end_api_access(text) from public;
         """;
 }

@@ -61,6 +61,7 @@ public static partial class LeveeSchema
                 if coalesce(p_scope_key, '') = '' or p_holder = '' then
                   raise exception 'A key is named by its scope key, and a holder that isn''t blank' using errcode = '22023';
                 end if;
+                {{PartitionFenced(schema, "p_scope_key")}}
                 perform {{schema}}.levee_credential_turn();
                 perform from {{schema}}.{{CredentialLeadTable}} l where l.kind = '{{Levee.CredentialLeads.ApiKey}}' and l.issued and l.lead = p_lead for share;
                 if not found then
@@ -82,6 +83,9 @@ public static partial class LeveeSchema
               as $$
               begin
                 perform {{schema}}.levee_credential_named(true);
+                -- First, as every platform write of the partition's credentials takes it: a rotation's revoke then issue never
+                -- holds a row an ending waits on while it waits on the ending.
+                {{PartitionFenced(schema, "p_scope_key")}}
                 perform {{schema}}.levee_credential_turn();
                 update {{schema}}.{{ApiKeyTable}} k set revoked_at = now()
                   where k.id = p_id and k.scope_key = p_scope_key and k.holder is not distinct from p_holder and k.revoked_at is null;
@@ -109,6 +113,7 @@ public static partial class LeveeSchema
                 if num_nonnulls(nullif(p_scope_key, ''), nullif(p_parent, '')) <> 1 then
                   raise exception 'A client is named by one scope key or one parent' using errcode = '22023';
                 end if;
+                {{PartitionFenced(schema, "nullif(p_scope_key, '')")}}
                 perform {{schema}}.levee_registered_client_turn();
                 select l.lead into v_lead from {{schema}}.{{CredentialLeadTable}} l
                   where l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and l.issued and starts_with(p_client_id, l.lead)
@@ -137,6 +142,7 @@ public static partial class LeveeSchema
                 if nullif(p_parent, '') is not null then
                   v_parent := {{schema}}.levee_parent_key(p_parent);
                 end if;
+                {{PartitionFenced(schema, "nullif(p_scope_key, '')")}}
                 -- The receipts and the issued leads before the client's row, as an ending takes them: a write revoking, then issuing
                 -- or asking for a receipt, at a parent as it's ended waits for the ending, or the ending for it, never each for the other.
                 perform {{schema}}.levee_registered_client_turn();
@@ -176,6 +182,7 @@ public static partial class LeveeSchema
                 if nullif(p_parent, '') is not null then
                   v_parent := {{schema}}.levee_parent_key(p_parent);
                 end if;
+                {{PartitionFenced(schema, "nullif(p_scope_key, '')")}}
                 perform pg_advisory_xact_lock(hashtextextended('{{CredentialReceiptTable}}:' || v_subject || ':' || p_request::text, 0));
                 select * into v_was from {{schema}}.{{CredentialReceiptTable}} r where r.issued_by = v_subject and r.request = p_request;
                 if found then
@@ -217,7 +224,11 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_receipt {{schema}}.{{CredentialReceiptTable}};
+              declare v_scope text;
               begin
+                -- Its partition held before its row: a redemption never holds the row while it waits on an ending.
+                select r.scope_key into v_scope from {{schema}}.{{CredentialReceiptTable}} r where r.id = p_id and r.issued_by = p_subject;
+                {{PartitionFenced(schema, "v_scope")}}
                 select * into v_receipt from {{schema}}.{{CredentialReceiptTable}} r where r.id = p_id and r.issued_by = p_subject for update;
                 if not found or v_receipt.ended is not null or v_receipt.redeem_by <= clock_timestamp()
                     or (v_receipt.expires_at is not null and v_receipt.expires_at <= clock_timestamp()) then

@@ -36,14 +36,6 @@ public sealed class PartitionEndingOAuthTests(PostgresFixture postgres) : IClass
         _ring.Delete(recursive: true);
     }
 
-    /// <summary>What each module keeping a partition's rows ends them with, standing in for its own until its release ships it.</summary>
-    private static string ModuleEnds => string.Concat(LeveeSchema.EndingModules.Select(m => $"""
-        create or replace function levee_partition_end_{m.Module}(p_partition text) returns void language plpgsql security definer set search_path = public, pg_temp
-          as $$ begin perform 1; end $$;
-        revoke all on function levee_partition_end_{m.Module}(text) from public;
-
-        """));
-
     private async Task<Database> DatabaseAsync()
     {
         var name = $"ending_oauth_{Guid.CreateVersion7():N}";
@@ -53,7 +45,6 @@ public sealed class PartitionEndingOAuthTests(PostgresFixture postgres) : IClass
             {VendorLinksDb.Sql}
             {LeveeSchema.RemoveAtEnding(VendorLinksDb.Table)}
             {PostgresFixture.Held<VendorLinksDb>()}
-            {ModuleEnds}
             {LeveeSchema.Grants("app")}
             """);
         await using var connection = new NpgsqlConnection(owner);

@@ -57,14 +57,6 @@ public sealed partial class PartitionEndingTests(PostgresFixture postgres) : ICl
         {LeveeSchema.Isolation("ending_stray", "account")}
         """;
 
-    /// <summary>What each module keeping a partition's rows ends them with, standing in for its own until its release ships it.</summary>
-    private static string ModuleEnds => string.Concat(LeveeSchema.EndingModules.Select(m => $"""
-        create or replace function levee_partition_end_{m.Module}(p_partition text) returns void language plpgsql security definer set search_path = public, pg_temp
-          as $$ begin perform 1; end $$;
-        revoke all on function levee_partition_end_{m.Module}(text) from public;
-
-        """));
-
     private static string Seeded => $"""
         select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true);
         insert into ending_notes values (gen_random_uuid(), '{Acme}', 'one'), (gen_random_uuid(), '{Acme}', 'two'), (gen_random_uuid(), '{Globex}', 'three');
@@ -83,7 +75,7 @@ public sealed partial class PartitionEndingTests(PostgresFixture postgres) : ICl
         var name = $"ending_{Guid.CreateVersion7():N}";
         var app = await postgres.DatabaseAsync(name);
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
-        await OwnerAsync(owner, Tables + "\n" + ModuleEnds + "\n" + LeveeSchema.Grants("app") + "\n" + Seeded);
+        await OwnerAsync(owner, Tables + "\n" + LeveeSchema.Grants("app") + "\n" + Seeded);
         await MembersAsync(owner);
         return new(owner, app);
     }
