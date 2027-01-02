@@ -1,5 +1,6 @@
 using Examples.Application;
 using Examples.Composition;
+using Examples.Contracts;
 using Levee;
 using Levee.Testing;
 
@@ -33,6 +34,20 @@ public sealed class AccessPolicyTests
     {
         Assert.True(await Policy.ListsAsync(new AnonymousPrincipal(), Operation("anyone"), Ct));
         Assert.False(await Policy.ListsAsync(new AnonymousPrincipal(), Operation("member"), Ct));
+    }
+
+    [Fact]
+    public async Task An_account_is_closed_or_deleted_by_its_own_person_alone()
+    {
+        async Task<string?> Asked(Principal principal, IOperation input) =>
+            (await Policy.AuthorizeAsync(AccessRequests.For("owner", principal, new WorkScope("ada", ReadOnly: false)) with { Input = input }, Ct))?.Code;
+        var delegated = new ConnectedOrganizationApp("ada", "acme-org", "agent", new HashSet<string> { "owner", "member" });
+
+        Assert.Null(await Asked(new Person("ada"), new DeleteAccount("ada")));
+        Assert.Null(await Asked(new Person("ada"), new CloseAccount("ada")));
+        Assert.Equal("access.denied", await Asked(new Person("bo"), new DeleteAccount("ada")));
+        Assert.Equal("access.denied", await Asked(delegated, new DeleteAccount("ada")));
+        Assert.Equal("access.denied", await Asked(new Member("ada", "ada"), new CloseAccount("ada")));
     }
 
     [Theory]

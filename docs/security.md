@@ -65,9 +65,10 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
+            // A person's own account, closed or deleted by that person alone: no delegate, client or owner of another tenant.
+            (_, var caller) when request.Input is CloseAccount or DeleteAccount => caller is Person p && request.Scope.Key == p.Subject ? null
+                : Error.Forbidden("access.denied", "An account is closed by its own person."),
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
-            ("owner", Person p) when request.Input is CloseAccount or DeleteAccount => request.Scope.Key == p.Subject ? null
-                : Error.Forbidden("access.denied", "An account is closed by its own person."), // owning another tenant isn't owning this account
             ("member" or "owner", Person) => null, // a person signed in: the database holds them to the tenants they belong to, by role
             ("person", Person) => null, // what any person may do before they belong: found a tenant, answer an invitation
             ("account", Person p) when request.Scope.Key == p.Subject => null, // their own account, never another's
@@ -1322,13 +1323,14 @@ app.MapPost("/account/delete", async (HttpContext http, LeveeClient platform, Ca
   themselves ends it: their own token, validated by Levee's sign-in for that very request, mapped to them, and sent by their own
   client over Levee's routes (the ops route, or the app's own API route). A third-party client acting for them, staff, a guest,
   an API key, a server's client, a job or a process run for them, a write sent from inside another, an assistant's call (its
-  `Levee-Origin`) and an MCP call are all refused `account.person_only`, nothing changed; the policy's comparison refuses
-  anyone else first (`access.denied`). A write with no tenant of the person's (an `Unscoped` one) ends the account alone, which
+  `Levee-Origin`) and an MCP call are all refused `account.person_only`, nothing in the database changed (what the handler
+  did at a vendor before it stands); the policy's comparison refuses anyone else first (`access.denied`). A write with no tenant of the person's (an `Unscoped` one) ends the account alone, which
   in an app of accounts of one's own leaves the tenant's rows with no one to reach them: end both.
 - **Every membership of theirs goes with it.** Their memberships of other partitions and of organizations are removed in the same
   transaction, and every partition's cached reads move on. The top role is judged once the write is done, with what each
   organization gives its partitions counted and the partition this write ends left out: leaving another partition or
-  organization with no holder of it fails the write `scope.last_owner`, and everything rolls back, the tenant's ending included.
+  organization with no holder of it fails the write `scope.last_owner`, and everything in the database rolls back, the tenant's
+  ending included; an act at a vendor before it doesn't.
   The app tells them to hand that one to another owner, or close it, and delete again.
 - **The vendor first, and safe to repeat.** What a vendor keeps of them (a customer at the payment vendor) is removed before
   anything ends, since no rollback reaches it: a delete by id (`Acts.Idempotently`), its "already gone" answer read as done,
