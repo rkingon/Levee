@@ -90,11 +90,13 @@ public sealed partial class CodeRules
             || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller") || flat.Contains("levee.parent")
             || flat.Contains("levee.job") || flat.Contains("levee.inbound") || flat.Contains("levee.member") || flat.Contains("levee.joining")
             || flat.Contains("levee.holder") || flat.Contains("leveeholder") || flat.Contains("levee.admin")
+            || flat.Contains("levee.ends") || flat.Contains("levee.beside")
             || flat.Contains("levee." + Hole);
         var refused = (names && Sets(text)) || CallsLevee(text) || CallsAdmin(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
             || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.caller_holder" or "levee.caller_parent" or "levee.parent" or "levee.parent_member" or "levee.parent_write" or "levee.job_end"
                 or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" or "levee.holder" or "levee.holders" or "levee.admin"
+                or "levee.ends" or "levee.beside_of"
                 && !ReadOnly(operation));
         if (refused)
         {
@@ -225,7 +227,9 @@ public sealed partial class CodeRules
     // registered client and a receipt for one are IApiKeys', IRegisteredClients' and Levee's own alone: SQL of the app's could otherwise issue one beyond its caller's words.
     // A staff member's approval is Levee.Identity's alone: SQL of the app's could otherwise spend one on a write its handler never ran.
     // A kept answer's forget is Levee.Http's alone: SQL of the app's could otherwise forget answers no credential its operation loaded names.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|tenant_role_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|usage_record[a-z_]*|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+|credential_(?:receipt|named)[a-z_]*|staff_approval_[a-z_]+|kept_(?:forget|refresh))\(",
+    // A partition's fence and ending are the unit of work's and IMemberships' alone: SQL of the app's could otherwise end a partition
+    // no write declared, or hold one from its ending.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|tenant_role_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|usage_record[a-z_]*|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+|credential_(?:receipt|named)[a-z_]*|staff_approval_[a-z_]+|kept_(?:forget|refresh)|partition_(?:fence|end|unended|ended|disposition)[a-z_]*)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, a write whose values or condition call it, or a DO block (whose body PERFORMs it).

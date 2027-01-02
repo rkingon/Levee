@@ -42,6 +42,7 @@ public static partial class LeveeSchema
               declare v_after text := replace(replace(replace(p_partition, E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '{{WorkScope.PartitionSeparator}}%';
               declare v_written boolean;
               declare v_table record;
+              declare v_rows text;
               begin
                 perform set_config('levee.membered', 'off', true);
                 perform set_config('levee.platform', 'on', true);
@@ -52,32 +53,12 @@ public static partial class LeveeSchema
                   or exists (select 1 from {{schema}}.{{OnceTable}} o where o.scope = p_partition or o.scope like v_after)
                   or (to_regclass('{{schema}}.{{UsageTable}}') is not null
                     and exists (select 1 from {{schema}}.{{UsageTable}} u where u.scope = p_partition or u.scope like v_after));
-                for v_table in
-                  select distinct p.polrelid::regclass as relation, a.attname as name, a.atttypid::regtype as type,
-                    pg_catalog.pg_get_expr(p.polqual, p.polrelid) like '%split_part(%' as partition_level, t.typcategory = 'S' as spelled
-                  from pg_catalog.pg_policy p
-                  join pg_catalog.pg_depend f on f.classid = 'pg_catalog.pg_policy'::regclass and f.objid = p.oid
-                    and f.refclassid = 'pg_catalog.pg_proc'::regclass and f.refobjid = '{{schema}}.levee_scope()'::regprocedure
-                  join pg_catalog.pg_depend c on c.classid = 'pg_catalog.pg_policy'::regclass and c.objid = p.oid
-                    and c.refclassid = 'pg_catalog.pg_class'::regclass and c.refobjid = p.polrelid and c.refobjsubid > 0
-                  join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = c.refobjsubid
-                  join pg_catalog.pg_type t on t.oid = a.atttypid
-                  where p.polname in ('levee_scope', 'levee_partition_read')
-                    -- The audit's are read above by its own scope alone: their policies read a parent beside it.
-                    and p.polrelid not in ('{{schema}}.{{AuditTable}}'::regclass, '{{schema}}.{{AuditAggregateTable}}'::regclass, '{{schema}}.{{AuditPartTable}}'::regclass)
-                loop
+                -- Every table levee_scope() holds to a partition, the ending's discovery too (levee_partition_tables).
+                for v_table in select t.* from {{schema}}.levee_partition_tables() t loop
                   exit when v_written;
-                  -- Judged by the column's own text, byte for byte, as its policy reads it (LeveeSchema.Keyed): a row of '1' is
-                  -- no row of '01'. A column of the whole scope that spells its keys holds the partition's modes too (acme:live).
-                  if not v_table.partition_level and v_table.spelled then
-                    execute format('select exists (select 1 from %1$s where (%2$I = $1 and %2$I::text = $1 collate "C") or %2$I::text collate "C" like $2)',
-                      v_table.relation, v_table.name) into v_written using p_partition, v_after;
-                  else
-                    -- Its type's own equality first, which its index answers; a key that isn't a value of the type names none of its rows.
-                    continue when not pg_catalog.pg_input_is_valid(p_partition, v_table.type::text);
-                    execute format('select exists (select 1 from %1$s where %2$I = $1::%3$s and %2$I::text = $1 collate "C")', v_table.relation, v_table.name, v_table.type)
-                      into v_written using p_partition;
-                  end if;
+                  v_rows := {{schema}}.levee_partition_rows(v_table.name, v_table.type, v_table.partition_level, v_table.spelled, p_partition);
+                  continue when v_rows is null;
+                  execute format('select exists (select 1 from %s where %s)', v_table.relation, v_rows) into v_written;
                 end loop;
                 perform set_config('levee.platform', v_platform, true);
                 perform set_config('levee.holders', v_holders, true);

@@ -253,6 +253,12 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 … is keyed by …. Fix: key it by a string, number, Guid, date or enum (LEVEE104).
 ```
 
+### End unfit
+
+```text wrap
+… ends its partition (EndsPartition = true) and …. Fix: … (LEVEE293).
+```
+
 ### External unheld
 
 ```text wrap

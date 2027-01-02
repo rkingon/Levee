@@ -245,6 +245,20 @@ public static class LeveeErrors
     public const string ParentHeld = "scope.parent_held";
 
     /// <summary>
+    /// A partition's ending (<c>IMemberships.EndAsync</c>) refused while something Levee can't end with it still holds it: the
+    /// partition is under a parent, or a module keeping rows of it refuses (a credential receipt still open). Nothing was changed.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string PartitionHeld = "scope.partition_held";
+
+    /// <summary>
+    /// The partition was ended (<c>IMemberships.EndAsync</c>): nothing in it is read or written from then on, in any scope of it,
+    /// by any caller; and the write that ended it grants, invites and issues nothing after. Its key never comes back.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string PartitionEnded = "scope.ended";
+
+    /// <summary>
     /// An acceptance (<c>Joins = Join.Invited</c>) no pending invitation to the person's verified addresses matches (none,
     /// expired, revoked, declined, accepted): nothing was read.
     /// </summary>
@@ -696,7 +710,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, Uninvited, InvitationAnotherAddress, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, PartitionHeld, PartitionEnded, Uninvited, InvitationAnotherAddress, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged, CredentialExpired,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentDiscontinued, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundFilterBusy, InboundAttemptsSpent,

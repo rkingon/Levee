@@ -510,6 +510,12 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// </summary>
     internal bool Consenting { get; init; }
 
+    /// <summary>
+    /// Its write ends its partition (<see cref="OperationAttribute.EndsPartition"/>): its unit of work holds the partition from
+    /// every other write as it opens.
+    /// </summary>
+    internal bool EndsPartition { get; init; }
+
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
 
@@ -1001,7 +1007,11 @@ internal interface IUnitOfWork : IAsyncDisposable
 /// A connection beside a unit of work's, the schema Levee's objects are in there, and where the unit's own transaction
 /// resolves names (its server, database, role and search path): what the connection must resolve too before it writes.
 /// </summary>
-internal sealed record Beside(System.Data.Common.DbConnection Connection, string Schema, object Target);
+internal sealed record Beside(System.Data.Common.DbConnection Connection, string Schema, object Target)
+{
+    /// <summary>The server's backend of the transaction it's beside, which a writer beside it may defer to; 0 for none known.</summary>
+    public int Of { get; init; }
+}
 
 internal enum TransactionOutcome
 {

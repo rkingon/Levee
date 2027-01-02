@@ -141,8 +141,9 @@ public sealed partial class Dispatcher
         }
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var admissions = services.ServiceProvider.GetServices<IAdmission>().ToList();
-        // A caller held to a parent, or a member, is held as a unit of work opens, so one opens to ask, admissions or not.
-        if (admissions.Count == 0 && !(principal is IParentScopedPrincipal or IMemberPrincipal && (scope.Key is not null || scope.Parent is not null)))
+        // A caller held to a parent, or a member, is held as a unit of work opens, and a partition ended is refused there, so one
+        // opens to ask wherever there's a partition, admissions or not.
+        if (admissions.Count == 0 && scope.Key is null && !(principal is IParentScopedPrincipal or IMemberPrincipal && scope.Parent is not null))
         {
             return null;
         }

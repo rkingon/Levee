@@ -380,6 +380,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(from.Descriptor.Name, $"sends {descriptor.Name}",
                 "send it from the caller once this write has committed, or from a partition's write"));
         }
+        if (descriptor.EndsPartition && observed.SentBy is { } outer)
+        {
+            throw new InvalidOperationException(MembershipChecks.EndSent.Format(descriptor.Name, outer.Descriptor.Name));
+        }
+        // The ending holds its partition from every other write until it commits: one it sends would wait on it.
+        if (!descriptor.ReadOnly && Ending(observed.SentBy) is { } ending)
+        {
+            throw new InvalidOperationException(MembershipChecks.EndingSends.Format(ending.Descriptor.Name, descriptor.Name));
+        }
         // A parent's turn, and the membership rows it changed, are held until the sender commits: a write's pin could wait on them forever.
         if (!descriptor.ReadOnly && HoldingParentTurn(observed.SentBy) is { } holder)
         {
@@ -390,6 +399,19 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException(MembershipChecks.ParentWriteSent.Format(sender.Descriptor.Name, descriptor.Name));
         }
+    }
+
+    /// <summary>The operation sending, or one above it, that ends its partition: null where none does.</summary>
+    private static OperationContext? Ending(OperationContext? sending)
+    {
+        for (var above = sending; above is not null; above = above.SentBy)
+        {
+            if (above.Descriptor.EndsPartition)
+            {
+                return above;
+            }
+        }
+        return null;
     }
 
     /// <summary>The operation sending, or one above it, whose transaction took a parent's turn by naming the parent: null where none did.</summary>
@@ -971,6 +993,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
+            // A write that ends its partition holds it from every other as it opens, never by taking more later.
+            scope = descriptor.EndsPartition ? scope with { EndsPartition = true } : scope;
             await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, operation, principal, services.ServiceProvider, ct));
             var roles = Held(unit);
             if (RoleRefuses(descriptor, principal, scope, roles) is { } unentitled)

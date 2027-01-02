@@ -68,7 +68,7 @@ internal static partial class CatalogCommand
             {
                 o.Name, o.Access, CatalogNames.Of(o.Effects), CatalogNames.Of(o.Idempotency),
                 CatalogNames.Of(o.Scope) + (o.Holders switch { Holders.Any => ", every holder", Holders.Consent => ", consents for a holder", _ => "" }) + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : "")
-                    + (o.Module is { } module ? $", staff ({module})" : "") + (o.Destructive ? ", approved" : ""),
+                    + (o.Module is { } module ? $", staff ({module})" : "") + (o.Destructive ? ", approved" : "") + (o.EndsPartition ? ", ends it" : ""),
                 o.Handled ? "yes" : "NO", o.Event is null ? "" : o.Event.Name ?? "none", o.Summary,
             })]);
         }
@@ -145,6 +145,7 @@ internal static partial class CatalogCommand
     /// <param name="Assembly">The assembly declaring it, as the build read it; never written, so a catalog read back has none.</param>
     /// <param name="Module">The module of Levee's own contributing it, the platform's staff's alone; written only then.</param>
     /// <param name="Destructive">Run only once a person approved each call; written only when it is.</param>
+    /// <param name="EndsPartition">Its write may end its partition; written only when it may.</param>
     internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
         Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
         bool Handled, string Summary, string Type, TypeRef Result, bool Replayable, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
@@ -155,7 +156,8 @@ internal static partial class CatalogCommand
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Holders Holders = Holders.Own,
         [property: JsonIgnore] string Assembly = "",
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Module = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Destructive = false)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Destructive = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool EndsPartition = false)
     {
         /// <summary>The name its product events go by downstream, or null when it's none.</summary>
         [JsonIgnore]
@@ -645,7 +647,8 @@ internal static partial class CatalogCommand
                 && Enum.IsDefined((Holders)holders) ? (Holders)holders : Holders.Own,
             type.Assembly.GetName().Name!,
             type.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.LeveeModuleOperationAttribute")?.ConstructorArguments[0].Value as string,
-            named.TryGetValue("Destructive", out var destructive) && destructive is true);
+            named.TryGetValue("Destructive", out var destructive) && destructive is true,
+            named.TryGetValue("EndsPartition", out var ends) && ends is true);
     }
 
     private static List<Restore> Restored(string depsJson, IReadOnlyList<string> folders)

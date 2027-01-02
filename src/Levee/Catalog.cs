@@ -193,6 +193,20 @@ public abstract class OperationDescriptor
         return this;
     }
 
+    /// <summary>Its write ends its partition (<see cref="OperationAttribute.EndsPartition"/>): <see cref="IMemberships.EndAsync"/> is called from it alone.</summary>
+    public bool EndsPartition { get; private set; }
+
+    /// <summary>
+    /// It declares <see cref="OperationAttribute.EndsPartition"/>, as the generator read it from the contract. Generated, never
+    /// written by hand (LEVEE020).
+    /// </summary>
+    /// <returns>This descriptor.</returns>
+    public OperationDescriptor EndingPartition()
+    {
+        EndsPartition = true;
+        return this;
+    }
+
     /// <summary>A subscription: it answers with a stream (<see cref="ISubscription{TItem}"/>), not once.</summary>
     public bool Streams { get; private protected init; }
 
@@ -475,6 +489,7 @@ public sealed class OperationCatalog
         RefuseUnfitQuotas(list);
         RefuseParentLevelEffects(list);
         RefuseUnfitJoins(list);
+        RefuseUnfitEndings(list);
         RefuseUndiscardable(list);
         AccessWords = Described(list, [.. words ?? []]);
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
@@ -613,6 +628,20 @@ public sealed class OperationCatalog
         if (refused.Count > 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ContractChecks.JoinUnfit.Format(o.Name, o.Joins, o.Why!.Value.Why, o.Why.Value.Fix))));
+        }
+    }
+
+    /// <summary>LEVEE293 again, for an assembly the build didn't judge.</summary>
+    private static void RefuseUnfitEndings(IEnumerable<OperationDescriptor> operations)
+    {
+        var refused = operations.Where(o => o.EndsPartition)
+            .Select(o => (o.Name, Why: EndFit.Refusal(o.Streams, o.Effects.HasFlag(Effects.Write),
+                !o.Platform && !o.Unscoped && o.Level == ScopeLevel.Partition && (o.CallerScoped || typeof(IScopedOperation).IsAssignableFrom(o.InputType)),
+                o.Joins != Join.None)))
+            .Where(o => o.Why is not null).ToList();
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ContractChecks.EndUnfit.Format(o.Name, o.Why!.Value.Why, o.Why.Value.Fix))));
         }
     }
 

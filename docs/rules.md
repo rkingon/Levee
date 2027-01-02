@@ -5256,3 +5256,43 @@ private static ProviderRequest Valuation(string address, bool fresh)
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE293: A partition is ended by its own write
+
+`EndsPartition = true` declares the write that may end its partition with `IMemberships.EndAsync`
+([Security](security.md#a-partition-ended)): its unit of work holds the partition from every other write as it opens, so
+nothing commits into it between the ending and its commit. So an ending is:
+
+- **A write** (`Effects.Write`, with `Effects.External` beside it where it acts at a vendor too): a read commits nothing.
+- **In a partition:** its input's (`IScopedOperation`) or its caller's (`CallerScoped`), never `Platform`, `Unscoped` or a
+  parent's level, which hold no partition.
+- **Joining no one:** a partition is joined by one write and ended by another.
+- **Not a subscription:** a stream commits nothing.
+
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; `EndAsync` holds the
+rest as it runs (the partition's own key, a caller bound to all of it, no write sending it), and the database the ending.
+
+Wrong: an account closed across every scope.
+
+<!-- snippet: levee293-wrong -->
+```csharp
+// An account closed across every scope: no partition is its write's, so none is held from other writes as it ends.
+[Operation("accounts.close", "platform-admin", Summary = "Closes an account.", Platform = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record CloseAccount(string Account) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+Right: the account's own write.
+
+<!-- snippet: own-account-close-contract -->
+```csharp
+// A person's own account closed: its write ends the partition, holding it from every other write as it opens.
+[Operation("accounts.close", "account", Summary = "Closes the caller's own account.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record CloseAccount(string Account) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+```
+<!-- end-snippet -->

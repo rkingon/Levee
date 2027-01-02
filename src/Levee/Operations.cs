@@ -262,6 +262,13 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     public Join Joins { get; set; }
 
     /// <summary>
+    /// Its write may end its partition, <see cref="IMemberships.EndAsync"/>, the one call that does: its unit of work holds the
+    /// partition from every other write as it opens, so nothing commits into it between the ending and its commit. A
+    /// partition's write, its input's or its caller's, that joins no one (LEVEE293).
+    /// </summary>
+    public bool EndsPartition { get; set; }
+
+    /// <summary>
     /// The platform's own: in the catalog and through the pipeline (authorized, scoped, audited) like any other, but never
     /// projected to a client (HTTP, MCP): no client can call it. <c>dotnet levee catalog</c>, which reads the catalog offline,
     /// lists it, marked internal. For what runs before there's a caller (sign-in) or for the platform alone.

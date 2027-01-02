@@ -157,6 +157,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var adas = await accounts.SendAsync(Note(), ada, Ct);
         var bos = await accounts.SendAsync(Note(), bo, Ct);
         var bosByKind = await Dispatcher.SendAsync(Note(), bo, Ct);
+        var closedByBo = await accounts.SendAsync(new CloseAccount(ada.Subject), bo, Ct);
 
         Outcomes.Failed(byBo, ErrorKind.Forbidden, "access.denied");
         Assert.True(opened.IsSuccess, opened.Error?.Message);
@@ -165,6 +166,8 @@ public sealed class MembersTests(PipelineFixture pipeline)
         Outcomes.Failed(bos, ErrorKind.Forbidden, "access.denied");
         // A member there all the same: it's the policy's comparison that refuses them, and one granting by kind doesn't.
         Assert.True(bosByKind.IsSuccess, bosByKind.Error?.Message);
+        // Only its person closes an account: the policy's comparison again, before anything is held.
+        Outcomes.Failed(closedByBo, ErrorKind.Forbidden, "access.denied");
     }
 
     [Fact]
