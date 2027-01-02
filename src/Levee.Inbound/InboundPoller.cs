@@ -362,9 +362,13 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     /// <summary>A unit of Levee's own, as the platform, reaching every holder's rows only where <paramref name="binding"/> is a held row's.</summary>
     internal static WorkScope Reaching(InboundBinding binding, bool readOnly = false) => new(null, readOnly) { EveryHolder = binding.Holder is not null };
 
-    /// <summary>The root alone held, as <see cref="HeldAsync(IServiceProvider, InboundSource, Connected, string, CancellationToken)"/> holds it: a held socket's.</summary>
+    /// <summary>
+    /// The root alone held, as <see cref="HeldAsync(IServiceProvider, InboundSource, Connected, string, CancellationToken)"/> holds it: a
+    /// held socket's. Its partition held first, before the root: one ended holds nothing, so no poll, socket or envelope goes on for it.
+    /// </summary>
     internal static async Task<bool> HeldAsync(IServiceProvider unit, InboundSource source, Connected polled, CancellationToken ct) =>
-        await Roots(unit, source, polled.Root!).ReadAsync(source.Name, polled.Root!, polled.Key, accepting: false, keyed: false, locking: true, ct) is { } now
+        await unit.GetRequiredService<IInbox>().LiveAsync(polled.Binding, ct)
+        && await Roots(unit, source, polled.Root!).ReadAsync(source.Name, polled.Root!, polled.Key, accepting: false, keyed: false, locking: true, ct) is { } now
         && now.Binding == polled.Binding && now.Caller.Subject == polled.Caller.Subject && now.Grant == polled.Grant;
 
     internal static IInboundRoots Roots(IServiceProvider unit, InboundSource source, InboundRoot root) =>

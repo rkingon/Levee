@@ -52,6 +52,12 @@ internal interface IInbox
     Task OwnAsync(CancellationToken ct);
 
     /// <summary>
+    /// Whether a delivery may be kept under <paramref name="binding"/>: its partition held from its ending until the unit commits,
+    /// false where it was ended. Asked first in the unit, before its root's row is held.
+    /// </summary>
+    Task<bool> LiveAsync(InboundBinding binding, CancellationToken ct);
+
+    /// <summary>
     /// Keeps the delivery and makes its job; a duplicate keeps nothing new and names the delivery it repeats, unless the one it
     /// repeats was rejected as unreadable, which it takes the place of (reopened).
     /// </summary>
@@ -261,13 +267,23 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
         {
             // Inside the try: a ring that can't seal now is the inbox unavailable, answered 503 like a store that's down.
             var payload = InboxEntry.Payload(queue.seal, envelope.Body.Span);
-            var (_, duplicate, reopened) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's delivery", async (unit, token) =>
+            var (live, duplicate, reopened) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's delivery", async (unit, token) =>
             {
                 var inbox = unit.GetRequiredService<IInbox>();
+                if (!await inbox.LiveAsync(found.Binding, token))
+                {
+                    return (false, false, false);
+                }
                 await inbox.OwnAsync(token);
-                return await inbox.AcceptAsync(queue.Table, Guid.CreateVersion7(), source.Name, found.Binding, kind, key, connection, found.Caller.Subject, payload,
-                    source.Options.Queue, source.Options.MaxAttempts, token);
+                var (_, duplicate, reopened) = await inbox.AcceptAsync(queue.Table, Guid.CreateVersion7(), source.Name, found.Binding, kind, key, connection,
+                    found.Caller.Subject, payload, source.Options.Queue, source.Options.MaxAttempts, token);
+                return (true, duplicate, reopened);
             }, ct);
+            // Its partition ended: answered as kept, so the vendor stops sending it, with nothing kept.
+            if (!live)
+            {
+                return InboundAnswer.Declined;
+            }
             if (reopened)
             {
                 InboundLogs.Reopened(log, source.Name, key);

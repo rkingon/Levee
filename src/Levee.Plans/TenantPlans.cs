@@ -89,6 +89,7 @@ internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarati
         {
             return Error.Validation(LeveeErrors.InvalidInput, $"No plan is named {plan}.");
         }
+        await FenceAsync(partition, ct);
         await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($"insert into {reader.Schema}.{PlansSchema.Plan} (partition, plan) values ({{0}}, {{1}}) on conflict (partition) do update set plan = excluded.plan", partition, plan), ct);
         reader.Changed(partition);
         return Unit.Value;
@@ -102,6 +103,7 @@ internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarati
         {
             return Error.Validation(LeveeErrors.InvalidInput, $"No flag is named {flag}.");
         }
+        await FenceAsync(partition, ct);
         if (on is { } enabled)
         {
             await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($"insert into {reader.Schema}.{PlansSchema.Flag} (partition, flag, enabled) values ({{0}}, {{1}}, {{2}}) on conflict (partition, flag) do update set enabled = excluded.enabled", partition, flag, enabled), ct);
@@ -119,8 +121,16 @@ internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarati
         Platform(nameof(SetSettingsAsync), partition);
         ArgumentNullException.ThrowIfNull(settings);
         var name = declared.Settings(typeof(TSettings));
+        await FenceAsync(partition, ct);
         await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($"insert into {reader.Schema}.{PlansSchema.Settings} (partition, name, value) values ({{0}}, {{1}}, {{2}}::jsonb) on conflict (partition, name) do update set value = excluded.value", partition, name, JsonSerializer.Serialize(settings, LeveeJson.Options)), ct);
     }
+
+    /// <summary>
+    /// <paramref name="partition"/> held from its ending until the write commits, refused <c>scope.ended</c> where it was ended:
+    /// before any of its rows, so a write that changes several never holds one an ending waits on while it waits on the ending.
+    /// </summary>
+    private async Task FenceAsync(string partition, CancellationToken ct) => await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
+        $"select 1 as \"Value\" from (select {reader.Schema}.levee_tenant_plan_fence({{0}})) f", partition)).SingleAsync(ct);
 
     /// <summary>The partition of the operation running, from its handler or one of its admissions; else a throw saying where to call it.</summary>
     private string Partition(string what) =>

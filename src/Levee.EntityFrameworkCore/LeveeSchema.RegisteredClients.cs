@@ -107,6 +107,7 @@ public static partial class LeveeSchema
               declare v_lead text;
               begin
                 select * into v_at from {{schema}}.levee_registered_client_at(true);
+                {{PartitionFenced(schema, "v_at.o_scope")}}
                 perform {{schema}}.levee_registered_client_turn();
                 if v_subject = '' then
                   raise exception 'A client is registered by a caller' using errcode = '42501';
@@ -351,6 +352,7 @@ public static partial class LeveeSchema
                 if nullif(p_parent, '') is not null then
                   v_parent := {{schema}}.levee_parent_key(p_parent);
                 end if;
+                {{PartitionFenced(schema, "nullif(p_scope_key, '')")}}
                 return {{schema}}.levee_registered_client_alter(nullif(p_scope_key, ''), v_parent, p_id, p_add, p_remove);
               end $$;
             -- 0.10.0's, which levee_registered_client_at took the place of: dropped once nothing calls it.
