@@ -44,8 +44,14 @@ public sealed partial class PartitionEndingTests
         await using var connection = new NpgsqlConnection(db.App);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        await new NpgsqlCommand("select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true)", connection, transaction).ExecuteNonQueryAsync(Ct);
-        return await new NpgsqlCommand(sql, connection, transaction).ExecuteScalarAsync(Ct);
+        await OnAsync(connection, "select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true)", transaction);
+        return await OnAsync(connection, sql, transaction);
+    }
+
+    private static async Task<object?> OnAsync(NpgsqlConnection connection, string sql, NpgsqlTransaction? transaction = null)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        return await command.ExecuteScalarAsync(Ct);
     }
 
     private static string Kept(string table, KeptFor period) => $"""
@@ -97,7 +103,7 @@ public sealed partial class PartitionEndingTests
         await using var newYork = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(db.Owner) { Timezone = "America/New_York" }.ConnectionString);
         await newYork.OpenAsync(Ct);
         Assert.Equal(new DateTime(2026, 3, 8, 12, 0, 0, DateTimeKind.Utc),
-            await new NpgsqlCommand("select levee_partition_kept_until('2026-03-07 12:00+00', interval '1 day')", newYork).ExecuteScalarAsync(Ct));
+            await OnAsync(newYork, "select levee_partition_kept_until('2026-03-07 12:00+00', interval '1 day')"));
     }
 
     [Fact]
@@ -201,9 +207,9 @@ public sealed partial class PartitionEndingTests
         var scoped = await Assert.ThrowsAsync<PostgresException>(() => RuntimeAsync(db, "select count(*) from levee_partition_expire()"));
         await using var owner = new NpgsqlConnection(db.Owner);
         await owner.OpenAsync(Ct);
-        await new NpgsqlCommand("select set_config('levee.platform', 'on', false), set_config('levee.holders', 'agent-1', false), set_config('levee.aggregate', 'a', false)", owner).ExecuteNonQueryAsync(Ct);
-        await new NpgsqlCommand("select count(*) from levee_partition_expire()", owner).ExecuteScalarAsync(Ct);
-        var settings = await new NpgsqlCommand("select concat_ws(' ', current_setting('levee.platform'), current_setting('levee.holders'), current_setting('levee.aggregate'))", owner).ExecuteScalarAsync(Ct);
+        await OnAsync(owner, "select set_config('levee.platform', 'on', false), set_config('levee.holders', 'agent-1', false), set_config('levee.aggregate', 'a', false)");
+        await OnAsync(owner, "select count(*) from levee_partition_expire()");
+        var settings = await OnAsync(owner, "select concat_ws(' ', current_setting('levee.platform'), current_setting('levee.holders'), current_setting('levee.aggregate'))");
 
         Assert.True(closed.IsSuccess, closed.Error?.Message);
         Assert.Equal(1L, await RowsAsync(db, "retention_parent", Acme));
