@@ -64,6 +64,11 @@ internal sealed class IdentityCallerAccount(DbContext db, CurrentOperation curre
             {
                 throw new InvalidOperationException(PostgresChecks.AccountEndNotInstalled.Format(context.Descriptor.Name, db.LeveeSchemaName()));
             }
+            if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+                    $"select coalesce(has_function_privilege(to_regprocedure('{IdentityModuleSchema.EndFunction(db.LeveeSchemaName())}'), 'execute'), false) as \"Value\"")).SingleAsync(ct))
+            {
+                throw new InvalidOperationException(AccountEndingChecks.Older.Format(IdentityModuleSchema.Name, db.LeveeSchemaName(), IdentityModuleSchema.Version));
+            }
             if (await provider.MissingAsync(ct) is { } missing)
             {
                 throw new InvalidOperationException(AccountEndingChecks.ProviderUngranted.Format(context.Descriptor.Name, missing));

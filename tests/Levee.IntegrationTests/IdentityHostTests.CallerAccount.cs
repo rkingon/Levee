@@ -299,6 +299,9 @@ public sealed partial class IdentityHostTests
         await OwnerAsync(db, "revoke execute on function levee_subject_end(text) from app");
         var ungranted = await SendAsync(http, "accounts.close_all", new { account = ian }, token);
         await OwnerAsync(db, LeveeSchema.Grants("app"));
+        await OwnerAsync(db, "revoke execute on function levee_identity_account_end(text, uuid) from app");
+        var identityUngranted = await SendAsync(http, "accounts.close_all", new { account = ian }, token);
+        await OwnerAsync(db, LeveeSchema.Grants("app"));
         await OwnerAsync(db, "revoke delete on identity.levee_consent_requests from identity");
         var providerUngranted = await SendAsync(http, "accounts.close_all", new { account = ian }, token);
         await OwnerAsync(db, LeveeIdentitySetup.Grants("identity"));
@@ -306,6 +309,7 @@ public sealed partial class IdentityHostTests
         var older = await SendAsync(http, "accounts.close_all", new { account = ian }, token);
 
         Assert.True(ungranted.Status == HttpStatusCode.InternalServerError, ungranted.Body.ToString());
+        Assert.True(identityUngranted.Status == HttpStatusCode.InternalServerError, identityUngranted.Body.ToString());
         Assert.True(providerUngranted.Status == HttpStatusCode.InternalServerError, providerUngranted.Body.ToString());
         Assert.True(older.Status == HttpStatusCode.InternalServerError, older.Body.ToString());
         Assert.Equal(Unchanged($"{ian}:owner"), await ClosedStateAsync(db, ian, ian));
