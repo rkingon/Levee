@@ -1225,6 +1225,9 @@ internal sealed class CloseAccountHandler(IMemberships memberships) : IOperation
   `scope.ended`; so is a grant, a tenant role, an invitation, a key, a client or a subscription after `EndAsync` in the
   same write, and a credential the platform names there, or a plan it sets, from the commit. The Tool's
   `LeveeOwner.GrantMembershipAsync` refuses it too, and a platform's write that would map it under a parent.
+- **Its background work ends with it.** A job or a process of it, queued or running, ends once with `scope.ended`
+  recorded, its discard refused, and isn't attempted again; a process running as it ends finishes its step and nothing of
+  it follows ([A job in an ended partition](jobs.md#a-job-in-an-ended-partition)).
 - **Refused, nothing changed.** `scope.partition_held` while the partition is under a parent (the platform's write removes
   or moves its row first), or a module refuses it (a credential receipt still open). The call is refused outright from a
   write that doesn't declare it, at a subscope's key, by a caller bound to a subscope or holding a holder, or sent from

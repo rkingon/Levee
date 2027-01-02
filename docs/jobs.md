@@ -1134,6 +1134,36 @@ prints after them, in the same migration, and a migration running `LeveeJobsSche
 later version of Oxbow's schema: until it's applied, the grants, the inbound module's install and a Host's start refuse,
 each naming it.
 
+## A job in an ended partition
+
+A partition ended by its own write ([A partition ended](security.md#a-partition-ended)) takes its background work with it:
+each kind ends once, with `scope.ended` recorded, and isn't attempted again. Nothing for the app to write.
+
+- **A job**, scheduled or not, a row from before targets were kept included: its unit of work is refused as it opens, and
+  the job is cancelled with `scope.ended` as its last attempt's code, its handler never run. A deadline passed, or a caller
+  no longer restored, still ends it first with its own code.
+- **A job whose operation declares a discard:** its end is recorded refused, `scope.ended`, and its discard isn't sent: its
+  unit would open in the partition. A discard still pending when the partition ends, delivered by its job's next run or by
+  Levee's settling, is recorded refused the same way, once.
+- **A process** is checked before its body runs, so one queued before the ending runs none of it, what it does outside the
+  store included. One running as the partition ends finishes the step it's in; the next unit it opens in its partition is
+  refused, and from then on every send, step and long step of that run is answered `scope.ended` without running, whatever
+  the process makes of the refusal; a step that would act with no unit to meet (a port's read, a long step) checks the
+  partition first. It's cancelled with `scope.ended`; with a discard, its end is recorded refused, `scope.ended`, with the
+  attempts that ran its body (none where the check refused it).
+- **A retry by hand** of a cancelled job or process, staff's or `dotnet levee dev jobs`', runs one attempt more, refused the
+  same way. One whose end is recorded keeps it: staff's retry answers that it completed or ended, and Oxbow's own runs
+  nothing of it.
+
+Only an ending that has committed ends work. A write waiting on an ending still holding the partition runs once it rolls
+back; a process's check reads before it, and its first write waits instead. `store.contention` and every other failure that
+may pass keep their retries, a handler's own answer of `scope.ended` is a failure like any other, and a failed read of the
+partition never ends a process: it waits and tries again, spending no attempt. The platform's work, enqueued from the
+partition's write or not, and another partition's run as before.
+
+The check costs a process held to a partition one short read transaction before its body and one before each step it
+runs, not one answered from its record: a backfill of many pages pays it per page.
+
 ## What holds it
 
 - **The build:** a write declares what a repeat does, and an operation that acts outside the platform is `Idempotent`
@@ -1180,7 +1210,8 @@ internal sealed class Charge : IProcess<ChargeDue>
   scope the unit of work set (whose settings SQL of the app's can't set, LEVEE004), and a process's write commits only
   under its attempt's lock, taken in its own transaction; so does a job's success, and a job's end is recorded once, through
   Levee's functions alone. A cancel is held to the jobs of the scope the unit of work set, and a job runs only
-  in the scope its row says it was authorized in.
+  in the scope its row says it was authorized in: once that scope's partition has ended, its unit isn't opened there, and a job or a process of it
+  ends with `scope.ended`.
 
 ## Your choice
 
