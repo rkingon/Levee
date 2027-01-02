@@ -29,7 +29,8 @@ bump: major
 ## Levee.EntityFrameworkCore
 - **`migrationBuilder.KeepAfterEnding(table, reason, KeptFor.Days(n))`** (or `KeptFor.Ever`) and
   **`migrationBuilder.RemoveAtEnding(table)`**: what each table held to a scope keeps of an ended partition, or has Levee
-  remove as the ending finishes. A row left in a table declared neither fails the ending, the tables named in the log
+  remove as the ending finishes. A row left in a table declared neither fails the ending, the tables named in the log; a
+  table inheriting from another goes as its own declaration says, never its parent's
   ([Rows when a partition ends](docs/postgres.md#rows-when-a-partition-ends)).
 
 ## Levee.AspNetCore
