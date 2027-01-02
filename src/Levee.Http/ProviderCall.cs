@@ -118,6 +118,15 @@ internal sealed partial class ProviderCall
         }
     }
 
+    /// <summary>Levee answered the current attempt in the vendor's place, as <paramref name="by"/> names it in the attempt's line.</summary>
+    public void StoodIn(string by)
+    {
+        if (Current is { } attempt)
+        {
+            attempt.AnsweredBy = by;
+        }
+    }
+
     /// <summary>
     /// The answer Development made in place of sending it (<see cref="DevUses.Drop"/>): where that answer is the one read, a
     /// <c>Unit</c> action succeeds whatever status its read takes.
@@ -372,7 +381,14 @@ internal sealed partial class ProviderCall
                 ["http.response.body.size"] = length,
                 ["levee.provider.elapsed_ms"] = elapsed,
             }));
-            LogAnswered(_log, Provider.Name, Action.Name, attempt, (int)status, length, elapsed, Id, Operation);
+            if (current.AnsweredBy is { } by)
+            {
+                LogStoodIn(_log, Provider.Name, Action.Name, attempt, (int)status, length, by, elapsed, Id, Operation);
+            }
+            else
+            {
+                LogAnswered(_log, Provider.Name, Action.Name, attempt, (int)status, length, elapsed, Id, Operation);
+            }
             Meter(attempt, $"{(int)status / 100}xx", (int)status, null, elapsed);
         });
     }
@@ -407,7 +423,14 @@ internal sealed partial class ProviderCall
             ["error.type"] = kind,
             ["levee.provider.elapsed_ms"] = elapsed,
         }));
-        LogFailed(_log, Provider.Name, Action.Name, attempt, kind, elapsed, Id, Operation);
+        if (current.AnsweredBy is { } by)
+        {
+            LogStoodInFailed(_log, Provider.Name, Action.Name, attempt, kind, elapsed, by, Id, Operation);
+        }
+        else
+        {
+            LogFailed(_log, Provider.Name, Action.Name, attempt, kind, elapsed, Id, Operation);
+        }
         var failed = Failure(failure) ?? Error.Internal(Id);
         Meter(attempt, failed.Code, null, failed, elapsed);
     });
@@ -656,6 +679,16 @@ internal sealed partial class ProviderCall
     private static partial void LogAnswered(ILogger logger, string provider, string action, int attempt, int status, long? length, long elapsed, string call,
         string operation);
 
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "{Provider} {Action} attempt {Attempt} answered {Status} ({Length} bytes) by {AnsweredBy} in {Elapsed} ms (call {Call}, operation {Operation})")]
+    private static partial void LogStoodIn(ILogger logger, string provider, string action, int attempt, int status, long? length, string answeredBy, long elapsed,
+        string call, string operation);
+
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "{Provider} {Action} attempt {Attempt} failed ({Failure}) after {Elapsed} ms, handled by {AnsweredBy} (call {Call}, operation {Operation})")]
+    private static partial void LogStoodInFailed(ILogger logger, string provider, string action, int attempt, string failure, long elapsed, string answeredBy,
+        string call, string operation);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} attempt {Attempt} failed ({Failure}) after {Elapsed} ms (call {Call}, operation {Operation})")]
     private static partial void LogFailed(ILogger logger, string provider, string action, int attempt, string failure, long elapsed, string call, string operation);
 
@@ -728,6 +761,7 @@ internal sealed class ProviderAttempt(int number, long started, Lock gate, Cance
     private int _wireStatus;
     private string? _wireFailure;
     private bool _devReplayed;
+    private string? _answeredBy;
     private volatile bool _closed;
     private volatile bool _refusable;
 
@@ -790,6 +824,9 @@ internal sealed class ProviderAttempt(int number, long started, Lock gate, Cance
 
     /// <summary>Development answered it from what a recorded provider kept.</summary>
     public bool DevReplayed { get => Volatile.Read(ref _devReplayed); set => Volatile.Write(ref _devReplayed, value); }
+
+    /// <summary>What of Levee's answered it in the vendor's place (its stand-in, its capture, Off, Drop, a recording); null where the vendor did.</summary>
+    public string? AnsweredBy { get => Volatile.Read(ref _answeredBy); set => Volatile.Write(ref _answeredBy, value); }
 }
 
 /// <summary>An attempt the call's total timeout stopped at the transport's edge, before anything of it was handed over: its timer hadn't fired.</summary>

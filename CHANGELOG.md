@@ -26,11 +26,15 @@ Stand-ins past the laptop. A staging or sandbox environment can answer any provi
     `Real`, `Off` or `Drop`) and optional `Scenario` decide what its sends reach. Unset is `Real`, so nothing changes for
     an app that configures nothing.
   - A provider Levee answers itself there reads no key and fetches no token. Its deliveries are captured, never sent, and
-    logged with their secrets replaced.
-  - An unknown provider, way or scenario, a scenario without `StandIn`, a stand-in missing, `Drop` for a provider whose
-    action answers something, or a credential configured for a provider Levee answers itself refuses the start. The
-    registration itself is never refused.
-- **Production refuses a provider configured other than `Real`,** or with a `Scenario`.
+    logged by provider and action alone, with no body, recipient or path, so no code or address reaches a shared log. A
+    person signs in there by a code a stand-in answers fixed, a vendor-checked code's, never from the log.
+  - Each attempt Levee answers says so in its line, `answered 200 (33 bytes) by its stand-in's scenario 'rate_limited'`,
+    and the Host's start logs one line naming each provider Levee answers itself and how.
+  - An unknown provider, way or scenario, a scenario without `StandIn`, a stand-in missing (a delivery-only provider needs
+    none), `Drop` for a provider whose action answers something, or a credential configured for a provider Levee answers
+    itself refuses the start. The registration itself is never refused.
+- **Production refuses a provider configured other than `Real`,** or with a `Scenario`, naming each on its own line. It
+  and a configured way refused come before the settings' own check, so neither is reported as a key left unset.
 
 ### Levee.Analyzers
 - **LEVEE213:** a stand-in's answer in another shape than the member its generated interface asks, which would compile as

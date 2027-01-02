@@ -235,6 +235,8 @@ internal sealed class BoundSettings(SettingsRecord record, IConfiguration? confi
         public bool Registers(Type client) => false;
 
         public IReadOnlyList<string> AnsweredUnkeyed => [];
+
+        public IReadOnlyList<string> WaysRefused() => [];
     }
 
     /// <summary>A provider's key record this process chooses, its provider registered here, that no registration of the provider reads.</summary>
@@ -325,6 +327,11 @@ internal static class Configured
     {
         var settings = provider.GetServices<BoundSettings>().ToList();
         var keys = provider.GetService<IProviderKeys>();
+        // Which keys are needed rests on the providers' ways: a way refused is named alone, never as a key it left unset.
+        if (!LeveeRoleAttribute.IsTool(entry) && keys?.WaysRefused() is { Count: > 0 } refused)
+        {
+            return refused;
+        }
         return [.. PortChoice.Problems(provider.GetServices<PortChoice>(), entry),
             .. LeveeRoleAttribute.IsTool(entry) ? [] : provider.GetServices<PortOffer>().Select(o => o.Problem()).OfType<string>(),
             .. BoundSettings.Problem(settings, entry, keys) is { } problem ? [problem] : Array.Empty<string>(),
@@ -372,6 +379,9 @@ internal interface IProviderKeys
 
     /// <summary>The providers Development answers itself here whose registration reads no key record: a key of theirs is the app's own to say.</summary>
     IReadOnlyList<string> AnsweredUnkeyed { get; }
+
+    /// <summary>What refuses the providers' ways by configuration (Production's refusal first of all), each a startup check's message.</summary>
+    IReadOnlyList<string> WaysRefused();
 }
 
 internal static class SettingsChecks

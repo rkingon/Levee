@@ -1829,19 +1829,31 @@ nothing:
 }
 ```
 
-A provider Levee answers itself there (`StandIn`, `Off` or `Drop`) behaves as in Development:
+A provider Levee answers itself there (`StandIn`, `Off` or `Drop`) behaves as in Development, but for what its log shows:
 
 - its key is never read, and no token is fetched for it;
-- a delivery it declares is captured and never sent, logged with what it would have sent, secrets replaced, as a dropped
-  send's is. No collector keeps it: the log is its record.
+- under `StandIn` or `Drop`, a delivery it declares is captured and never sent, and under `Drop` any other send is
+  answered as sent. Each is logged by its provider and action alone, `acme_mail messages.send captured, never sent`: no
+  body, no recipient, no path. No collector keeps it, and the vendor's record marks nothing secret or personal for a log
+  to leave out, so a sign-in code or an address never reaches a shared log;
+- each attempt's line says what answered it, `acme rates.find attempt 1 answered 200 (33 bytes) by its stand-in's
+  scenario 'rate_limited'`, where a vendor's answer reads `answered 200 (33 bytes)` alone.
 
-A provider left `Real` reaches its vendor with its credentials, its deliveries included.
+A person signing in there reads their code from a stand-in that answers a fixed one, never from the log: the stand-in of
+the vendor for a code [it makes and checks](sign-in.md#a-code-its-vendor-makes-and-checks) (`SmsCodes` or `EmailCodes`
+declared with a send and a check), its check accepting a code the testers know; or that vendor left `Real`, in its test
+mode. A code Levee makes, carried by a captured delivery, can't be read there.
+
+As its start checks run (every app Host's do), a Host outside Development logs one line naming each provider Levee
+answers itself and how, `acme (StandIn, scenario 'rate_limited'), acme_mail (StandIn)`, or that it answers none, as in
+Production. A provider left `Real` reaches its vendor with its credentials, its deliveries included.
 
 The start is refused, with a `Fix:`, when:
 
 - a configured name is no provider the Host registers;
 - `Uses` isn't one of the four, is `StandIn` for a provider that has no stand-in, or is `Drop` for one with an action
-  that answers something;
+  that answers something. A delivery-only provider, every action a delivery, has no stand-in to declare: its captures
+  answer it, so it takes `StandIn` with no `Scenario`;
 - two providers' names differ only by case, so one section names both;
 - a `Scenario` isn't one the provider declares, or is set without `StandIn`;
 - a credential value is configured for a provider Levee answers itself, in a source Levee registered (its key record, a
@@ -1849,11 +1861,13 @@ The start is refused, with a `Fix:`, when:
   [mail adapter's](#a-port-and-its-adapters) `AddLeveeKey` starts unchanged with nothing set.
 
 In Production, any `Uses` but `Real`, or any `Scenario`, refuses the start. A Production Host never reads the setting:
-one built and never started still reaches every vendor.
+one built and never started still reaches every vendor. These refusals come before the settings' own check: a `Uses`
+mistyped, or a staging's settings copied into Production, is named as itself, never as a key left unset.
 
 The setting is never read in Development, where each provider's declaration and the run's choices decide. Neither are the
 run's choices (`LEVEE_DEV_PROVIDERS`, `--record`'s recordings) read outside Development, and dev sign-in and the dev
-provider page stay Development's alone. Setting one up is in [deploying](deploying.md#stand-ins-in-staging).
+provider page stay Development's alone. Setting one up, and what a staging Host needs besides, is in
+[deploying](deploying.md#stand-ins-in-staging).
 
 ## Testing an adapter
 

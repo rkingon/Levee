@@ -125,14 +125,11 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
     {
         if (_sink.Value is not { } sink)
         {
-            // Outside Development nothing collects it: its log is what's kept, its secrets replaced, as a dropped send's is.
+            // Outside Development nothing collects it, and its line carries none of it: the vendor's record marks nothing
+            // secret or personal, so no mask could keep a code or an address out of a shared log.
             if (_dev.Value is { Place: StandInPlace.Configured })
             {
-                if (log.IsEnabled(LogLevel.Information))
-                {
-                    var (path, sent) = (ProviderDev.Shown(call), ProviderDev.DroppedBody(call));
-                    ProviderDevLog.CapturedByConfiguration(log, call.Provider.Name, call.Action.Name, call.Request.Method.Method, path, sent);
-                }
+                ProviderDevLog.CapturedByConfiguration(log, call.Provider.Name, call.Action.Name);
                 return;
             }
             if (_unrecorded.TryAdd($"{call.Provider.Name} {call.Action.Name}", true))

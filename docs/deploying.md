@@ -1427,6 +1427,13 @@ services.AddLeveeProvider<AcmeMailApi>(http => http.BaseAddress = new Uri(config
 A provider left `Real` is configured as in Production, with its staging credentials. Production itself refuses any
 provider configured other than `Real`, so a setting copied into it stops the rollout rather than standing in a vendor.
 
+Beyond its providers, a staging Host needs what any Host outside Development does: its connection
+[verified TLS to Postgres](postgres.md#tls-to-postgres), [the Tool run](#the-release) before it rolls, and where it
+serves sign-in its [signing and encryption certificates](sign-in.md#certificates) (`Identity:Signing`,
+`Identity:Encryption`). A stood-in delivery is logged by its provider and action alone, never its body or recipient, so a
+sign-in code is read from a stand-in that answers a fixed one, not from the log
+([outside Development, by configuration](providers.md#outside-development-by-configuration)).
+
 ## What holds it
 
 - [LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed): a `[Secret]` setting in any appsettings file is
