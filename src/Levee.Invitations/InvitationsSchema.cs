@@ -15,9 +15,10 @@ internal sealed class InvitationsSchema : ModuleSchema
     /// pending invitation to the platform's directory; 4 ends a parent's pending invitations as it's ended; 5 tells an accepting
     /// write that names its invitation the address it's for, where that's another account's; 6 holds a set of roles an
     /// invitation, a tenant's by id beside the declared ones, and an acceptance grants every pending invitation's to the person's
-    /// addresses together.
+    /// addresses together; 7 ends a partition's pending invitations as it's ended, and holds every invitation to it, and its
+    /// acceptance, to its partition's fence.
     /// </summary>
-    public const int Version = 6;
+    public const int Version = 7;
 
     /// <summary>Invitations to each partition, by address.</summary>
     public const string Table = "levee_invitation";
@@ -119,6 +120,7 @@ internal sealed class InvitationsSchema : ModuleSchema
                 if coalesce(p_top, '') = '' or p_declared is null then
                   raise exception 'A partition is joined holding declared roles' using errcode = '22023';
                 end if;
+                {{LeveeSchema.PartitionFenced(schema, "v_partition")}}
                 -- A member pinned as the unit of work opened holds their row for share: taking the turn after it could wait on a
                 -- revoke that holds the turn and waits for that row.
                 if not v_pinned then
@@ -185,6 +187,8 @@ internal sealed class InvitationsSchema : ModuleSchema
               declare v_partition text := {{schema}}.levee_invitation_partition(true);
               declare v_id uuid;
               begin
+                -- Held by the write since it opened: after its own EndAsync, the ending refuses it, before anything's delivered.
+                {{LeveeSchema.PartitionFenced(schema, "v_partition")}}
                 perform pg_advisory_xact_lock(hashtextextended('{{Table}}:' || v_partition || ':' || coalesce(p_canonical, ''), 0));
                 -- Held until the transaction ends, so no accept, revoke or decline ends it before it's refreshed.
                 select i.id into v_id from {{schema}}.{{Table}} i where i.partition = v_partition and i.canonical = p_canonical and i.state = 'pending'
@@ -206,6 +210,7 @@ internal sealed class InvitationsSchema : ModuleSchema
                 if v_subject = '' or coalesce(p_canonical, '') = '' or p_expires is null then
                   raise exception 'An invitation names its caller, an address, its roles and its expiry' using errcode = '22023';
                 end if;
+                {{LeveeSchema.PartitionFenced(schema, "v_partition")}}
                 if not {{schema}}.levee_tenant_roles_hold(v_partition, null, v_tenant) then
                   raise exception 'A role invited to % isn''t one defined there or at its parent', v_partition using errcode = '{{LeveeSchema.RoleUnknownState}}';
                 end if;
@@ -311,6 +316,16 @@ internal sealed class InvitationsSchema : ModuleSchema
             revoke all on function {{schema}}.levee_invitation_mine(text[]) from public;
             revoke all on function {{schema}}.levee_invitation_decline(uuid, text[]) from public;
             revoke all on function {{schema}}.levee_invitation_sweep() from public;
+            -- A partition's pending invitations ended as it's ended (version 7), by core's levee_partition_end alone, so granted to
+            -- no one; the sweep removes them, address and all. One already expired stays as it's listed, expired.
+            create or replace function {{schema}}.levee_partition_end_invitations(p_partition text) returns void language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                update {{schema}}.{{Table}} i set state = 'revoked', ended_at = clock_timestamp(), ended_by = coalesce(current_setting('levee.subject', true), '')
+                  where i.partition = p_partition and i.state = 'pending' and i.expires_at > clock_timestamp();
+              end $$;
+            revoke all on function {{schema}}.levee_partition_end_invitations(text) from public;
             """;
 
     /// <summary>

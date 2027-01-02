@@ -72,6 +72,7 @@ Levee.EntityFrameworkCore.LeveeSchema.InvitationDirectoryFunctions(string)
 Levee.EntityFrameworkCore.LeveeSchema.LastOwnerState
 Levee.EntityFrameworkCore.LeveeSchema.MembershipTable
 Levee.EntityFrameworkCore.LeveeSchema.ParentMembershipTable
+Levee.EntityFrameworkCore.LeveeSchema.PartitionFenced(string, string)
 Levee.EntityFrameworkCore.LeveeSchema.PinnedMember
 Levee.EntityFrameworkCore.LeveeSchema.PinnedParent
 Levee.EntityFrameworkCore.LeveeSchema.RoleUnknownState

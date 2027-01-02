@@ -196,6 +196,10 @@ writes owe it is still recorded while it's off, and sent once the tenant turns i
 policy refusing the delivery operation, a key ring that won't open) is logged and retried, and never counts against the
 endpoint.
 
+A partition ended ([A partition ended](security.md#a-partition-ended)) retires its endpoints and ends each delivery still
+to send unsent, its outcome `scope.ended`: a claimed one opens nothing after, one on the wire finishes and records nothing
+after, and no replay is sent.
+
 An app adopting the module upgrades every process that writes first: a writer from before this release says no event name,
 so its writes' own events record nothing for any subscription.
 

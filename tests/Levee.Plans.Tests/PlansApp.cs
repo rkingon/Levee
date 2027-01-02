@@ -79,6 +79,18 @@ public sealed record ReachPlan(string Tenant, string How) : IOperation<int>, ISc
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>The tenant closed by its own write: its partition ended, the platform's rows of it with it.</summary>
+[Operation("tenants.close", "member", Summary = "Closes the tenant.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, EndsPartition = true)]
+public sealed record CloseTenant(string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class CloseTenantHandler(IMemberships memberships) : IOperationHandler<CloseTenant, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(CloseTenant operation, OperationContext context, CancellationToken ct) => memberships.EndAsync(ct);
+}
+
 /// <summary>How many of the platform's plan rows the caller's scope reads, whoever's they are.</summary>
 [Operation("plans.rows", "member", Summary = "The plan rows the tenant reads.")]
 public sealed record PlanRows(string Tenant) : IOperation<long>, IScopedOperation

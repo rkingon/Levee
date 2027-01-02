@@ -37,7 +37,7 @@ public static partial class LeveeSchema
         ("api_access", ["levee_api_key", "levee_registered_client", "levee_credential_receipt"]),
         ("inbound", ["levee_inbound"]),
         ("invitations", ["levee_invitation"]),
-        ("plans", ["levee_tenant_plan"]),
+        ("plans", ["levee_tenant_plan", "levee_tenant_flag", "levee_tenant_settings"]),
         ("webhooks", ["levee_webhook_endpoint"]),
     ];
 
@@ -506,6 +506,25 @@ public static partial class LeveeSchema
 
     /// <summary>A ledger writer's statement that its home's partition isn't ended, nor ending beside it (<c>levee_partition_unended</c>).</summary>
     private static string Unended(string schema, string home) => $"perform {schema}.levee_partition_unended({home});";
+
+    /// <summary>
+    /// A module writer's statements, first in its PL/pgSQL body, holding the partition <paramref name="key"/> is in (an SQL
+    /// expression; null or '' for none) shared until it commits, refused where it was ended. A module may be installed over a core
+    /// from before 0.37.0 (<see cref="CredentialLeads(Levee.CredentialLeads, string)"/> installs API access in an older migration):
+    /// there no partition was ended, and nothing is held; where the tombstone is there without the fence, it's refused.
+    /// </summary>
+    internal static string PartitionFenced(string schema, string key) => $$"""
+        if to_regprocedure('{{schema}}.levee_partition_fence(text, text)') is not null then
+          perform {{schema}}.levee_partition_fence({{key}}, 'shared');
+        elsif to_regclass('{{schema}}.{{PartitionEndedTable}}') is not null then
+          raise exception 'Levee''s schema in {{schema}} ends partitions without the fence that keeps a write out of an ended one' using errcode = '55000',
+            hint = 'Fix: as the schema''s owner, run this release''s LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema()), then the runtime role''s grants (LeveeSchema.Grants).';
+        end if;
+        """;
+
+    /// <summary>Whether <paramref name="column"/> holds a key of the partition <paramref name="partition"/> (SQL expressions), any of its scopes, as its text spells it.</summary>
+    internal static string InPartition(string column, string partition) =>
+        $$"""({{column}} = {{partition}} or {{column}} like replace(replace(replace({{partition}}, E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '{{WorkScope.PartitionSeparator}}%')""";
 
     /// <summary>Each module keeping a partition's rows, and whether it's installed: its registry row, or a table of its there.</summary>
     private static string EndingModulesInstalled(string schema) => "values " + string.Join(", ", EndingModules.Select(m =>

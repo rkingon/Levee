@@ -43,8 +43,15 @@ Levee.EntityFrameworkCore.IModuleCheck.AtStartAsync(Microsoft.EntityFrameworkCor
 Levee.EntityFrameworkCore.IModuleCheck.IsolationAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)
 Levee.EntityFrameworkCore.ISchemaModule
 Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.LeveeSchema.PartitionFenced(string, string)
+Levee.EntityFrameworkCore.LeveeSchema.PartitionHeldState
 Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
+Levee.EntityFrameworkCore.ModuleFunction
+Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
+Levee.EntityFrameworkCore.ModuleRole
+Levee.EntityFrameworkCore.ModuleRole.Runtime
 Levee.EntityFrameworkCore.ModuleSchema
+Levee.EntityFrameworkCore.ModuleSchema.Functions(string)
 Levee.EntityFrameworkCore.ModuleSchema.Install(string)
 Levee.EntityFrameworkCore.ModuleSchema.Isolated(string, string)
 Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
