@@ -302,10 +302,119 @@ public sealed partial class PartitionEndingTests
             await begun.ExecuteNonQueryAsync(Ct);
         }
         EndingGate.For(before).Released.TrySetResult();
-        await WaitingAsync(db);
+        await PollingAsync(db);
         await consenting.CommitAsync(Ct);
 
         Assert.True((await closing).IsSuccess, (await closing).Error?.Message);
         Assert.Equal("none:true:1", await ScalarAsync(db, "select state || ':' || (pending is null) || ':' || (select count(*) from levee_oauth_grant_retired) from levee_oauth_grant"));
+    }
+    /// <summary>
+    /// A transaction beside the ending, its own handler's, still open as the ending reaches EndAsync: Postgres sees no cycle in an
+    /// in-process wait, so the ending waits a bounded time, then is answered as contention, nothing ended.
+    /// </summary>
+    [Fact]
+    public async Task An_ending_waiting_on_its_own_handlers_beside_transaction_gives_up_as_contention()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var before = Gate();
+
+        var closing = Task.Run(() => DispatcherOf(host).SendAsync(new CloseAccountAtVendor(Acme, before), new Person("ada"), Ct), Ct);
+        await EndingGate.For(before).Reached.Task.WaitAsync(Patience, Ct);
+        await using var beside = new NpgsqlConnection(db.App);
+        await beside.OpenAsync(Ct);
+        await using var consenting = await beside.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct);
+        await using (var begun = new NpgsqlCommand($"""
+            select set_config('levee.scope', '{Acme}', true), set_config('levee.platform', 'off', true), set_config('levee.beside_of', '{EndingGate.For(before).Backend}', true);
+            select turn from levee_oauth_consent_begin('{Acme}', 'bank', 'public', 'ending_notes', '{GrantRow}', '{GrantRow}', decode(repeat('ab', 32), 'hex'));
+            """, beside, consenting))
+        {
+            await begun.ExecuteNonQueryAsync(Ct);
+        }
+        EndingGate.For(before).Released.TrySetResult();
+        var closed = await closing.WaitAsync(Patience, Ct);
+        await consenting.RollbackAsync(Ct);
+
+        Assert.Equal(LeveeErrors.Contention, closed.Error?.Code);
+        Assert.Equal("members=2 ended=0 notes=2 kept=1 removed=1 held=4 plan=1 profiles=1 addresses=1", await LeftAsync(db, Acme));
+    }
+
+    /// <summary>A scoped client's stream that reads nothing of its account: refused at its recheck once the account is ended, and at its opening after.</summary>
+    [Fact]
+    public async Task A_scoped_clients_stream_is_refused_at_its_recheck_and_its_opening_once_the_partition_is_ended()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = DispatcherOf(host);
+        var client = new Integration("tool-client", Acme, new HashSet<string> { "ending.read" });
+        var input = System.Text.Json.JsonSerializer.SerializeToElement(new { account = Acme });
+
+        var opened = await dispatcher.OpenFromClientAsync(Entry.Http, "ending.watch", input, client, Ct);
+        var held = await dispatcher.RecheckAsync(opened.Value, client, Ct);
+        var closed = await dispatcher.SendAsync(new CloseAccount(Acme), new Person("ada"), Ct);
+        var rechecked = await dispatcher.RecheckAsync(opened.Value, client, Ct);
+        var reopened = await dispatcher.OpenFromClientAsync(Entry.Http, "ending.watch", input, client, Ct);
+
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        Assert.Null(held);
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal(LeveeErrors.PartitionEnded, rechecked?.Code);
+        Assert.Equal(LeveeErrors.PartitionEnded, reopened.Error?.Code);
+    }
+
+    /// <summary>
+    /// The parents' first mapping of a populated table against an ending, each first: an ending holding the partition leaves the
+    /// mapping to be run again, which then refuses the ended partition's row; a mapping first leaves the partition under a parent,
+    /// which the ending refuses.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_parents_first_mapping_against_an_ending_is_one_or_the_other(bool endFirst)
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"""
+            create table ending_projects (id text primary key, organization text not null);
+            {LeveeSchema.Shared("ending_projects")}
+            {LeveeSchema.Grants("app")}
+            select set_config('levee.platform', 'on', true);
+            insert into ending_projects values ('{Acme}', 'org-1'), ('{Globex}', 'org-2');
+            """);
+        using var host = Build(db);
+        var dispatcher = DispatcherOf(host);
+        var mapping = LeveeSchema.ScopeParents("ending_projects", "id", "organization");
+
+        if (endFirst)
+        {
+            var gate = Gate();
+            var closing = Task.Run(() => dispatcher.SendAsync(new CloseAccount(Acme, Gate: gate), new Person("ada"), Ct), Ct);
+            await EndingGate.For(gate).Reached.Task.WaitAsync(Patience, Ct);
+            var during = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, mapping));
+            EndingGate.For(gate).Released.TrySetResult();
+            Assert.True((await closing).IsSuccess, (await closing).Error?.Message);
+            var after = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, mapping));
+            await OwnerAsync(db.Owner, $"select set_config('levee.platform', 'on', true); delete from ending_projects where id = '{Acme}';\n{mapping}");
+
+            Assert.Equal("55P03", during.SqlState);
+            Assert.Equal(LeveeSchema.PartitionEndedState, after.SqlState);
+            Assert.StartsWith("Fix: delete the ended partition's row from", after.Hint, StringComparison.Ordinal);
+            Assert.Equal("globex:org-2", await ScalarAsync(db, "select string_agg(partition || ':' || parent, ',') from levee_scope_parent"));
+        }
+        else
+        {
+            await using var owner = new NpgsqlConnection(db.Owner);
+            await owner.OpenAsync(Ct);
+            await using var mapped = await owner.BeginTransactionAsync(Ct);
+            await using (var map = new NpgsqlCommand(mapping, owner, mapped))
+            {
+                await map.ExecuteNonQueryAsync(Ct);
+            }
+            var closing = Task.Run(() => dispatcher.SendAsync(new CloseAccount(Acme), new Person("ada"), Ct), Ct);
+            await WaitingAsync(db);
+            await mapped.CommitAsync(Ct);
+
+            Assert.Equal(LeveeErrors.PartitionHeld, (await closing).Error?.Code);
+            Assert.Equal("members=2 ended=0 notes=2 kept=1 removed=1 held=4 plan=1 profiles=1 addresses=1", await LeftAsync(db, Acme));
+        }
     }
 }

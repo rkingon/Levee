@@ -238,6 +238,8 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_partition text := {{schema}}.levee_membership_partition();
+              declare v_until timestamptz;
+              declare v_wait double precision := 0.005;
               declare v_stale text;
               declare v_parent text;
               declare v_module text;
@@ -276,9 +278,16 @@ public static partial class LeveeSchema
                 end if;
                 -- A block of its own, so a module's refusal takes back everything it changed and leaves the write's transaction usable.
                 begin
-                  -- What a transaction beside this one reads as the ending done (levee_partition_unended), waiting for any of them
-                  -- still writing, and released with the block.
-                  perform pg_advisory_xact_lock(hashtextextended('levee_partition_ending:' || v_partition, 0));
+                  -- What a transaction beside this one reads as the ending done (levee_partition_unended), released with the block:
+                  -- polled, since one still writing may be its own handler's, which Postgres sees no cycle with, and then it's contention.
+                  v_until := clock_timestamp() + interval '{{EndingFenceWait}} seconds';
+                  while not pg_try_advisory_xact_lock(hashtextextended('levee_partition_ending:' || v_partition, 0)) loop
+                    if clock_timestamp() >= v_until then
+                      raise exception 'A transaction beside the partition %''s ending kept it waiting', v_partition using errcode = '55P03';
+                    end if;
+                    perform pg_sleep(v_wait);
+                    v_wait := least(v_wait * 2, 0.1);
+                  end loop;
                   perform {{schema}}.levee_membership_turn(v_partition);
                   delete from {{schema}}.{{MembershipTable}} m where m.partition = v_partition;
                   delete from {{schema}}.{{TenantRoleTable}} r where r.partition = v_partition;

@@ -259,3 +259,20 @@ internal sealed class OpenEndingAccountHandler : IOperationHandler<OpenEndingAcc
 {
     public Task<Result<Unit>> HandleAsync(OpenEndingAccount operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
+
+/// <summary>A stream of an account that reads nothing of it: held by its opening and its rechecks alone.</summary>
+[Operation("ending.watch", "ending.read")]
+public sealed record WatchEnding(string Account) : ISubscription<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Account;
+}
+
+internal sealed class WatchEndingHandler : ISubscriptionHandler<WatchEnding, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(WatchEnding subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return 1;
+        await Task.Delay(Timeout.Infinite, ct);
+    }
+}

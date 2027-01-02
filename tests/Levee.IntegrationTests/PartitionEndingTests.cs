@@ -316,6 +316,32 @@ public sealed partial class PartitionEndingTests(PostgresFixture postgres) : ICl
         Assert.Equal(1L, await ScalarAsync(db, "select count(*) from ending_sub"));
     }
 
+    /// <summary>
+    /// An aggregate's tables held by Levee's triggers (HoldAggregates), declared removed: its children go before their root,
+    /// each root's version moving as its rows go, past the triggers that hold a versioned write to one aggregate.
+    /// </summary>
+    [Fact]
+    public async Task An_aggregate_held_by_its_triggers_is_removed_children_first()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"""
+            {LeveeSchema.RemoveAtEnding(Sample.Adapters.SampleDbContext.TeamsTable)}
+            {LeveeSchema.RemoveAtEnding(Sample.Adapters.SampleDbContext.MembersTable)}
+            select set_config('levee.platform', 'on', true);
+            insert into teams values ('00000000-0000-0000-0000-0000000000e1', '{Acme}', 'core'), ('00000000-0000-0000-0000-0000000000e2', '{Globex}', 'core');
+            insert into team_members (id, team_id, tenant, email, rank) values
+              (gen_random_uuid(), '00000000-0000-0000-0000-0000000000e1', '{Acme}', 'ada@example.test', 'lead'),
+              (gen_random_uuid(), '00000000-0000-0000-0000-0000000000e2', '{Globex}', 'cy@example.test', 'lead');
+            """);
+        Assert.NotEqual(0L, await ScalarAsync(db, "select count(*) from pg_trigger where tgrelid = 'team_members'::regclass and tgname like 'levee_aggregate_part_%'"));
+        using var host = Build(db);
+
+        var closed = await DispatcherOf(host).SendAsync(new CloseAccount(Acme), new Person("ada"), Ct);
+
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Equal("globex,globex", await ScalarAsync(db, "select (select string_agg(tenant, ',') from teams) || ',' || (select string_agg(tenant, ',') from team_members)"));
+    }
+
     [Fact]
     public async Task A_table_is_declared_only_where_a_partition_can_have_rows_and_kept_only_for_a_reason()
     {

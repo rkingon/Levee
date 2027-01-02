@@ -31,7 +31,8 @@ The shapes later work builds on:
   `levee_partition_fence(<scope key>, 'shared')` the same way. A writer beside a unit's transaction calls
   `levee_partition_unended(<key>)`, which defers to its caller where the caller is the ending (`levee.beside_of`, its
   backend): it holds the ending's marker (`levee_partition_ending:<partition>`) shared until it commits, so the caller's
-  `EndAsync` waits for it and ends what it wrote, and once `EndAsync` holds the marker it's refused.
+  `EndAsync` waits for it (polled, up to ten seconds, then `store.contention`: one left open by the ending's own handler is
+  an in-process wait Postgres sees no cycle in) and ends what it wrote, and once `EndAsync` holds the marker it's refused.
 - **A module's part.** Each module keeping a partition's rows (`api_access`, `inbound`, `invitations`, `plans`, `webhooks`)
   defines `levee_partition_end_<module>(p_partition text) returns void`, security definer, granted to no one; core calls it
   inside the ending, after its own rows and before the tombstone. It ends its rows of the partition and every subscope; to
