@@ -479,18 +479,26 @@ public sealed class PlansTests
         Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
     }
 
-    /// <summary>A row of the app's referencing the tenant's plan holds its ending, naming it, rather than be cascaded into.</summary>
-    [Fact]
-    public async Task A_row_referencing_the_tenants_plan_holds_its_ending_and_is_never_cascaded_into()
+    /// <summary>
+    /// A row of the app's referencing the tenant's plan holds its ending, naming it, rather than be cascaded into: another
+    /// partition's, and one a holder's policy hides from the ending's own caller.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_row_referencing_the_tenants_plan_holds_its_ending_and_is_never_cascaded_into(bool held)
     {
         await using var postgres = await StartAsync();
         using var host = await HostAsync(postgres);
-        var tenant = Tenant();
+        var (tenant, other) = (Tenant(), Tenant());
         var table = $"plan_refs_{Guid.NewGuid():N}";
         await Send(host, new SetPlan(tenant, "team"), Operator);
         await postgres.ExecuteAsync($"""
-            create table {table} (id uuid primary key, plan_of text not null references levee_tenant_plan (partition) on delete cascade);
-            insert into {table} values (gen_random_uuid(), '{tenant}');
+            create table {table} (id uuid primary key, account text not null, holder text, plan_of text not null references levee_tenant_plan (partition) on delete cascade);
+            {LeveeSchema.Isolation(table, "account")}
+            {(held ? LeveeSchema.HolderIsolation(table, "holder") : "")}
+            select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true);
+            insert into {table} values (gen_random_uuid(), '{other}', {(held ? "'agent-1'" : "null")}, '{tenant}');
             """, Ct);
 
         var closed = await Send(host, new CloseTenant(tenant), new Member("ada", tenant));

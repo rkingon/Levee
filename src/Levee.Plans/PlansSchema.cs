@@ -57,11 +57,16 @@ internal sealed class PlansSchema : ModuleSchema
           as $$
           declare v_membered text := coalesce(current_setting('levee.membered', true), '');
           declare v_platform text := coalesce(current_setting('levee.platform', true), '');
+          declare v_holders text := coalesce(current_setting('levee.holders', true), '');
+          declare v_aggregate text := coalesce(current_setting('levee.aggregate', true), '');
           declare v_fk record;
           declare v_referenced boolean;
           begin
+            -- Every holder's rows seen, as the ending's finish sees them: a reference a holder's policy hid would be cascaded into.
             perform set_config('levee.membered', 'off', true);
             perform set_config('levee.platform', 'on', true);
+            perform set_config('levee.holders', 'any', true);
+            perform set_config('levee.aggregate', '', true);
             -- Held first, so a reference made after waits and then fails; a row of another table referencing one of them holds the
             -- ending, rather than be cascaded into or refuse it: each table's own, and each inheriting from it, whose rows go too.
             {{string.Join("\n            ", Tables.Select(t => $"perform 1 from {schema}.{t} t where t.partition = p_partition for update;"))}}
@@ -85,6 +90,8 @@ internal sealed class PlansSchema : ModuleSchema
               end if;
             end loop;
             {{string.Join("\n            ", Tables.Select(t => $"delete from {schema}.{t} t where t.partition = p_partition;"))}}
+            perform set_config('levee.aggregate', v_aggregate, true);
+            perform set_config('levee.holders', v_holders, true);
             perform set_config('levee.platform', v_platform, true);
             perform set_config('levee.membered', v_membered, true);
           end $$;
