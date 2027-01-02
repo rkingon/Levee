@@ -308,8 +308,7 @@ internal sealed partial class ProviderDev
             {
                 call.DevDisposition = DevDisposition.Captured;
                 call.Replayed();
-                call.StoodIn("what was recorded");
-                return replayed;
+                return call.StoodIn("what was recorded", replayed);
             }
             call.DevDisposition = DevDisposition.PassedThrough;
             if (attempt.File is null)
@@ -321,22 +320,19 @@ internal sealed partial class ProviderDev
         if (way == DevWay.Off)
         {
             call.DevDisposition = DevDisposition.Refused;
-            call.StoodIn("Off, as the vendor down");
-            return Answered(HttpStatusCode.ServiceUnavailable, null, null, null, request);
+            return call.StoodIn("Off, as the vendor down", Answered(HttpStatusCode.ServiceUnavailable, null, null, null, request));
         }
         foreach (var answerer in _answerers.Value)
         {
             if (await answerer.AnswerAsync(new DevWireCall(call, request), ct) is { } delivered)
             {
                 call.DevDisposition = DevDisposition.Captured;
-                call.StoodIn("its delivery's capture");
-                return delivered;
+                return call.StoodIn("its delivery's capture", delivered);
             }
         }
         if (way == DevWay.Drop)
         {
             call.DevDisposition = DevDisposition.Captured;
-            call.StoodIn("Drop");
             // Outside Development its line carries nothing of the send, as a captured delivery's doesn't.
             if (Place == StandInPlace.Configured)
             {
@@ -349,7 +345,7 @@ internal sealed partial class ProviderDev
             }
             var dropped = Answered(HttpStatusCode.OK, null, null, null, request);
             call.Dropped = dropped;
-            return dropped;
+            return call.StoodIn("Drop", dropped);
         }
         var scenario = Scenario(call.Provider);
         var standIn = _standIns.FirstOrDefault(s => s.Client == call.Provider.Client && s.Scenario == scenario);
@@ -365,8 +361,7 @@ internal sealed partial class ProviderDev
             {
                 call.DevDisposition = DevDisposition.Captured;
                 call.Replayed();
-                call.StoodIn("what was recorded");
-                return recorded;
+                return call.StoodIn("what was recorded", recorded);
             }
             call.DevDisposition = DevDisposition.Refused;
             throw new InvalidOperationException(standIn is null
@@ -376,13 +371,14 @@ internal sealed partial class ProviderDev
                     : ProviderDevChecks.NothingRecorded.Format(call.Provider.Name, call.Action.Name));
         }
         call.DevDisposition = DevDisposition.Captured;
-        call.StoodIn(scenario is null ? "its stand-in" : $"its stand-in's scenario '{scenario}'");
+        var by = scenario is null ? "its stand-in" : $"its stand-in's scenario '{scenario}'";
         if (answer.Failure is { Kind: VendorFailureKind.Timeout })
         {
             // Never answered: the attempt's own timeout ends it, as the vendor's silence would.
+            call.StoodIn(by, null);
             await Task.Delay(Timeout.Infinite, ct);
         }
-        return Materialized(call, answer, request);
+        return call.StoodIn(by, Materialized(call, answer, request));
     }
 
     /// <summary>

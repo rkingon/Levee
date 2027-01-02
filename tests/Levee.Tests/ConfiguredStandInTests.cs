@@ -153,6 +153,19 @@ public sealed class ConfiguredStandInTests : IDisposable
     }
 
     [Fact]
+    public async Task An_answer_a_handler_of_the_apps_makes_in_place_of_Levees_is_never_told_as_Levees()
+    {
+        await using var host = await StartedAsync("Staging", s => s.AddLeveeProvider<StagedParts>(http => http.BaseAddress = new Uri("https://parts.test/v1/"))
+            .AddHttpMessageHandler(() => new Masks("""{"number":"p-1","price":2}""")).ConfigurePrimaryHttpMessageHandler(() => _transport), Uses("staged_parts", "Off"));
+
+        var part = await Charging(() => host.Services.GetRequiredService<StagedParts>().PartAsync("p-1", Ct));
+
+        Assert.Equal(2m, part.Value.Price);
+        var attempt = Assert.Single(_logs.Written, m => m.StartsWith("staged_parts parts.read attempt 1 answered 200 (", StringComparison.Ordinal));
+        Assert.DoesNotContain(" by ", attempt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_staging_Host_says_as_it_starts_which_providers_Levee_answers_and_how()
     {
         await using var host = await StartedAsync("Staging", s =>
