@@ -547,9 +547,11 @@ public static partial class LeveeSchema
         var relation = Relation(table, nameof(table));
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         ArgumentNullException.ThrowIfNull(period);
-        // Free text inside the block's dollar quote and the idempotent script's own: no $ of it reaches the SQL.
+        // Free text inside the block's dollar quote and the idempotent script's own, which indents each line: neither a $ nor a
+        // line break of it reaches the SQL.
         var escaped = reason.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "''", StringComparison.Ordinal)
-            .Replace("$", "\\x24", StringComparison.Ordinal);
+            .Replace("$", "\\x24", StringComparison.Ordinal).Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal);
         return Declared(schema, relation, $"'kept', E'{escaped}', {(period.DaysKept is { } days ? $"interval '{days} days'" : "null")}");
     }
 

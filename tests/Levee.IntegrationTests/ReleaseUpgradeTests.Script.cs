@@ -119,12 +119,12 @@ public sealed partial class ReleaseUpgradeTests
                 Tenant = table.Column<string>(type: "text"),
             }, constraints: table => table.PrimaryKey("PK_script_invoices", x => x.Id));
             migrationBuilder.EnableScopeIsolation("script_invoices", "Tenant");
-            migrationBuilder.KeepAfterEnding("script_invoices", KeptReason, KeptFor.Days(2555));
             migrationBuilder.RemoveAtEnding("script_connections");
+            migrationBuilder.KeepAfterEnding("script_invoices", KeptReason, KeptFor.Days(2555));
         }
     }
 
-    private const string KeptReason = @"The tax authority's $levee$ ledger keeps $EF$ invoices at C:\books\, $$ and $1 alike; end $levee$;";
+    private const string KeptReason = "The tax authority's $levee$ ledger keeps $EF$ invoices at C:\\books\\new, $$ and $1 alike;\nend $levee$;\r\nfor seven years.";
 
     private sealed class KeptLeadsDb(DbContextOptions<KeptLeadsDb> options) : DbContext(options);
 
