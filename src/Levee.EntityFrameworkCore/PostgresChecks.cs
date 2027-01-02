@@ -159,8 +159,8 @@ internal static class PostgresChecks
 
     /// <summary>{0} the operations; {1} "ends its partition" or "end their partitions"; {2} Levee's schema; {3} that schema as UpgradeLeveeSchema takes it, none for public.</summary>
     public static readonly StartupCheck PartitionEndNotInstalledAtStart = new(Area,
-        "{0} {1} (EndsPartition = true), and {2}'s Levee schema can't end one (an installation from before 0.37.0 or "
-        + "one a prerelease of it upgraded, a migration recorded without UpgradeLeveeSchema()), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, add a "
+        "{0} {1} (EndsPartition = true), and {2}'s Levee schema can't end one (an installation from before 0.37.0, or "
+        + "a migration recorded without UpgradeLeveeSchema()), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, add a "
         + "new migration (dotnet ef migrations add LeveeEnding) whose Up is migrationBuilder.UpgradeLeveeSchema({3}), then run the Tool as every "
         + "deploy does (the migrations, LeveeSchema.Modules(LeveeComposition.Modules), the grants). A migration already applied isn't run again, so "
         + "the call goes in a new one.");

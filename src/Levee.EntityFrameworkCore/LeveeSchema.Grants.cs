@@ -214,9 +214,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{ParentEndFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentEndFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.37.0 ends no partition, and holds none from its ending, until the owner upgrades it; one
-              -- upgraded by a prerelease of it lacks what answers an ending without raising, and keeps the rest.
-            {string.Join("\n", EndingFunctions(schema).Select(f => $"  if to_regprocedure('{f}') is not null then execute 'grant execute on function {f} to {role}'; end if;"))}
+              -- An installation from before 0.37.0 ends no partition, and holds none from its ending, until the owner upgrades it.
+              if to_regprocedure('{EndingFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", EndingFunctions(schema))} to {role}';
+              end if;
               if to_regprocedure('{KeptSweepFunction(schema)}') is not null then
                 execute 'grant execute on function {KeptSweepFunction(schema)} to {role}';
               end if;

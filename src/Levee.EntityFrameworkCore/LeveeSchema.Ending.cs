@@ -332,9 +332,10 @@ public static partial class LeveeSchema
               end $$;
             -- The ending's finish, last before its write commits: as the platform, every holder's rows, each table declared removed
             -- emptied of the partition's rows, once nothing references them (a foreign key of any table, any action: so no cascade or
-            -- refusal of another's fires), the rows held first so a reference made after waits and fails; passing over them until
-            -- none moves, so a child goes before its parent whatever was declared first. Then each table the discovery names, not
-            -- declared kept, that still holds a row of the partition, answered with what holds it; where none, the ending's finished.
+            -- refusal of another's fires), the table held first so a key added after waits, and the rows so a reference made after
+            -- waits and fails; passing over them until none moves, so a child goes before its parent whatever was declared first.
+            -- Then each table the discovery names, not declared kept, that still holds a row of the partition, answered with what
+            -- holds it; where none, the ending's finished.
             create or replace function {{schema}}.levee_partition_end_finish() returns table (o_table text, o_problem text)
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -390,6 +391,10 @@ public static partial class LeveeSchema
                         v_moved := true;
                         continue;
                       end if;
+                    end if;
+                    if v_table.ordinary then
+                      -- Not share update exclusive, which would queue another partition's ending behind this one.
+                      execute format('lock table only %s in row exclusive mode', v_table.relation);
                     end if;
                     execute format('select 1 from %s %s where %s for update', case when v_table.ordinary then 'only' else '' end, v_table.relation, v_rows);
                     continue when {{schema}}.levee_partition_referenced(v_table.relation, v_rows);
@@ -509,8 +514,7 @@ public static partial class LeveeSchema
     /// 'shared': a write's. 'exclusive': the write that ends it, polled and never queued, so no shared request beside a holder
     /// ever waits behind it; then the mapping's lock, shared, before any pin holds the mapping's row. <c>levee_partition_fence</c>
     /// raises an ended one (the functions that write into a partition); <c>levee_partition_fenced</c> answers whether it was
-    /// ended, for the opening batch, whose refusal is then no failed statement. Each whole on its own, so a schema with the
-    /// first alone (upgraded by a prerelease of 0.37.0) still refuses an ended partition.
+    /// ended, for the opening batch, whose refusal is then no failed statement.
     /// </summary>
     private static string Fence(string schema, bool answering)
     {

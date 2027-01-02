@@ -134,6 +134,11 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("update notes set text = 'x' where levee_registered_client_revoke(gen_random_uuid())");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select identity.levee_staff_approval_" + "spend('ada', null, null, null, 'ops.forget', 'platform', 'h', '{}')");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("insert into notes (id, text) values (gen_random_uuid(), 'levee_api_key list')");""", null)]
+    // An account's ending is ICallerAccount's alone: the app's SQL would end an account its person never asked to end.
+    [InlineData("""Db.ExecuteSqlRaw("select levee_subject_end(null)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select identity.levee_identity_account_end('ada', gen_random_uuid())");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select count(*) from levee_subject_ended where subject = 'ada'");""", null)]
+    [InlineData("""throw new InvalidOperationException("levee_identity_account_end() refused the ending");""", null)]
     // Staff's administration of what runs is Levee's admin operations' alone: the app's SQL would retry or cancel any tenant's job.
     [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.admin', 'levee', true)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("SET LOCAL levee.admin = 'levee'");""", "LEVEE004")]
