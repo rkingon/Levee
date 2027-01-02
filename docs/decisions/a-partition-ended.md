@@ -20,7 +20,9 @@ refused (`scope.ended`), the Tool's grant and a mapping under a parent too; its 
 
 The shapes later work builds on:
 
-- **The fence.** `levee_partition_fence(key, mode)`, in every scoped unit's opening batch: `'read'` checks the tombstone in
+- **The fence.** `levee_partition_fenced(key, mode)`, in every scoped unit's opening batch, answers whether the partition
+  was ended, so its refusal is an answer and no failed statement; `levee_partition_fence(key, mode)`, the same holds, raises
+  `LVP03` instead, for every writer outside that batch. `'read'` checks the tombstone in
   the read's snapshot, `'shared'` holds the partition (`pg_advisory_xact_lock_shared` on `levee_partition_ended:<partition>`)
   then checks it in a fresh statement, `'exclusive'` is the ending's, polled with `pg_try_advisory_xact_lock` for up to ten
   seconds (then `store.contention`) and never queued, then the mapping's lock shared. No exclusive waiter is ever queued, so

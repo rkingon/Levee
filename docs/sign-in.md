@@ -3456,7 +3456,10 @@ used (below):
   grant bound to the person is revoked with it, never unbound, so the next account at that address claims nothing; a
   domain grant loses only their link. A finisher then erases the rest (the account, its authorizations and tokens, its
   consent requests, the codes and first-party verifications sent to its addresses); the provider's sweep runs it again
-  until nothing is left, and a sign-up at the address runs it first and is a new account, its own subject. A web's own
+  until nothing is left, and a sign-up at the address runs it first and is a new account, its own subject. One code is
+  kept, on purpose: one its vendor checked ([A code its vendor makes and checks](#a-code-its-vendor-makes-and-checks)) and that was spent keeps its row, and the address it
+  went to, since that row is what refuses the vendor's reference again; the sweep, every ten minutes, removes it once an
+  hour has passed since it was sent. A web's own
   session ticket holds no subject the provider can read, so another browser's web goes on showing pages the web renders
   on its own until its next `Recheck` (`LeveeSignInOptions.Recheck`, five minutes by default), the bound a sign-in ended
   elsewhere already has; every call it forwards to the Host is refused at once.

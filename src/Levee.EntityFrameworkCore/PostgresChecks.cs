@@ -157,6 +157,14 @@ internal static class PostgresChecks
         + "installation from before 0.12.0), or the runtime role isn't granted levee_quota_take_across, so the app doesn't start. Fix: as the schema's "
         + "owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
+    /// <summary>{0} the operations; {1} "ends its partition" or "end their partitions"; {2} Levee's schema; {3} that schema as UpgradeLeveeSchema takes it, none for public.</summary>
+    public static readonly StartupCheck PartitionEndNotInstalledAtStart = new(Area,
+        "{0} {1} (EndsPartition = true), and {2}'s Levee schema can't end one (an installation from before 0.37.0 or "
+        + "one a prerelease of it upgraded, a migration recorded without UpgradeLeveeSchema()), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, add a "
+        + "new migration (dotnet ef migrations add LeveeEnding) whose Up is migrationBuilder.UpgradeLeveeSchema({3}), then run the Tool as every "
+        + "deploy does (the migrations, LeveeSchema.Modules(LeveeComposition.Modules), the grants). A migration already applied isn't run again, so "
+        + "the call goes in a new one.");
+
     public static readonly StartupCheck ParentLevelNotInstalled = new(Area,
         "{0} {1} at the caller's parent's level (Level = ScopeLevel.Parent), and {2}'s Levee schema can't hold a caller to its parent (an installation "
         + "from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run "
@@ -209,6 +217,12 @@ internal static class PostgresChecks
         + "Fix: remove them in {0}'s handler before it returns, or declare what each table's rows become in a migration, as the schema's owner: "
         + "migrationBuilder.RemoveAtEnding(\"<your_table>\") where Levee removes them, or migrationBuilder.KeepAfterEnding(\"<your_table>\", \"<why they're kept>\", KeptFor.Days(<days>)) "
         + "where they're kept (KeptFor.Ever for no end). A table declared removed whose rows another still references keeps them: declare or remove that one too.");
+
+    /// <summary>{0} is KeepAfterEnding or RemoveAtEnding; {1} its table; {2} Levee's schema; {3} that schema as UpgradeLeveeSchema takes it, none for public.</summary>
+    public static readonly RunTimeCheck DispositionBeforeUpgrade = new(Area,
+        "{0}(\"{1}\") declares what the table's rows become once their partition ends, and {2}'s Levee schema can't end one yet (from "
+        + "before 0.37.0), so the migration stops here. Fix: call migrationBuilder.UpgradeLeveeSchema({3}) before it, first in this "
+        + "migration's Up or in an earlier migration that hasn't been applied.");
 
     public static readonly RunTimeCheck AccountEndNotInstalled = new(Area,
         "{0} ends its caller's account, and {1}'s Levee schema can't end a subject's memberships (an installation from before 0.37.0), or the runtime role "

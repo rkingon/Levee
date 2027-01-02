@@ -1177,6 +1177,12 @@ The cursor isn't one of …'s pages: its key isn't a …. Fix: hand AfterAsync t
 … asked IMemberships for the membership directory, and …'s Levee schema can't list it (an installation from before 0.18.0, or Levee.Invitations' from before its version 3), or the runtime role isn't granted what does (an earlier release's grants rerun since). Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### Disposition before upgrade
+
+```text wrap
+…("…") declares what the table's rows become once their partition ends, and …'s Levee schema can't end one yet (from before 0.37.0), so the migration stops here. Fix: call migrationBuilder.UpgradeLeveeSchema(…) before it, first in this migration's Up or in an earlier migration that hasn't been applied.
+```
+
 ### Feed query shape
 
 ```text wrap

@@ -828,7 +828,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                             + "that role from its last holder (revoking them, or granting them a lesser one), or grants a lesser one where no one "
                             + "holds it yet. Fix: grant someone the top role first, in this write or before it."),
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
-                        LeveeSchema.PartitionEndedState => Error.Forbidden(LeveeErrors.PartitionEnded, "The partition was ended: nothing in it is read or written."),
+                        LeveeSchema.PartitionEndedState => PartitionEnded(),
                         LeveeSchema.AccountEndedState => Error.Conflict(LeveeErrors.AccountEnded, "The subject's account was ended: no membership is made for it again."),
                         LeveeSchema.RoleUnknownState => Error.Validation(LeveeErrors.RoleUnknown, "A role a tenant defined isn't one defined where it was asked for: "
                             + "not homed at the partition or at its parent (or, at a parent, not the parent's), or since removed. Fix: name a role ITenantRoles.ListAsync lists there; "
@@ -877,6 +877,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return null;
     }
 
+    private static Error PartitionEnded() => Error.Forbidden(LeveeErrors.PartitionEnded, "The partition was ended: nothing in it is read or written.");
+
     /// <summary>
     /// A row a policy refused: the executor's check of a written row (an insert's or update's WITH CHECK, an upsert's conflicting
     /// row its USING hides), told by the routine that raised it, which no server translates, never by its text. Any other 42501
@@ -893,9 +895,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// </summary>
     private Task<Opened> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
         string joining = "", string bound = "", bool sent = false, string holder = "", bool everyHolder = false, bool parentWrite = false, string consentedAt = "",
-        string? fence = null) => db.Database.SqlQuery<Opened>(System.Runtime.CompilerServices.FormattableStringFactory.Create($$"""
+        Fence? fence = null) => db.Database.SqlQuery<Opened>(System.Runtime.CompilerServices.FormattableStringFactory.Create($$"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
-          current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath", pg_backend_pid() as "Pid"
+          current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath", pg_backend_pid() as "Pid",
+          scoped.ended as "Ended"
         from (select set_config('levee.scope', {0}, true), set_config('levee.platform', {1}, true),
           set_config('levee.subject', {2}, true), set_config('levee.system', {3}, true),
           set_config('levee.caller_scope', {4}, true), set_config('levee.caller_holder', {5}, true), set_config('levee.membered', {6}, true),
@@ -904,52 +907,74 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
           set_config('levee.holder', {11}, true), set_config('levee.holders', {12}, true),
           set_config('levee.parent_write', {13}, true), set_config('levee.caller_parent', {14}, true), set_config('levee.ends', {15}, true),
           case when {16} then set_config('lock_timeout',
-            (extract(epoch from least(coalesce(nullif(current_setting('lock_timeout')::interval, '0'), '5s'), '5s')) * 1000)::bigint::text, true) end{{(fence is null ? "" : $", {Schema}.levee_partition_fence({{0}}, {{17}})")}}) as scoped
+            (extract(epoch from least(coalesce(nullif(current_setting('lock_timeout')::interval, '0'), '5s'), '5s')) * 1000)::bigint::text, true) end, {{FencedColumn(fence)}} as ended) as scoped
         """, key, platform, caller.Subject, caller.System ? "on" : "off", caller.Scope ?? "", caller.Holder ?? "", membered ? "on" : "", access, guest ? "on" : "",
-        joining, bound, holder, everyHolder ? "any" : "", parentWrite ? "on" : "", consentedAt, fence == "exclusive" ? "on" : "", sent, fence ?? "")).SingleAsync(ct);
+        joining, bound, holder, everyHolder ? "any" : "", parentWrite ? "on" : "", consentedAt, fence?.Mode == "exclusive" ? "on" : "", sent, fence?.Mode ?? "")).SingleAsync(ct);
 
-    /// <summary>What the opening batch answers: where the transaction resolves names, and the backend it's on.</summary>
-    private sealed record Opened(string? Address, string? Port, string Started, string Database, string Role, string SearchPath, int Pid)
+    // Its arguments the batch's own: the key ({0}) and the mode ({17}).
+    private string FencedColumn(Fence? fence) => fence switch
+    {
+        null => "false",
+        { Answers: true } => $"{Schema}.levee_partition_fenced({{0}}, {{17}})",
+        _ => $"{Schema}.levee_partition_fence({{0}}, {{17}}), false",
+    };
+
+    /// <summary>What the opening batch answers: where the transaction resolves names, the backend it's on, and whether its partition was ended.</summary>
+    private sealed record Opened(string? Address, string? Port, string Started, string Database, string Role, string SearchPath, int Pid, bool Ended)
     {
         public IsolationTarget AsTarget() => new(Address, Port, Started, Database, Role, SearchPath);
     }
 
-    // Installations whose runtime role holds a partition's work from its ending, by connection and schema: once it does, it does.
+    // Installations whose runtime role holds a partition's work from its ending and is answered, not raised, where it ended, by
+    // connection and schema: once it is, it is.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Fenced = new(StringComparer.Ordinal);
 
     /// <summary>
     /// How the opening batch holds a scoped unit to its partition, or null where the installation ends no partition (one from
     /// before 0.37.0, which can hold no ended one): a pinned read checks it in its own snapshot, any other read or write holds it
-    /// shared, and the write that ends it exclusively. Refused where the schema ends partitions and the runtime role can't hold
-    /// one, and for an ending where it can't end one.
+    /// shared, and the write that ends it exclusively. Answered by <c>levee_partition_fenced</c>, so an ended partition's refusal
+    /// is no failed statement; where only <c>levee_partition_fence</c> is there (upgraded by a prerelease of 0.37.0), by that one,
+    /// raising, and asked again next time so the upgrade is seen. Refused where the schema ends partitions and the runtime role
+    /// can't hold one, and for an ending where it can't end one.
     /// </summary>
-    private async Task<string?> FenceAsync(WorkScope scope, bool snapshot, CancellationToken ct)
+    private async Task<Fence?> FenceAsync(WorkScope scope, bool snapshot, CancellationToken ct)
     {
         if (scope.Key is null)
         {
             return null;
         }
+        var mode = scope.ReadOnly ? (snapshot ? "read" : "shared") : scope.EndsPartition ? "exclusive" : "shared";
         var installation = $"{db.Database.GetConnectionString()}|{Schema}";
-        if (!Fenced.ContainsKey(installation))
+        if (Fenced.ContainsKey(installation))
         {
-            var (installed, granted) = await db.Database.SqlQuery<FenceReach>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
-                select to_regprocedure('{Schema}.levee_partition_fence(text, text)') is not null as "Installed",
-                  coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_partition_fence(text, text)'), 'execute'), false) as "Granted"
-                """)).SingleAsync(ct);
-            if (!installed)
-            {
-                return scope.EndsPartition ? throw new InvalidOperationException(PostgresChecks.PartitionEndNotInstalled.Format(scope.Key, Schema)) : null;
-            }
-            if (!granted)
-            {
-                throw new InvalidOperationException(PostgresChecks.PartitionFenceUngranted.Format(scope.Key, Schema));
-            }
+            return new(mode, Answers: true);
+        }
+        // The tombstone says the installation ends partitions: from then on nothing in it runs unheld.
+        var reach = await db.Database.SqlQuery<FenceReach>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
+            select to_regclass('{Schema}.{LeveeSchema.PartitionEndedTable}') is not null as "Installed",
+              coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_partition_fence(text, text)'), 'execute'), false) as "Granted",
+              to_regprocedure('{Schema}.levee_partition_fenced(text, text)') is not null as "Answers",
+              coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_partition_fenced(text, text)'), 'execute'), false) as "AnswersGranted"
+            """)).SingleAsync(ct);
+        if (!reach.Installed)
+        {
+            return scope.Ending is { } ending ? throw new InvalidOperationException(PostgresChecks.PartitionEndNotInstalled.Format(ending, Schema)) : null;
+        }
+        if (!reach.Granted || (reach.Answers && !reach.AnswersGranted))
+        {
+            throw new InvalidOperationException(PostgresChecks.PartitionFenceUngranted.Format(scope.Key, Schema));
+        }
+        if (reach.Answers)
+        {
             Fenced.TryAdd(installation, true);
         }
-        return scope.ReadOnly ? (snapshot ? "read" : "shared") : scope.EndsPartition ? "exclusive" : "shared";
+        return new(mode, reach.Answers);
     }
 
-    private sealed record FenceReach(bool Installed, bool Granted);
+    private sealed record FenceReach(bool Installed, bool Granted, bool Answers, bool AnswersGranted);
+
+    /// <summary>How the opening batch holds its partition (<c>read</c>, <c>shared</c>, <c>exclusive</c>), and whether it's answered or raised.</summary>
+    private sealed record Fence(string Mode, bool Answers);
 
     /// <summary>
     /// The tables that keep a sealed credential, once per model and target: the schema each resolves to, and the candidates a
@@ -1153,6 +1178,15 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.QuotaAcrossNotInstalled.Format(string.Join(", ", across), across.Count == 1 ? "is" : "are", Schema));
                 }
+                if (catalog?.All.Where(o => o.EndsPartition).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } ending
+                    && !await db.Database.SqlQuery<bool>($"""
+                        select coalesce(bool_and(coalesce(has_function_privilege(to_regprocedure(f), 'execute'), false)), false) as "Value"
+                        from unnest({LeveeSchema.EndingFunctions(Schema)}) f
+                        """).SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.PartitionEndNotInstalledAtStart.Format(string.Join(", ", ending), ending.Count == 1 ? "ends its partition" : "end their partitions", Schema,
+                        Schema == "public" ? "" : $"\"{Schema}\""));
+                }
                 return problems;
             }
             finally
@@ -1349,6 +1383,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check }, holder: scope.Holder ?? "", everyHolder: scope.EveryHolder,
                 // A member's own write at their parent's level writes its rows; an invitee's acceptance there joins and writes none.
                 parentWrite: memberAtParent && !scope.ReadOnly && join is null, consentedAt: consentedAt ?? "", fence: fence);
+            if (opened.Ended)
+            {
+                throw new OperationRefusedException(PartitionEnded());
+            }
             var target = opened.AsTarget();
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
